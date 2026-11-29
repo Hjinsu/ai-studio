@@ -251,3 +251,7 @@ V10의 `ck_pd_response`는 DISCOVER 응답 존재와 유료 provider_operation �
 ### V2-05 Worker 결과 귀속 승인 (2026-11-28 KST)
 
 사용자가 73095da387f42707a21cd0f5127e8010d2a4b65a의 상호 배타적 소유권 변경안을 승인했다. V10·V12·V14를 보존하고 V15로 유료 operation 또는 채택 Worker exchange 소유권을 추가한다. 기존 receipt와 비용 원장, SELECT 및 선정 지문 검증은 유지한다. 이전 epoch의 Worker 결과는 새 lease에서 적용할 수 없다. 테스트 DB 및 Mock 공급자만 사용한다.
+
+### V2-05 장면 연출 제품 인계 범위 (2026-11-29 KST)
+
+캐릭터 행동·표정·시선·물체 상호작용과 장면별 카메라·편집·효과는 기존 씬 연출 필드로 표현한다. 동적 미디어와 실제 동작 기준 음향 큐는 `DynamicScenePlan`을 재사용한다. 이 범위를 제품 인수 기준에 명시했다. [Claude 인수인계](docs/v2/V2-05_FINAL_CLAUDE_HANDOFF.md#장면-연출과-음향의-제품-구현-범위)

@@ -9,13 +9,21 @@
 | V2-05-PRODUCT | Claude. Worker 제품 흐름, production/media/product, 프론트엔드 페이지·공통 UI 소비 코드, 제품 테스트 | 공통 타입 동결 후 Worker·렌더·UI를 서로 겹치지 않는 경로에서 분리 가능. 공통 DB/API 변경은 Codex에 요청 | 사용자 실행 파일 왕복, 믹스·동작 큐·권리·자막 OFF, 실제 보호 렌더 및 UI 인수 |
 | V2-05-INTEGRATION / REVIEW | Codex. 별도 통합 worktree의 충돌 조정·검증 보고서. 독립 리뷰는 구현/통합과 분리된 Codex 세션 | 공통·제품 HEAD 수용 후. 동일 작업 트리 동시 수정 금지 | 최신 HEAD CI, 스코프별 회귀, 독립 리뷰, 사용자 확인 및 병합 승인 |
 
-### 진행 중인 공통 브랜치
+### 공통 구현 인계 기준
 
-승인 기준 `ac193284d127d78154777879c5e77da5266dafd2`, 공통 브랜치 `v2/05-common`. 검증 완료 SHA를 인계받은 후 분기한다.
+승인 기준 `ac193284d127d78154777879c5e77da5266dafd2`, 공통 브랜치 `v2/05-common`. 최신 CI와 공통 검증을 통과해 인계받은 커밋에서 분기한다. 제품 착수는 사용자 승인 후 진행한다.
 
 - 사용자 실행 파일 교환은 `ManualWorkerExchange.issue`, `WorkerStageAdoption.adopt` 계약을 사용한다. 요청/초안/검수본의 해시와 동일 schemaVersion·request/step·attempt·epoch를 전달한다. DISCOVER 이후 `ProductionExecutor.selectWorker`가 기존 SELECT를 수행한다. Worker SCENES는 기존 씬과 동적 계획의 장면/segment 경계를 일치시킨다. RESEARCH는 서버가 보유한 검증 문서를 `TrustedDocuments`로 제공해야 한다. 계정 토큰과 CLI 호출은 서버에 연결하지 않는다.
 - 미디어 어댑터는 `ProductionMediaSupplier` 및 `RealMediaEffectPort`를 사용한다. 동결 item의 `sku`, `providerNamespace`, `priceVersion`과 승인 quote를 일치시킨다. 동영상 item 키는 `video:` 접두사와 SOURCE_VIDEO/NORMALIZED_VIDEO를 사용한다. UNKNOWN은 운영 증거가 확인된 뒤 권한 있는 경로에서 job ID를 연결한다. 실제 발송 설정은 기본 OFF다.
 - 앱의 사용자 실행 진입점, 파일 수집 UI, 승인된 문서/실제 공급자, 오디오·혼합 렌더 제품 동작은 제품 소유 범위다. 유료 운영 및 무인 반복은 별도 승인 대상이다.
+
+### 장면 연출과 음향의 제품 구현 범위
+
+- 대본의 핵심 설명과 코미디 전환을 캐릭터가 화면에서 하는 행동으로 보여 준다. 장면의 `visualDescription`, `imagePrompt`, `direction`, `transition`에 표정·감정·시선, 물체와의 상호작용, 카메라 구도·이동, 컷·전환·시각 효과를 구체화하고 검수한다. 기존 씬과 동적 계획의 ID·segment 범위를 함께 유지한다.
+- `DynamicScenePlan`의 미디어 후보·대안·우선순위·피사체 움직임 요구를 실측 낭독 길이와 남은 제작 한도로 평가한다. 피사체 움직임이 필수인 장면은 프리뷰에서 실제 움직임을 확인한다. 카메라 이동만 있는 정지 이미지로 해당 조건을 충족할 수 없으며, 적합한 절차적 연출이나 I2V가 한도 안에 없으면 발송을 보류한다.
+- 장면별 BGM·Foley·SFX·Ambience를 기존 `soundEvents`와 권리 검증 카탈로그로 연결한다. 핵심 효과음은 실제 영상 동작의 PTS를 trim·편집·전환이 적용된 출력 시간에 매핑한다. 핵심 동작을 확인할 수 없으면 프리뷰 조정 또는 검수를 기다린다. 클립·컷 변경 시 해당 큐와 인수 해시를 다시 검증한다.
+- IFNOVA 기본은 Gemini TTS Puck, FLUX Schnell, Wan I2V Flash, 자체 자막 OFF다. OFF 단계는 검증된 생략을 기록하고 이전 프로필의 ASS/SRT·QC 동작을 유지한다.
+
 ### Claude 구현 순서
 
 1. 승인된 공통 SHA·포트를 확인하고 mock으로 사용자 실행 파일 내보내기/가져오기, 검수 결과와 라이브러리/오디오 큐 UI를 연결한다. SELECT 우회와 stale 결과를 차단한다.

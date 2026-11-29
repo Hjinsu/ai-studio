@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -68,6 +69,7 @@ import com.aistudio.production.contract.MediaStageWork;
 import com.aistudio.production.contract.MediaStore.Role;
 import com.aistudio.production.contract.PlanningExecutionPort;
 import com.aistudio.production.contract.PlanningJson;
+import com.aistudio.production.contract.DynamicScenePlan;
 import com.aistudio.production.contract.ProductionPlanning.ScenePlan;
 
 import com.aistudio.ApiTestSupport;
@@ -88,6 +90,7 @@ import com.aistudio.production.contract.ProductionPlanning.ClaimKind;
 import com.aistudio.production.contract.ProductionPlanning.InputVersion;
 import com.aistudio.production.contract.ProductionPlanning.SceneDraft;
 import com.aistudio.production.contract.ProductionPlanning.Research;
+import com.aistudio.production.contract.ProductionPlanning.ResearchInput;
 import com.aistudio.production.contract.ProductionPlanning.Scene;
 import com.aistudio.production.contract.ProductionPlanning.Scenes;
 import com.aistudio.production.contract.ProductionPlanning.ScenesInput;
@@ -96,6 +99,8 @@ import com.aistudio.production.contract.ProductionPlanning.ScriptInput;
 import com.aistudio.production.contract.ProductionPlanning.Validation;
 import com.aistudio.production.contract.ProductionPlanning.Segment;
 import com.aistudio.production.contract.ProductionPlanning.Source;
+import com.aistudio.production.contract.ProductionPlanning.SourceOrigin;
+import com.aistudio.production.contract.ProductionPlanning.SourceStatus;
 import com.aistudio.production.contract.ProductionSelectionPort;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.contract.WorkerExchange;
@@ -104,6 +109,7 @@ import com.aistudio.production.contract.RealMediaEffectPort;
 import com.aistudio.production.discovery.DiscoveryFixtures;
 import com.aistudio.production.discovery.DiscoveryRules;
 import com.aistudio.production.discovery.RuleBasedDiscoveryEvaluator;
+import com.aistudio.production.stage.TrustedDocuments;
 import com.aistudio.security.AdminAccountService;
 import com.aistudio.security.AdminPrincipal;
 import com.aistudio.shared.db.BudgetControlLock;
@@ -299,7 +305,67 @@ class PlanningExecutionIT {
                 """, canonical.json(), canonical.hash(), other))
                 .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
 
+        assertThatThrownBy(() -> new com.aistudio.production.contract.ProductionPlanning.ResultRef(
+                1L, ProductionStage.RESEARCH, canonical.hash(), 2L)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new com.aistudio.production.contract.ProductionPlanning.ResultRef(
+                null, ProductionStage.RESEARCH, canonical.hash(), null)).isInstanceOf(IllegalArgumentException.class);
+        adoptWorkerPlanning(request, ProductionStage.RESEARCH, before, workerResearch(before));
+        var scriptInput = port.scriptInput(request);
+        assertThat(scriptInput.researchRef().operationId()).isNull();
+        assertThat(scriptInput.researchRef().workerExchangeId()).isNotNull();
+        Script script = provider.writeScript(scriptInput);
+        adoptWorkerPlanning(request, ProductionStage.SCRIPT, scriptInput, script);
+        var scenesInput = port.scenesInput(request);
+        assertThat(scenesInput.scriptRef().operationId()).isNull();
+        var scenePlan = provider.planScenes(scenesInput);
+        var scenes = scenePlan.scenes().stream().map(draftScene -> {
+            String narration = script.segments().stream().filter(segment -> draftScene.segmentIds().contains(segment.id()))
+                    .map(Segment::narration).collect(java.util.stream.Collectors.joining(" "));
+            return new Scene(draftScene.id(), draftScene.order(), draftScene.segmentIds(), draftScene.estimatedDurationMs(),
+                    narration, draftScene.visualDescription(), draftScene.imagePrompt(), draftScene.direction(),
+                    draftScene.transition(), narration);
+        }).toList();
+        var intents = scenes.stream().map(scene -> new DynamicScenePlan.Scene(scene.id(), scene.segmentIds(),
+                scene.estimatedDurationMs(), DynamicScenePlan.Media.IMAGE, List.of(), false,
+                DynamicScenePlan.Priority.NORMAL, List.of())).toList();
+        adoptWorkerPlanning(request, ProductionStage.SCENES, scenesInput,
+                new Scenes(scenePlan.visualStyle(), scenes, new DynamicScenePlan(1, intents)));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_stage_result WHERE request_id = ?"
+                + " AND worker_exchange_id IS NOT NULL AND operation_id IS NULL", Integer.class, request)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
+                Integer.class, request)).isZero();
         verifyRealSupplierLifecycle(request);
+    }
+
+    private Research workerResearch(ResearchInput input) {
+        Research sample = provider.research(input);
+        var sources = sample.sources().stream().map(source -> {
+            var fixture = trustedDocuments.find(source.documentHash()).orElseThrow();
+            String text = fixture.text() + "\nMock server-held document.";
+            String hash = com.aistudio.content.command.CanonicalJson.sha256Hex(text);
+            String url = "https://example.org/research/" + source.id();
+            var held = new TrustedDocuments.Document(hash, url, source.title(), source.publisher(), text, false);
+            doReturn(java.util.Optional.of(held)).when(trustedDocuments).find(hash);
+            return new Source(source.id(), SourceOrigin.RETRIEVED, SourceStatus.VERIFIED, url,
+                    source.title(), source.publisher(), "2026-11-29T00:00:00Z", hash);
+        }).toList();
+        return new Research(sample.question(), sample.angle(), sample.investigations(), sample.claims(),
+                sources, sample.limitations(), sample.scriptClaimIds());
+    }
+
+    private void adoptWorkerPlanning(long request, ProductionStage stage, Object input, Object output) {
+        long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND stage = ?",
+                Long.class, request, stage.name());
+        jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = ? WHERE id = ?",
+                stage == ProductionStage.RESEARCH ? 2 : 1, step);
+        var owner = new ProductionCostPort.StepOwner(request, step, "manual", 1);
+        var fixed = PlanningJson.encode(input);
+        var exchange = workerExchange.issue(owner, stage, fixed.json());
+        var payload = PlanningJson.encode(output);
+        var draft = new WorkerExchange.Draft(exchange.identity(), payload.json(), payload.hash());
+        var review = new WorkerExchange.Review(exchange.identity(), payload.hash(), payload.json(), payload.hash());
+        assertThat(workerAdoption.adopt(owner, fixed.json(), draft, review)).isTrue();
+        assertThat(workerAdoption.adopt(owner, fixed.json(), draft, review)).isFalse();
     }
 
     private void verifyRealSupplierLifecycle(long request) {
@@ -502,6 +568,7 @@ class PlanningExecutionIT {
     @Autowired ProductionExecutor executor;
     @MockitoSpyBean PlanningExecutionPort port;
     @MockitoSpyBean PlanningProvider provider;
+    @MockitoSpyBean TrustedDocuments trustedDocuments;
     @Autowired ScriptedDiscoveryProvider discovery;
     @Autowired JsonMapper json;
     @Autowired ExecutionMapper executionMapper;

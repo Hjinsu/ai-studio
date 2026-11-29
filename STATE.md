@@ -60,6 +60,14 @@
 
 - 잔여 공통 구현 승인 기준 73095da387f42707a21cd0f5127e8010d2a4b65a. V15 유료/Worker 배타 소유권, DISCOVER/SELECT·계획 결과 채택, 3,000원 상한, 공급자 permit/receipt와 기존 job의 UNKNOWN 증거 연결을 추가했다. 초기 단위와 격리 MariaDB 집중 테스트에서 V15 업그레이드, DISCOVER→SELECT, 지문 변경, 부분 롤백, mock 발송 및 동일 ID 복구를 확인했다. 전체 V2-04/FFmpeg 독립 회귀 및 최종 CI 확인 후 공통 SHA를 확정한다. 제품 구현·운영 DB·유료 호출·무인 실행 없음.
 
+### V2-05-COMMON · IMPLEMENTED (2026-11-29 KST)
+
+- `v2/05-common`의 재개 기준은 로컬·원격이 일치한 `7855c7241ee703b7bb3d4c526f193421e0b9f784`다. 이번 커밋은 `PlanningExecutionIT.java`의 DISCOVER → SELECT → RESEARCH → SCRIPT → SCENES 및 배타적 귀속·중복 적용 회귀와 STATE·TASKS·DECISIONS·공통 계획·Claude 인수인계 변경을 포함한다.
+- 자체 자막 OFF, Gemini TTS Puck, FLUX Schnell, Wan I2V Flash를 제품 기본값으로 인계한다. 캐릭터 중심 연출, 동적 미디어와 실제 동작 기준 음향 큐는 [Claude 인수인계](docs/v2/V2-05_FINAL_CLAUDE_HANDOFF.md)에 기록했다.
+- Java 21 `gradlew.bat :backend:test :backend:integrationTest :backend:bootJar --rerun-tasks --no-build-cache`의 Windows 단위 334건 통과, Linux 전용 1건 환경상 생략. 단위 결과에는 두 소재 FFmpeg 렌더가 포함된다. 초기 Worker 통합 실패는 실제 Worker에서 fixture 근거가 거부된 경우였고, 서버 보유 문서를 모의한 뒤 `:backend:integrationTest --tests '*PlanningExecutionIT.reviewedWorkerDiscoveryUsesExistingSelectWithoutCreatingCostEvidence'` 집중 검증이 통과했다.
+- 전체 통합 재실행 명령은 `gradlew.bat :backend:integrationTest :backend:bootJar --no-build-cache`다. 다른 실행과 분리된 DB·작업 트리·FFmpeg 결과 경로에서 수행했다. 결과 경로는 로컬 임시 디렉터리 `v205-final-2d510625ec5e4a40a5fdc00c43a2e76b`의 `final.log`와 `verified/backend/build/test-results/integrationTest`다. 최신 원격 CI 결과는 이 커밋의 [공통 브랜치 CI](https://github.com/Hjinsu/ai-studio/actions?query=branch%3Av2%2F05-common)에서 확인한다. 로컬 staged diff와 Gitleaks 검사 통과.
+- V14·V15는 격리 테스트 DB에서 검증했다. 운영 DB 접속·유료 호출·무인 Worker 실행·main/integration 병합 없이 진행했으며 설계 worktree의 미스테이지 삭제를 보존했다. 다음은 공통 SHA 인계와 사용자 승인 후 별도 worktree에서 Claude 제품·어댑터 구현이다. 독립 리뷰와 사용자 최종 승인은 후속 단계다.
+
 ### V2-04-BLOCKING-FIXES — 독립 리뷰 B01·B02 수정 (2026-11-27 KST, DONE)
 
 - Claude Code(Codex 사용량 제한으로 위임). 기준 `v2/04-integration` `b9669aae508c71fec7fabeefaab7d1adade09fe0`, 브랜치 `v2/04-blocking-fixes`. 상세·재현 명령: [수정 보고서](docs/reports/V2-04_BLOCKING_FIXES_REPORT.md).
