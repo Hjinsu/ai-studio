@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest'
+import { DEFAULT_SETTINGS, REAL_MEDIA_DEFAULTS, diffSettings, realMediaLabel, realMediaOf, withRealMedia } from './settings'
+
+describe('real media channel options', () => {
+  it('defaults to subtitles off and cinematic comedy when unset', () => {
+    expect(realMediaOf('')).toEqual(REAL_MEDIA_DEFAULTS)
+    expect(realMediaOf('{"imageModel":"draft"}')).toEqual(REAL_MEDIA_DEFAULTS)
+    expect(realMediaLabel(DEFAULT_SETTINGS)).toBe('자체 자막 꺼짐 · 오디오 시네마틱 코미디')
+  })
+
+  it('writes only the realMedia key and keeps other provider options', () => {
+    const json = withRealMedia('{"imageModel":"draft"}', { subtitlesEnabled: true, audioStyle: 'CALM_EXPLAINER' })
+    expect(JSON.parse(json)).toEqual({ imageModel: 'draft', realMedia: { subtitlesEnabled: true, audioStyle: 'CALM_EXPLAINER' } })
+    expect(realMediaOf(json)).toEqual({ subtitlesEnabled: true, audioStyle: 'CALM_EXPLAINER' })
+  })
+
+  it('disables structured editing while the advanced JSON is invalid', () => {
+    expect(realMediaOf('{broken')).toBeUndefined()
+    expect(realMediaOf('[1,2]')).toBeUndefined()
+  })
+
+  it('shows the real media change in the revision diff', () => {
+    const after = { ...DEFAULT_SETTINGS, providerOptions: { realMedia: { subtitlesEnabled: true, audioStyle: 'CINEMATIC_COMEDY' } } }
+    expect(diffSettings(DEFAULT_SETTINGS, after)).toContainEqual({
+      field: '실제 미디어 제작',
+      before: '자체 자막 꺼짐 · 오디오 시네마틱 코미디',
+      after: '자체 자막 켜짐 · 오디오 시네마틱 코미디',
+    })
+  })
+})

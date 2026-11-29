@@ -1,5 +1,5 @@
 import { FormField, FormSection, Input, Select, Textarea } from '../../ui/Form'
-import { minutes, type SettingsDraft } from './settings'
+import { AUDIO_STYLES, minutes, realMediaOf, withRealMedia, type RealMediaOptions, type SettingsDraft } from './settings'
 
 /**
  * 채널 설정 입력(관련 설정별 그룹 + 의미 설명). 채널 생성과 새 설정 버전에서 같이 쓴다(ADR-034, 039).
@@ -14,6 +14,8 @@ export function ChannelSettingsFields({
   errors: Record<string, string>
 }) {
   const set = <K extends keyof SettingsDraft>(key: K, value: SettingsDraft[K]) => onChange({ ...draft, [key]: value })
+  const realMedia = realMediaOf(draft.providerOptions)
+  const setRealMedia = (options: RealMediaOptions) => set('providerOptions', withRealMedia(draft.providerOptions, options))
   const seconds = (value: string) => (/^\d+$/.test(value) ? minutes(Number(value)) : '')
   return (
     <div className="grid gap-6">
@@ -70,6 +72,43 @@ export function ChannelSettingsFields({
             </span>
           </span>
         </label>
+      </FormSection>
+      <FormSection
+        title="실제 미디어 제작"
+        description="AI 음성·이미지·동영상으로 만드는 영상의 채널 옵션입니다. 제작 요청을 만들 때의 값이 그 요청에 고정됩니다."
+      >
+        {realMedia === undefined ? (
+          <p className="text-sm text-warning">고급 설정의 JSON 형식이 올바르지 않아 이 항목을 바꿀 수 없습니다. JSON을 먼저 고치세요.</p>
+        ) : (
+          <>
+            <label className="flex items-start gap-2.5 text-base">
+              <input
+                type="checkbox"
+                className="mt-1 size-4 accent-[var(--c-primary)]"
+                checked={realMedia.subtitlesEnabled}
+                onChange={(e) => setRealMedia({ ...realMedia, subtitlesEnabled: e.target.checked })}
+              />
+              <span>
+                자체 자막 넣기
+                <span className="block text-sm text-muted">
+                  기본은 꺼짐입니다. 끄면 자막 파일을 만들지 않고 영상에 자막을 입히지 않습니다. 이전 방식의 영상은 기존 자막 설정을 그대로 씁니다.
+                </span>
+              </span>
+            </label>
+            <FormField label="오디오 스타일" hint="내레이션 말투와 배경음·효과음 선택의 기준입니다.">
+              <Select value={realMedia.audioStyle} onChange={(e) => setRealMedia({ ...realMedia, audioStyle: e.target.value })}>
+                {AUDIO_STYLES.map((style) => (
+                  <option key={style.value} value={style.value}>
+                    {style.label}
+                  </option>
+                ))}
+                {!AUDIO_STYLES.some((style) => style.value === realMedia.audioStyle) && (
+                  <option value={realMedia.audioStyle}>{realMedia.audioStyle}</option>
+                )}
+              </Select>
+            </FormField>
+          </>
+        )}
       </FormSection>
       <FormSection title="고급" description="이미지·음성을 만드는 AI 서비스에 넘길 설정입니다. API 키 같은 비밀값은 넣지 마세요.">
         <FormField label="AI 서비스 설정(JSON)" optional hint='예: {"imageModel": "draft"}' error={errors.providerOptions}>

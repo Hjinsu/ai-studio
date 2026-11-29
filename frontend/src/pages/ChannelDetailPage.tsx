@@ -241,7 +241,7 @@ function CurrentSettings({ channel }: { channel: Channel }) {
           <p className="mb-4 text-sm text-muted">설정을 바꾸면 기존 설정 버전은 그대로 남고 새 설정 버전이 추가됩니다.</p>
           <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
             {SETTING_FIELDS.map((field) => (
-              <Item key={field.key} label={field.label} value={field.format(settingsOf(config))} />
+              <Item key={field.label} label={field.label} value={field.format(settingsOf(config))} />
             ))}
           </dl>
           {editing && <RevisionDialog channel={channel} base={config} onClose={() => setEditing(false)} />}

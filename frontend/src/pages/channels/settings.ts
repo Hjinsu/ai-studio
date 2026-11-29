@@ -11,6 +11,7 @@ export const SETTING_FIELDS: { key: keyof ChannelConfigSettings; label: string; 
   { key: 'narrationStyle', label: '내레이션 스타일', format: (s) => (s.narrationStyle ? text(STYLE, s.narrationStyle) : '미입력') },
   { key: 'visualStyle', label: '시각 스타일', format: (s) => (s.visualStyle ? text(STYLE, s.visualStyle) : '미입력') },
   { key: 'syntheticDisclosureDefault', label: '합성 콘텐츠 고지 기본값', format: (s) => (s.syntheticDisclosureDefault ? '고지함' : '고지 안 함') },
+  { key: 'providerOptions', label: '실제 미디어 제작', format: (s) => realMediaLabel(s) },
   { key: 'providerOptions', label: 'AI 서비스 설정', format: (s) => (s.providerOptions ? JSON.stringify(s.providerOptions) : '없음') },
 ]
 
@@ -140,4 +141,52 @@ export function toSettings(draft: SettingsDraft): { settings?: ChannelConfigSett
       providerOptions,
     },
   }
+}
+
+/** 실제 미디어(v2-media-2) 채널 옵션. 서버 ChannelMediaOptions와 같은 기본값: 자체 자막 꺼짐, 시네마틱 코미디. */
+export interface RealMediaOptions {
+  subtitlesEnabled: boolean
+  audioStyle: string
+}
+
+export const REAL_MEDIA_DEFAULTS: RealMediaOptions = { subtitlesEnabled: false, audioStyle: 'CINEMATIC_COMEDY' }
+
+export const AUDIO_STYLES: { value: string; label: string }[] = [
+  { value: 'CINEMATIC_COMEDY', label: '시네마틱 코미디' },
+  { value: 'CALM_EXPLAINER', label: '차분한 설명' },
+]
+
+function parseObject(json: string): Record<string, unknown> | null | undefined {
+  if (json.trim() === '') return null
+  try {
+    const parsed: unknown = JSON.parse(json)
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** 고급 JSON에서 실제 미디어 옵션을 읽는다. JSON이 깨졌으면 undefined(구조화 입력 비활성). */
+export function realMediaOf(providerOptions: string): RealMediaOptions | undefined {
+  const parsed = parseObject(providerOptions)
+  if (parsed === undefined) return undefined
+  const media = parsed?.realMedia
+  if (media === undefined || media === null || typeof media !== 'object' || Array.isArray(media)) return { ...REAL_MEDIA_DEFAULTS }
+  const value = media as Record<string, unknown>
+  return {
+    subtitlesEnabled: typeof value.subtitlesEnabled === 'boolean' ? value.subtitlesEnabled : REAL_MEDIA_DEFAULTS.subtitlesEnabled,
+    audioStyle: typeof value.audioStyle === 'string' && value.audioStyle.trim() !== '' ? value.audioStyle : REAL_MEDIA_DEFAULTS.audioStyle,
+  }
+}
+
+/** 실제 미디어 옵션을 고급 JSON의 realMedia 키에만 써 넣는다(다른 키는 보존). */
+export function withRealMedia(providerOptions: string, options: RealMediaOptions): string {
+  const parsed = parseObject(providerOptions) ?? {}
+  return JSON.stringify({ ...parsed, realMedia: { subtitlesEnabled: options.subtitlesEnabled, audioStyle: options.audioStyle } }, null, 2)
+}
+
+export function realMediaLabel(settings: ChannelConfigSettings): string {
+  const options = realMediaOf(settings.providerOptions ? JSON.stringify(settings.providerOptions) : '') ?? REAL_MEDIA_DEFAULTS
+  const style = AUDIO_STYLES.find((s) => s.value === options.audioStyle)?.label ?? options.audioStyle
+  return `자체 자막 ${options.subtitlesEnabled ? '켜짐' : '꺼짐'} · 오디오 ${style}`
 }
