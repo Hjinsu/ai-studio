@@ -56,10 +56,18 @@ final class MotionProbe {
             }
             smooth[i] = sum / n;
         }
-        int peak = 0;
+        int strongest = 0;
         for (int i = 1; i < smooth.length; i++) {
-            if (smooth[i] > smooth[peak]) {
+            if (smooth[i] > smooth[strongest]) {
+                strongest = i;
+            }
+        }
+        // the action cue belongs to the onset of the main event: the first frame reaching 80 % of the strongest change
+        int peak = strongest;
+        for (int i = 0; i < strongest; i++) {
+            if (smooth[i] >= 0.8 * smooth[strongest]) {
                 peak = i;
+                break;
             }
         }
         double[] sorted = values.clone();

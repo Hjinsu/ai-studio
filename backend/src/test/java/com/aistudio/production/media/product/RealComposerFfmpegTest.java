@@ -67,12 +67,14 @@ class RealComposerFfmpegTest {
         // a large box moves throughout (subject motion); a bright panel appears at 2.5 s (the on-screen event);
         // the clip carries a loud 7 kHz tone that must never reach the final mix
         eventClip = generate("event.mp4", "-f", "lavfi", "-i",
-                "color=c=gray:s=720x1280:r=30:d=5,drawbox=x='mod(t*600,320)':y=300:w=400:h=400:color=navy:t=fill,"
+                "color=c=gray:s=720x1280:r=30:d=5[bg];color=c=navy:s=400x400:r=30:d=5[b];"
+                        + "[bg][b]overlay=x='mod(t*600\\,320)':y=300:eval=frame,"
                         + "drawbox=x=10:y=100:w=700:h=1000:color=white:t=fill:enable='between(t,2.5,3.0)'",
                 "-f", "lavfi", "-i", "sine=f=7000:r=48000:d=5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
                 "-shortest");
         plainClip = generate("plain.mp4", "-f", "lavfi", "-i",
-                "color=c=teal:s=720x1280:r=30:d=5,drawbox=x='mod(t*500,300)':y=500:w=420:h=420:color=yellow:t=fill",
+                "color=c=teal:s=720x1280:r=30:d=5[bg];color=c=yellow:s=420x420:r=30:d=5[b];"
+                        + "[bg][b]overlay=x='mod(t*500\\,300)':y=500:eval=frame",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p");
         staticClip = generate("static.mp4", "-f", "lavfi", "-i", "color=c=blue:s=720x1280:r=30:d=5",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p");
@@ -178,6 +180,19 @@ class RealComposerFfmpegTest {
         var output = composer.compose(media, narration, cues, library);
         assertThat(output.report().get("durationMs")).isEqualTo(42000);
         assertThat(output.report().get("subtitles")).isEqualTo("OFF");
+        var evidence = List.of(new RealQc.SceneEvidence("s1", true, Shots.Kind.CLIP, probe1),
+                new RealQc.SceneEvidence("s2", true, Shots.Kind.SPRITE, null),
+                new RealQc.SceneEvidence("s3", false, Shots.Kind.STILL, null),
+                new RealQc.SceneEvidence("s4", true, Shots.Kind.CLIP, probe4),
+                new RealQc.SceneEvidence("s5", false, Shots.Kind.STILL, null));
+        var qc = RealQc.check(tools, composer, RealComposer.OUTPUT, 42000, evidence, cues);
+        assertThat(qc.failures()).isEmpty();
+        assertThat(qc.pass()).isTrue();
+        assertThat((Double) qc.measurements().get("integratedLufs")).isBetween(-18.0, -14.0);
+        var stillAsMotion = new ArrayList<>(evidence);
+        stillAsMotion.set(2, new RealQc.SceneEvidence("s3", true, Shots.Kind.STILL, null));
+        assertThat(RealQc.check(tools, composer, RealComposer.OUTPUT, 42000, stillAsMotion, cues).failures())
+                .containsExactly("QC_SUBJECT_MOTION_MISSING:s3");
         Path mp4 = temp.resolve("final.mp4");
         Files.write(mp4, output.mp4());
 
