@@ -45,7 +45,7 @@ public final class ProviderInputs {
             }
         }
 
-        static int sentBytes(List<Part> parts) {
+        public static int sentBytes(List<Part> parts) {
             return parts.stream().mapToInt(p -> p.text().getBytes(StandardCharsets.UTF_8).length
                     + p.style().getBytes(StandardCharsets.UTF_8).length).sum();
         }
