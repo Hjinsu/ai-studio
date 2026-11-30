@@ -134,6 +134,10 @@ class RequiredDatabaseEnvironmentPostProcessorTest {
         environment.setProperty(DatabaseTarget.EXPECTED_DATABASE_PROPERTY, "ai_studio_test_fake");
         assertThatCode(() -> processor.postProcessEnvironment(environment, new SpringApplication()))
                 .doesNotThrowAnyException();
+        environment.setProperty("spring.datasource.url", "jdbc:mariadb://db.internal:3307/ai_studio_test_fake");
+        assertThatThrownBy(() -> processor.postProcessEnvironment(environment, new SpringApplication()))
+                .hasMessageContaining("isolated loopback");
+        environment.setProperty("spring.datasource.url", "jdbc:mariadb://127.0.0.1:3307/ai_studio_test_fake");
         environment.setActiveProfiles("local", "prod");
         assertThatThrownBy(() -> processor.postProcessEnvironment(environment, new SpringApplication()))
                 .hasMessageContaining("isolated loopback");

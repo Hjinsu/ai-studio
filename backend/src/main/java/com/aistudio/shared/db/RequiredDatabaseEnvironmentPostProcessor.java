@@ -55,7 +55,7 @@ public class RequiredDatabaseEnvironmentPostProcessor implements EnvironmentPost
     }
 
     private static void verifyFakeMediaDatabase(ConfigurableEnvironment environment) {
-        String url = environment.getProperty("AI_STUDIO_DB_URL");
+        String url = environment.getProperty("spring.datasource.url", environment.getProperty("AI_STUDIO_DB_URL"));
         String schema = DatabaseTarget.databaseNameFromJdbcUrl(url);
         if (!environment.acceptsProfiles(Profiles.of("local & !prod & !docker"))
                 || schema == null || !schema.matches("ai_studio_(test|e2e)_[a-z0-9_]+")

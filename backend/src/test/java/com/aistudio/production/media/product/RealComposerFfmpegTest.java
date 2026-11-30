@@ -56,6 +56,7 @@ class RealComposerFfmpegTest {
     byte[] staticClip;
     byte[] brightnessClip;
     byte[] cameraClip;
+    byte[] zoomClip;
     byte[] narration;
 
     @BeforeAll
@@ -90,6 +91,10 @@ class RealComposerFfmpegTest {
                 "color=gray:s=980x1600:r=30:d=3,drawgrid=w=71:h=58:t=7:c=white,"
                         + "crop=900:1600:x='40+38*sin(t*10)':y=0,"
                         + "zoompan=z='1.1+on/900':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=720x1280:fps=30",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        zoomClip = generate("zoom.mp4", "-f", "lavfi", "-i",
+                "color=gray:s=980x1600:r=30:d=2,drawgrid=w=71:h=58:t=7:c=white,"
+                        + "zoompan=z='1+on/200':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=720x1280:fps=30",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p");
         narration = generate("narration.wav", "-f", "lavfi", "-i",
                 "aevalsrc=0.5*sin(2*PI*220*t)*(0.6+0.4*sin(2*PI*0.7*t)):s=48000:d=42", "-ac", "1", "-c:a", "pcm_s16le");
@@ -140,10 +145,11 @@ class RealComposerFfmpegTest {
     void rejectsGlobalBrightnessAndCameraOnlyMovement() {
         var brightness = composer.probe("probe-light.mp4", brightnessClip);
         var camera = composer.probe("probe-camera.mp4", cameraClip);
-        assertThat(brightness.motion()).isFalse();
-        assertThat(brightness.confidentPeak()).isFalse();
-        assertThat(camera.motion()).isFalse();
-        assertThat(camera.confidentPeak()).isFalse();
+        var zoom = composer.probe("probe-zoom.mp4", zoomClip);
+        for (var probe : List.of(brightness, camera, zoom)) {
+            assertThat(RealQc.subjectMotion(new RealQc.SceneEvidence("s1", true, Shots.Kind.CLIP, probe))).isFalse();
+            assertThat(probe.confidentPeak()).isFalse();
+        }
     }
 
     @Test
