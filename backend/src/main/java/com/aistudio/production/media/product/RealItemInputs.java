@@ -39,7 +39,10 @@ public final class RealItemInputs {
                     + "clear pronunciation of numbers and units, subtle comic timing";
             default -> "Clear, natural Korean narration with light comic timing";
         };
-        return hook ? base + ". Open with an urgent, curious hook." : base + ".";
+        var creative = profile.creativeProfile();
+        String direction = base + ". Delivery tone: " + creative.narrationTone()
+                + ". Humor: " + creative.humorStyle() + " at " + creative.humorIntensity() + " out of 5.";
+        return hook ? direction + " Open with an urgent, curious hook." : direction;
     }
 
     /** One whole-script narration item (H03). Pause tags in the reviewed text are kept as spoken directions. */

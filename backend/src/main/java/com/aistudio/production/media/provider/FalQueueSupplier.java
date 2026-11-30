@@ -86,10 +86,14 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         return ProviderInputs.quote(sku, input, clock.instant());
     }
 
+    String credential() {
+        return SupplierChecks.key(key, "[^:\\s]{4,128}:[^:\\s]{4,256}");
+    }
+
     @Override
     public Submission submit(Permit permit, String canonical) {
         SupplierChecks.permit(sku, permit, canonicalInput, canonical, quote());
-        String apiKey = SupplierChecks.key(key, "[^:\\s]{4,128}:[^:\\s]{4,256}");
+        String apiKey = credential();
         byte[] body = json.writeValueAsBytes(requestBody());
         ProviderHttp.Reply reply;
         try {
@@ -269,7 +273,7 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
 
     /** @return the JSON reply, {@code null} when the supplier does not know the job (404) */
     private JsonNode readJson(URI uri) {
-        String apiKey = SupplierChecks.key(key, "[^:\\s]{4,128}:[^:\\s]{4,256}");
+        String apiKey = credential();
         ProviderHttp.Reply reply;
         try {
             reply = http.send(new ProviderHttp.Call("GET", uri, Map.of("authorization", "Key " + apiKey), null,

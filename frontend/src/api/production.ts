@@ -1,4 +1,4 @@
-import type { components } from './generated/schema'
+import type { components, operations } from './generated/schema'
 import { readJson, toApiError } from './client'
 import { assertSession, currentSession, request } from './http'
 
@@ -26,12 +26,7 @@ export type PlanningScript = Schemas['PlanningScript']
 export type PlanningScenes = Schemas['PlanningScenes']
 export type PlanningScene = Schemas['PlanningScene']
 
-export interface CreateProductionRequest {
-  channelId: string
-  contentType: ContentType
-  selectionMode?: SelectionMode
-  candidateCount?: number
-}
+export type CreateProductionRequest = operations['createProductionRequest']['requestBody']['content']['application/json']
 
 const PATH = '/api/v1/production-requests'
 

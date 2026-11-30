@@ -35,7 +35,8 @@ import com.aistudio.shared.api.PageResponse.PageQuery;
 class ProductionRequestController {
     record Create(@NotNull @Pattern(regexp = ApiId.PATTERN) String channelId,
             @NotNull @Pattern(regexp = "SHORTS|LONGFORM") String contentType,
-            Mode selectionMode, @Min(5) @Max(10) Integer candidateCount, Boolean mediaEnabled) {}
+            Mode selectionMode, @Min(5) @Max(10) Integer candidateCount, Boolean mediaEnabled,
+            @Pattern(regexp = "v2-media-2") String pipelineVersion) {}
 
     record Choose(@NotNull @Min(1) @Max(10) Integer candidateId, @NotNull @Min(0) Integer version,
             @NotNull @Pattern(regexp = "[0-9a-f]{64}") String batchToken, Boolean confirmReview) {}
@@ -79,7 +80,8 @@ class ProductionRequestController {
             @RequestHeader("Idempotency-Key") @Pattern(regexp = IdempotentCommands.KEY_PATTERN) String key,
             @Valid @RequestBody Create body) {
         var result = service.create(CurrentActor.principal().id(), ApiId.parse("channelId", body.channelId()),
-                body.contentType(), key, body.selectionMode(), body.candidateCount(), Boolean.TRUE.equals(body.mediaEnabled()));
+                body.contentType(), key, body.selectionMode(), body.candidateCount(), Boolean.TRUE.equals(body.mediaEnabled()),
+                body.pipelineVersion());
         String id = Long.toString(result.request().id());
         Summary summary = new Summary(id, result.request().status());
         return result.replayed() ? ResponseEntity.ok(summary)

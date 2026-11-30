@@ -6,20 +6,23 @@
 
 | 요청 | 진행 상태 |
 |---|---|
-| CR-01 | 남음. 현재 API의 `mediaEnabled`는 `v2-media-1`만 생성한다. 사용자 실행 Worker가 계획을 마친 `v2-media-2`만 자동 미디어 실행 대상으로 분리하고 명시적 신규 요청에서 해당 프로필을 동결해야 한다. |
-| CR-02 | 남음. 낭독 item을 먼저 동결하고 실측 PCM·장면 경계와 원장 잔여 한도로 계획한다. HOLD와 I2V 시작 프레임 해시 확정 전에는 해당 발송을 시작할 수 없다. |
+| CR-01 | 명시적 `pipelineVersion: "v2-media-2"`를 제작 시작 UI와 API에서 선택할 수 있다. 생성 시 프로필과 3,000원 상한을 동결한다. `ai-studio.production.media.real-pipeline-enabled` 기본값은 false다. 기존 실행기는 프로필과 선행 5단계 성공이 있는 요청을 미디어 단계에 전달한다. |
+| CR-02 | 부분 반영. Gemini Puck 낭독 item을 먼저 동결하고 기존 비용 포트로 실행한다. 저장된 PCM과 정렬 결과를 재검증하며 40~60초 범위 이탈 시 다음 단계 전에 중단한다. 원장 잔액 기반 장면 선택, HOLD 및 I2V 시작 프레임 확정은 남았다. |
 | CR-03 | 일부 반영. 검증된 자산 조회에 item의 target key를 추가했고 `v2-media-2`에서 같은 소유권·시도·lease 검증을 적용한다. 동작 검출의 FFmpeg 작업 유형과 여러 비디오 스트림 거부를 수정했다. `RealPaidItems`, `RealComposer`, `RealQc` 및 자막 OFF 결과의 단계 연결은 남았다. |
 | CR-04 | 특정 요청의 Worker lease·단계 시작·heartbeat·해제를 연결했다. 공통 budget_control 잠금, lease 상한, epoch를 공유한다. |
 | CR-05 | 기존 `WorkerExchangeFiles`를 파일 포트로 연결했다. `ai-studio.production.worker.exchange-root`에 사용자와 서버가 접근하는 기존 ACL 제한 디렉터리를 지정한다. |
 | CR-06 | 공통 풀에서 사용자 Worker CLI를 자동 실행 제외 대상으로 인식한다. |
 | CR-07 | 요청 상세에 Worker 단계·대기 사유를 추가했고, 계획 조회가 Worker Exchange 계보를 반환한다. 오디오 큐·사용자 위치·감사 및 동적 계획 HOLD는 남았다. |
 | CR-08 | 기존 `Direction` enum 태그와 Worker 채택 스키마를 유지한다. 구조화 연출 필드 도입은 버전·채택 해시 변경이 필요하며 별도 설계 검토 항목에 둔다. |
-| CR-09 | 채널 `providerOptions.realMedia`의 창작 프로필과 요청 스냅샷 형식을 확장했다. 기존 설정 폼에서 음향·자막을 바꿀 때 창작 값을 보존한다. 실행 중 프롬프트·장면·오디오 선택에 적용하는 흐름은 남았다. |
+| CR-09 | 채널 창작 프로필을 요청에 동결하고 Gemini 낭독에 말투와 유머 스타일·강도를 전달한다. Worker 장면 지시, 이미지·동영상 프롬프트 및 BGM·효과음 선택에 적용하는 흐름은 남았다. |
 | CR-10 | 기존 CI workflow의 push 브랜치에 제품 브랜치를 추가했다. `5cb5d20`에 첫 제품 브랜치 실행이 시작됐다. [CI 실행](https://github.com/Hjinsu/ai-studio/actions/runs/46372109438) |
 
 Claude 제품 범위의 변경은 Worker CLI 옵션 해석·파일 공개 시점 알림·SELECT 결과 표시, 채널 옵션 보존, 보호 실행기 계약 및 정상화 입력 검증 수정이다. Worker 명령은 문서에 표시한 공백 구분과 기존 등호 구분을 모두 읽는다. 파일이 공개될 때 사용자에게 이름을 표시한다. 실제 SELECT 완료 상태로 종료 결과를 계산한다. 동작 검출은 FFmpeg 디코딩 작업으로 요청한다. I2V 정상화는 첫 번째 이후의 비디오 스트림을 거부한다.
 
 ### 검증
+
+- 잔여 통합 기준 `3878310`의 CI 성공을 확인했다. 새 앱 생성 요청을 사용자 Worker 계약으로 인계하고 격리 MariaDB에서 실제 실행기의 TTS 단계까지 검증했다. 42초 PCM fixture를 반환하는 Gemini 모의 전송이 기존 예약·영수증·자산 채택을 한 번 거쳤다. 실제 네트워크 공급자 호출은 없다.
+- 제작 시작 옵션 추가 후 프런트 lint·테스트 107건·빌드가 통과했다. 최신 전체 V2-04 및 V2-05 영상 E2E는 이 체크포인트의 통과 결과에 포함하지 않는다.
 
 - 회사 PC의 기존 V2-04 외부 인수 자산을 공식 인수 절차로 확인했다. `EXTERNAL_ASSETS_SHA256.txt` 39/39 일치. 입력 자산 29개는 인수 자산 루트에서, 산출물 10개는 같은 루트의 `output/`에서 대조했다.
 - 제품 기준선에서 FFmpeg·fixture·font 환경을 지정한 `:backend:test`는 374건, 실패 0, Linux 전용 1건 건너뜀. V2-04 `ProductPipelineFfmpegTest` 2건과 V2-05 `RealComposerFfmpegTest` 4건이 포함됐다. 기존 프런트 lint·타입 검사·106개 테스트·Vite 빌드도 통과했다.

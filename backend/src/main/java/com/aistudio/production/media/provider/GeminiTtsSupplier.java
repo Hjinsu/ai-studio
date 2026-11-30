@@ -73,7 +73,7 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
     @Override
     public Submission submit(Permit permit, String canonical) {
         SupplierChecks.permit(sku, permit, canonicalInput, canonical, quote());
-        String apiKey = SupplierChecks.key(key, "[A-Za-z0-9_-]{20,128}");
+        String apiKey = credential();
         byte[] body = json.writeValueAsBytes(requestBody());
         ProviderHttp.Reply reply;
         try {
@@ -85,6 +85,10 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
             return new Unknown();
         }
         return new Completed(result(permit, reply));
+    }
+
+    String credential() {
+        return SupplierChecks.key(key, "[A-Za-z0-9_-]{20,128}");
     }
 
     Map<String, Object> requestBody() {

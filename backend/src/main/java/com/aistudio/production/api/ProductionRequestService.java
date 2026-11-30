@@ -9,16 +9,20 @@ import java.util.List;
 import java.util.Objects;
 
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.aistudio.channel.Channel;
+import com.aistudio.channel.ChannelMediaOptions;
 import com.aistudio.channel.ChannelService;
 import com.aistudio.production.contract.ProductionDiscovery;
 import com.aistudio.production.contract.ProductionDiscovery.EvaluatedCandidate;
 import com.aistudio.production.contract.ProductionDiscovery.Mode;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.contract.RealMediaProfile;
+import com.aistudio.production.contract.ProductionMediaBudget;
+import com.aistudio.production.media.product.RealMediaWork;
 import com.aistudio.production.contract.MediaProfile;
 import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.media.MediaAvailability;
@@ -57,16 +61,21 @@ class ProductionRequestService {
     private final String shortsPipeline;
     private final MediaAvailability media;
     private final MediaProfileMapper profiles;
+    private final RealMediaWork realMedia;
+    private final boolean realPipelineEnabled;
 
     ProductionRequestService(ProductionRequestMapper mapper, ChannelService channels,
             BudgetControlLock control, LockRetryingTransactions transactions, ProductionDiscoveryMapper discovery,
             JsonMapper json, PlanningResultMapper planningResults,
-            PlanningAvailability planningAvailability, MediaAvailability media, MediaProfileMapper profiles) {
+            PlanningAvailability planningAvailability, MediaAvailability media, MediaProfileMapper profiles,
+            RealMediaWork realMedia, @Value("${ai-studio.production.media.real-pipeline-enabled:false}") boolean realPipelineEnabled) {
         this.mapper = mapper;
         this.channels = channels;
         this.control = control;
         this.transactions = transactions;
         this.discovery = discovery;
+        this.realMedia = realMedia;
+        this.realPipelineEnabled = realPipelineEnabled;
         this.json = json;
         this.planningResults = planningResults;
         this.media = media;
@@ -99,21 +108,25 @@ class ProductionRequestService {
     }
 
     Created create(long actorId, long channelId, String type, String key, Mode selectionMode, Integer candidateCount,
-            boolean mediaEnabled) {
+            boolean mediaEnabled, String pipelineVersion) {
+        boolean real = RealMediaProfile.PIPELINE.equals(pipelineVersion);
         Mode mode = selectionMode == null ? Mode.AUTO : selectionMode;
         int count = candidateCount == null ? ProductionDiscovery.DEFAULT_CANDIDATES : candidateCount;
         boolean isDefault = mode == Mode.AUTO && count == ProductionDiscovery.DEFAULT_CANDIDATES;
         boolean discoveryEnabled = "SHORTS".equals(type);
-        if (mediaEnabled && !discoveryEnabled) {
+        if ((mediaEnabled || real) && !discoveryEnabled) {
             throw ApiException.validation("mediaEnabled", "Media is available for SHORTS only.");
+        }
+        if (mediaEnabled && real) {
+            throw ApiException.validation("pipelineVersion", "Choose one media pipeline.");
         }
         if (!discoveryEnabled && !isDefault) {
             throw ApiException.validation("selectionMode", "Discovery options are available for SHORTS only.");
         }
         String hash = fingerprint(actorId + ":" + channelId + ":" + type
                 + (isDefault ? "" : ":discovery:" + mode.name() + ":" + count)
-                + (mediaEnabled ? ":media:" + MediaProfile.PIPELINE : ""));
-        boolean mediaReady = !mediaEnabled || media.ready();
+                + (real ? ":media:" + RealMediaProfile.PIPELINE : mediaEnabled ? ":media:" + MediaProfile.PIPELINE : ""));
+        boolean mediaReady = real ? realPipelineEnabled && media.ready() : !mediaEnabled || media.ready();
         try {
             return transactions.execute(() -> {
                 ProductionRequestMapper.Request previous = mapper.byKey(key);
@@ -132,10 +145,12 @@ class ProductionRequestService {
                 if (limit == null) {
                     throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "An active video budget is required.");
                 }
-                long configId = channels.latestConfigInTransaction(channelId).id();
-                String pipeline = mediaEnabled ? MediaProfile.PIPELINE
+                var config = channels.latestConfigInTransaction(channelId);
+                long configId = config.id();
+                String pipeline = real ? RealMediaProfile.PIPELINE : mediaEnabled ? MediaProfile.PIPELINE
                         : discoveryEnabled ? shortsPipeline : "v2-fixed-1";
-                mapper.insert(channelId, configId, actorId, type, pipeline, key, hash, limit);
+                mapper.insert(channelId, configId, actorId, type, pipeline, key, hash,
+                        real ? ProductionMediaBudget.requestLimit(limit) : limit);
                 ProductionRequestMapper.Request request = mapper.byKey(key);
                 for (ProductionStage stage : RealMediaProfile.order(pipeline)) {
                     mapper.addStep(request.id(), stage);
@@ -143,9 +158,21 @@ class ProductionRequestService {
                 if (discoveryEnabled) {
                     discovery.initialize(request.id(), mode, count, channel.language());
                 }
-                if (mediaEnabled && profiles.insert(request.id(),
-                        PlanningJson.encode(media.snapshot(configId, channel.language()))) != 1) {
-                    throw new IllegalStateException("Cannot freeze the request media profile");
+                if (mediaEnabled || real) {
+                    Object profile;
+                    if (real) {
+                        var options = config.providerOptionsJson() == null ? null
+                                : json.readValue(config.providerOptionsJson(),
+                                        new tools.jackson.core.type.TypeReference<java.util.Map<String, Object>>() {});
+                        profile = RealMediaProfile.fromChannel(configId, channel.language(), "Puck",
+                                realMedia.priceVersion(), RealMediaProfile.ExecutionMode.USER_FILE_WORKER,
+                                realMedia.approvedSkus(), ChannelMediaOptions.from(options));
+                    } else {
+                        profile = media.snapshot(configId, channel.language());
+                    }
+                    if (profiles.insert(request.id(), PlanningJson.encode(profile)) != 1) {
+                        throw new IllegalStateException("Cannot freeze the request media profile");
+                    }
                 }
                 return new Created(request, false);
             });

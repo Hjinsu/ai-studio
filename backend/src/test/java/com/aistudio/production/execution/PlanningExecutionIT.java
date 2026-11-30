@@ -104,6 +104,9 @@ import com.aistudio.production.contract.ProductionPlanning.SourceStatus;
 import com.aistudio.production.contract.ProductionSelectionPort;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.contract.WorkerExchange;
+import com.aistudio.production.media.provider.ApprovedSku;
+import com.aistudio.production.media.provider.MediaSuppliers;
+import com.aistudio.production.media.provider.ProviderHttp;
 import com.aistudio.production.worker.WorkerEnvelopes;
 import com.aistudio.production.worker.WorkerPorts.Kind;
 import com.aistudio.production.contract.ProductionMediaSupplier;
@@ -137,6 +140,7 @@ import tools.jackson.databind.json.JsonMapper;
         "ai-studio.production.planning-enabled=true",
         "ai-studio.production.media.enabled=true",
         "ai-studio.production.media.real-dispatch-enabled=true",
+        "ai-studio.production.media.real-pipeline-enabled=true",
         "ai-studio.production.media.fixture-catalog=it-fixture-1",
         "ai-studio.production.media.voice-id=it-voice" })
 @AutoConfigureMockMvc
@@ -245,8 +249,13 @@ class PlanningExecutionIT {
     void userWorkerLeasePublishesAndAdoptsDiscovery(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root)
             throws Exception {
         discover(VENUS);
-        long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\"");
-        jdbc.update("UPDATE production_request SET pipeline_version = 'v2-media-2' WHERE id = ?", request);
+        long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\",\"pipelineVersion\":\"v2-media-2\"");
+        assertThat(executionMapper.steps(request).stream().map(ExecutionMapper.StepRow::stage).toList())
+                .isEqualTo(com.aistudio.production.contract.RealMediaProfile.order("v2-media-2"));
+        assertThat(jdbc.queryForObject("""
+                SELECT JSON_UNQUOTE(JSON_EXTRACT(input_json, '$.voiceId'))
+                FROM production_media_item WHERE production_request_id = ? AND kind = 'PROFILE'
+                """, String.class, request)).isEqualTo("Puck");
         assertWorkerReason(request, "WAITING_FOR_USER");
         var first = executor.open(request, "first-user-worker").orElseThrow();
         assertWorkerReason(request, "LEASE_ACTIVE");
@@ -290,10 +299,13 @@ class PlanningExecutionIT {
                 .andExpect(jsonPath("$.worker.reason").value(reason));
     }
 
-    @Test
-    void reviewedWorkerDiscoveryUsesExistingSelectWithoutCreatingCostEvidence() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0, 42, 61})
+    void reviewedWorkerPlanningHandsOffToNarration(int narrationSeconds) throws Exception {
+        boolean appPipeline = narrationSeconds > 0;
         discover(VENUS);
-        long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\"");
+        long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\""
+                + (appPipeline ? ",\"pipelineVersion\":\"v2-media-2\"" : ""));
         jdbc.update("""
                 UPDATE production_request SET pipeline_version = 'v2-media-2', lease_owner = 'manual',
                     lease_epoch = 1, lease_until = UTC_TIMESTAMP(6) + INTERVAL 2 MINUTE, status = 'RUNNING'
@@ -393,7 +405,35 @@ class PlanningExecutionIT {
         });
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
                 Integer.class, request)).isZero();
-        verifyRealSupplierLifecycle(request);
+        if (appPipeline) {
+            // Leave the other request awaiting its user-side Worker rather than competing for the executor.
+            jdbc.update("UPDATE production_request SET pipeline_version = 'v2-media-2' WHERE id = ?", other);
+            assertThat(executionMapper.release(request, "manual", 1)).isEqualTo(1);
+            Ports.narrationDuration.set(narrationSeconds);
+            try {
+                assertThat(executor.runOnce("media-after-worker")).isTrue();
+            } finally {
+                Ports.narrationDuration.remove();
+            }
+            assertThat(jdbc.queryForObject("""
+                    SELECT status FROM production_step
+                    WHERE production_request_id = ? AND stage = 'TTS'
+                    """, String.class, request)).isEqualTo(narrationSeconds == 42 ? "SUCCEEDED" : "FAILED");
+            if (narrationSeconds > 60) {
+                assertThat(jdbc.queryForObject("""
+                        SELECT last_error_code FROM production_step
+                        WHERE production_request_id = ? AND stage = 'TTS'
+                        """, String.class, request)).isEqualTo("MEDIA_NARRATION_DURATION");
+            }
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
+                    Integer.class, request)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("""
+                    SELECT target_key FROM production_media_item
+                    WHERE production_request_id = ? AND kind = 'TTS' AND state = 'APPLIED'
+                    """, String.class, request)).isEqualTo("narration");
+        } else {
+            verifyRealSupplierLifecycle(request);
+        }
     }
 
     private Research workerResearch(ResearchInput input) {
@@ -510,6 +550,37 @@ class PlanningExecutionIT {
 
     @TestConfiguration
     static class Ports {
+        private static final ThreadLocal<Integer> narrationDuration = new ThreadLocal<>();
+
+        @Bean
+        @Primary
+        MediaSuppliers fixtureMediaSuppliers(JsonMapper json) {
+            var clock = java.time.Clock.systemUTC();
+            var sku = new ApprovedSku(true, "gemini", "gemini-3.8-flash-tts",
+                    ProductionMediaSupplier.Output.NARRATION, "gemini-3.8-flash-tts", "test-price", "KRW",
+                    Map.of(ApprovedSku.Unit.INPUT_TOKEN_PER_MILLION, BigDecimal.TEN,
+                            ApprovedSku.Unit.OUTPUT_TOKEN_PER_MILLION, BigDecimal.TEN),
+                    clock.instant().plus(java.time.Duration.ofDays(1)), true, true,
+                    new ApprovedSku.Rights("test only", "fixture", "test", clock.instant(), ""), null);
+            ProviderHttp transport = call -> {
+                if (!"POST".equals(call.method()) || !"generativelanguage.googleapis.com".equals(call.uri().getHost())) {
+                    throw new AssertionError("Unexpected fixture media call");
+                }
+                int sampleRate = 24_000;
+                int dataBytes = narrationDuration.get() * sampleRate * 2;
+                var wav = java.nio.ByteBuffer.allocate(44 + dataBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                wav.putInt(0x46464952).putInt(36 + dataBytes).putInt(0x45564157);
+                wav.putInt(0x20746d66).putInt(16).putShort((short) 1).putShort((short) 1);
+                wav.putInt(sampleRate).putInt(sampleRate * 2).putShort((short) 2).putShort((short) 16);
+                wav.putInt(0x61746164).putInt(dataBytes);
+                var audio = Map.of("type", "audio", "mime_type", "audio/wav",
+                        "data", java.util.Base64.getEncoder().encodeToString(wav.array()));
+                return new ProviderHttp.Reply(200, "application/json", json.writeValueAsBytes(Map.of(
+                        "status", "completed", "steps", List.of(Map.of("content", List.of(audio))))));
+            };
+            return new MediaSuppliers(List.of(sku), transport, () -> "x".repeat(24), () -> "", json, clock);
+        }
+
         @Bean
         @Primary
         MediaProcessRunner testMediaRunner() {

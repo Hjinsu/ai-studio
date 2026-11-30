@@ -380,14 +380,15 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
         int attempt = start(lease, step, recover ? 0 : 1);
         MediaStageWork.Result result;
         try {
-            var frozen = fenced(lease, locked -> media.freeze(lease.stepOwner(step.id()), step.stage(), recoveryOnly));
+            var frozen = fenced(lease, locked -> media.freeze(
+                    lease.stepOwner(step.id()), step.stage(), recoveryOnly, locked.realMedia()));
             var context = new MediaStageWork.Context(lease.stepOwner(step.id()), request.channelId(),
                     request.contentId(), request.runId(), frozen.revisionId(), attempt, step.stage(),
                     frozen.profile().json(), frozen.profile().hash(), frozen.items(), mediaCancellation(lease),
                     recoveryOnly);
             result = withHeartbeat(lease, () -> {
                 MediaStageWork.Result prepared = recoveryOnly ? media.recoverCosts(context)
-                        : recover ? media.work().recover(context) : media.work().execute(context);
+                        : media.run(context, request.realMedia(), recover);
                 if (step.stage() == ProductionStage.QC && prepared.outcome() == MediaStageWork.Outcome.APPLIED
                         && !context.cancelled().getAsBoolean()) {
                     try {

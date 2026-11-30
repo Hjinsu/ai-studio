@@ -18,6 +18,9 @@
 
 ### V2-05-INTEGRATION / REVIEW — IN_PROGRESS (2026-11-30 KST)
 
+- 사용자 수용 기준 `3878310`에서 잔여 통합을 재개했다. 명시적 `v2-media-2` API 생성·프로필 동결·선행 단계 claim 제한과 비용 경계 안의 TTS 실행을 연결했다. 설정 `ai-studio.production.media.real-pipeline-enabled`는 기본 false다. 다음 구현은 PCM과 원장 잔액 기반 장면 선택의 동결 및 I2V 앞 프레임·효과음 검수·렌더 연결이다. 신규 migration 없음.
+- 격리 MariaDB에서 Worker 계획 인계 및 Gemini 모의 42초 TTS 비용·자산 채택을 확인했다. 프런트 제작 시작 UI의 변경 후 lint·107개 테스트·빌드가 통과했다. 보호 혼합 렌더와 최종 MP4를 포함하는 앱 전체 E2E는 미실행이다.
+
 - Codex. 작업 브랜치 `v2/05-product`, 제품 인계 `e6e4465`, 공통 `5f859a8`, 스파이크 `d4d42e1`. 체크포인트 `5cb5d20`으로 제품 브랜치 CI를 켰다. [CR별 통합 보고서](docs/reports/V2-05_INTEGRATION_REPORT.md)
 - 요청별 Worker lease, 파일 교환, CLI 실행 경계, Worker 상태 및 계획 계보 API/OpenAPI/화면을 연결했다. 채널 창작 설정을 스냅샷에 넣는 형식을 마련했다.
 - V2-04 외부 자산 SHA-256 39/39. FFmpeg·fixture·font를 지정한 기준선 단위 374건 중 373건 통과, Linux 1건 건너뜀. 격리 MariaDB 전체 통합 293건 중 292건 통과, 조건부 live edge 1건 건너뜀. V2-04 `ProductMediaIT` 20건 및 렌더 회귀 2건 통과. 코드 `c2633ca`에서 Worker 관련 격리 IT 47건 중 46건 통과, 조건부 1건 건너뜀. FFmpeg 혼합 렌더 포함 관련 단위 12건 통과. 프런트 107건, lint·타입 검사·빌드, OpenAPI 검사, bootJar, diff·Gitleaks 통과. 신규 migration 없음.

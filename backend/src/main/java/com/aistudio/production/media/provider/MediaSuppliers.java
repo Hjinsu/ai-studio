@@ -70,8 +70,16 @@ public final class MediaSuppliers {
     /** Maximum charge of a frozen input, with every dispatch gate applied. */
     public Quote quote(String canonicalInput, FalQueueSupplier.StartFrames frames) {
         return switch (bind(canonicalInput, frames)) {
-            case GeminiTtsSupplier tts -> tts.quote();
-            case FalQueueSupplier fal -> fal.quote();
+            case GeminiTtsSupplier tts -> {
+                var quote = tts.quote();
+                tts.credential();
+                yield quote;
+            }
+            case FalQueueSupplier fal -> {
+                var quote = fal.quote();
+                fal.credential();
+                yield quote;
+            }
             default -> throw new IllegalStateException();
         };
     }

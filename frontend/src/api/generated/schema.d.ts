@@ -3278,6 +3278,11 @@ export interface operations {
                      * @default false
                      */
                     mediaEnabled?: boolean;
+                    /**
+                     * @description Explicit user-run Worker SHORTS pipeline
+                     * @enum {string}
+                     */
+                    pipelineVersion?: "v2-media-2";
                 };
             };
         };

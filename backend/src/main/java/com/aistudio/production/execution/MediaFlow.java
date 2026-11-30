@@ -13,6 +13,8 @@ import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.contract.ProductionCostPort.StepOwner;
 import com.aistudio.production.contract.ProductionPlanning;
 import com.aistudio.production.contract.ProductionStage;
+import com.aistudio.production.contract.RealMediaProfile;
+import com.aistudio.production.media.product.RealMediaWork;
 import com.aistudio.production.media.MediaAvailability;
 import com.aistudio.production.media.storage.MediaProfileMapper;
 import com.aistudio.production.media.storage.LocalMediaAssets;
@@ -36,10 +38,11 @@ class MediaFlow {
     private final JsonMapper json;
     private final LocalMediaAssets assets;
     private final MediaEffectPort effects;
+    private final RealMediaWork real;
 
     MediaFlow(MediaAvailability availability, ObjectProvider<MediaStageWork> work, MediaProfileMapper profiles,
             MediaWorkMapper items, PlanningResultMapper planning, JsonMapper json, LocalMediaAssets assets,
-            MediaEffectPort effects) {
+            MediaEffectPort effects, RealMediaWork real) {
         this.availability = availability;
         this.work = work;
         this.profiles = profiles;
@@ -48,6 +51,7 @@ class MediaFlow {
         this.json = json;
         this.assets = assets;
         this.effects = effects;
+        this.real = real;
     }
 
     boolean ready() {
@@ -87,8 +91,12 @@ class MediaFlow {
                 : new MediaStageWork.Result(MediaStageWork.Outcome.APPLIED, null);
     }
 
-    MediaStageWork work() {
-        return work.getObject();
+    MediaStageWork.Result run(MediaStageWork.Context context, boolean realMedia, boolean recover) {
+        if (realMedia) {
+            return real.run(context);
+        }
+        var stages = work.getObject();
+        return recover ? stages.recover(context) : stages.execute(context);
     }
 
     static boolean paidStage(ProductionStage stage) {
@@ -102,14 +110,25 @@ class MediaFlow {
         };
     }
 
-    Frozen freeze(StepOwner owner, ProductionStage stage, boolean recoveryOnly) {
+    Frozen freeze(StepOwner owner, ProductionStage stage, boolean recoveryOnly, boolean realMedia) {
         var profile = profiles.find(owner.requestId());
         var snapshot = planning.snapshot(owner.requestId());
         if (snapshot == null || profile == null || !PlanningJson.matches(profile.json(), profile.hash())) {
             throw new IllegalStateException("Media profile is unavailable");
         }
         var fixed = items.items(owner.requestId(), stage);
-        if (fixed.isEmpty() && !recoveryOnly) {
+        if (fixed.isEmpty() && !recoveryOnly && realMedia && stage == ProductionStage.TTS) {
+            accepted(owner.requestId(), ProductionStage.SCENES);
+            var script = accepted(owner.requestId(), ProductionStage.SCRIPT);
+            var narration = real.narration(json.readValue(profile.json(), RealMediaProfile.class),
+                    json.readValue(script.bodyJson(), ProductionPlanning.Script.class));
+            if (narration != null) {
+                if (items.insert(owner.requestId(), stage, narration.targetKey(), 1, narration.input()) != 1) {
+                    throw new IllegalStateException("Cannot freeze narration input");
+                }
+                fixed = items.items(owner.requestId(), stage);
+            }
+        } else if (fixed.isEmpty() && !recoveryOnly && !realMedia) {
             var scenes = accepted(owner.requestId(), ProductionStage.SCENES);
             var script = accepted(owner.requestId(), ProductionStage.SCRIPT);
             if (stage == ProductionStage.IMAGE) {
