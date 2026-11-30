@@ -80,6 +80,27 @@ public class RealMediaWork {
         return paid.recoverCosts(context);
     }
 
+    /**
+     * Why the reviewed scene plan cannot be scored with the configured sound library, or {@code null}. Checked before
+     * a paid stage freezes or sends anything, so a missing or unverifiable sound never follows paid media. A request
+     * without a readable reviewed plan is left to the stage's own checks.
+     */
+    public String audioUnavailable(long requestId) {
+        var result = planning.accepted(requestId, ProductionStage.SCENES);
+        if (result == null || !PlanningJson.matches(result.bodyJson(), result.bodyHash())) {
+            return null;
+        }
+        var scenes = json.readValue(result.bodyJson(), ProductionPlanning.Scenes.class);
+        if (scenes.dynamicPlan() == null) {
+            return null;
+        }
+        try {
+            return AudioReadiness.problem(scenes.dynamicPlan(), Map.of(), audioLibrary());
+        } catch (MediaFailure failure) {
+            return failure.code();
+        }
+    }
+
     public String priceVersion() {
         return suppliers.sku("gemini", NARRATION_SKU).map(sku -> sku.priceVersion()).orElse("UNAVAILABLE");
     }

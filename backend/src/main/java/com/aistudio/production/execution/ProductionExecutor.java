@@ -394,6 +394,10 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
                 // Check before start and freeze, including recovery of a step interrupted before it froze an item.
                 problem = media.narrationUnavailable(request.id());
             }
+            if (problem == null) {
+                // Required sounds are checked before the first paid TTS and again before paid images and clips.
+                problem = media.audioUnavailableBeforeFreeze(request.id(), step.stage());
+            }
             if (problem != null) {
                 String code = problem;
                 fenced(lease, locked -> mapper.deferStep(locked.id(), step.id(), code, recheckMicros()));

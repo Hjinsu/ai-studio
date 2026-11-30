@@ -155,6 +155,9 @@ class PlanningExecutionIT {
     private static final java.util.concurrent.atomic.AtomicBoolean failMediaWrite = new java.util.concurrent.atomic.AtomicBoolean();
     private static final java.util.concurrent.atomic.AtomicBoolean mediaProcessReady = new java.util.concurrent.atomic.AtomicBoolean(true);
     private static final AtomicInteger mediaDispatches = new AtomicInteger();
+    /** Runs inside the fixture narration send, after the pre-dispatch checks of TTS have passed. */
+    private static final java.util.concurrent.atomic.AtomicReference<Runnable> onNarrationSend =
+            new java.util.concurrent.atomic.AtomicReference<>(() -> {});
     private static final java.util.concurrent.atomic.AtomicReference<Runnable> onMediaSend =
             new java.util.concurrent.atomic.AtomicReference<>(() -> {});
     /** Runs before a local media stage publishes; a test can fail the attempt or stop the JVM-equivalent there. */
@@ -181,6 +184,58 @@ class PlanningExecutionIT {
         registry.add("spring.flyway.password", () -> DB.server().password());
         String mediaRoot = isolatedMediaRoot();
         registry.add("ai-studio.production.media.storage-root", () -> mediaRoot);
+        registry.add("ai-studio.production.media.audio-library-root", () -> AUDIO_ROOT.toString());
+    }
+
+    /** A rights-verified sound library shared by the class; tests that change it restore it. */
+    static final Path AUDIO_ROOT = audioLibrary();
+
+    static Path audioLibrary() {
+        try {
+            Path root = java.nio.file.Files.createTempDirectory("planning-it-audio");
+            writeAudioLibrary(root, true, true);
+            return root;
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    static byte[] sha256(byte[] bytes) {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static byte[] silentWav(int ms) {
+        int frames = 48 * ms;
+        var buffer = java.nio.ByteBuffer.allocate(44 + frames * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        buffer.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36 + frames * 2)
+                .put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short) 1).putShort((short) 1)
+                .putInt(48_000).putInt(96_000).putShort((short) 2).putShort((short) 16)
+                .put("data".getBytes(StandardCharsets.US_ASCII)).putInt(frames * 2);
+        return buffer.array();
+    }
+
+    /** Writes a BGM bed and, when {@code withImpact}, an "impact" effect; {@code commercial} sets their rights. */
+    static void writeAudioLibrary(Path root, boolean withImpact, boolean commercial) throws IOException {
+        var entries = new ArrayList<String>();
+        for (String[] s : withImpact ? new String[][] {{"bgm-bed", "BGM", "bright"}, {"sfx-impact", "SFX", "impact"}}
+                : new String[][] {{"bgm-bed", "BGM", "bright"}}) {
+            byte[] bytes = silentWav(800);
+            java.nio.file.Files.write(root.resolve(s[0] + ".wav"), bytes);
+            entries.add("{\"id\":\"" + s[0] + "\",\"category\":\"" + s[1] + "\",\"tags\":[\"" + s[2]
+                    + "\"],\"mood\":\"\",\"durationMs\":800,\"loopable\":true,\"file\":\"" + s[0]
+                    + ".wav\",\"sha256\":\"" + java.util.HexFormat.of().formatHex(sha256(bytes))
+                    + "\",\"bytes\":" + bytes.length + ",\"sourceUrl\":\"https://example.org/" + s[0]
+                    + "\",\"editAllowed\":true,\"attribution\":\"\",\"rights\":{\"source\":\"test tone\","
+                    + "\"provider\":\"ai-studio test\",\"license\":\"CC0-1.0\",\"evidenceRef\":\"generated in test\","
+                    + "\"verifiedBy\":\"test\",\"verifiedAt\":\"2026-12-01T00:00:00Z\",\"commercialUse\":" + commercial
+                    + ",\"publish\":true,\"redistribution\":true,\"conditions\":\"\"}}");
+        }
+        java.nio.file.Files.writeString(root.resolve("library.json"),
+                "{\"schemaVersion\":1,\"libraryId\":\"planning-it\",\"sounds\":[" + String.join(",", entries) + "]}");
     }
 
     @org.springframework.beans.factory.annotation.Value("${ai-studio.production.media.storage-root}")
@@ -529,6 +584,11 @@ class PlanningExecutionIT {
 
     /** A v2-media-2 request whose five Worker stages are adopted, released and ready for TTS. */
     private long plannedForNarration() throws Exception {
+        return plannedForNarration(List.of());
+    }
+
+    /** As above; the first reviewed scene carries the given sound events. */
+    private long plannedForNarration(List<DynamicScenePlan.SoundEvent> firstSceneSounds) throws Exception {
         discover(VENUS);
         long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\",\"pipelineVersion\":\"v2-media-2\"");
         jdbc.update("""
@@ -567,7 +627,7 @@ class PlanningExecutionIT {
         }).toList();
         var intents = scenes.stream().map(scene -> new DynamicScenePlan.Scene(scene.id(), scene.segmentIds(),
                 scene.estimatedDurationMs(), DynamicScenePlan.Media.IMAGE, List.of(), false,
-                DynamicScenePlan.Priority.NORMAL, List.of())).toList();
+                DynamicScenePlan.Priority.NORMAL, scene == scenes.getFirst() ? firstSceneSounds : List.of())).toList();
         adoptWorkerPlanning(request, ProductionStage.SCENES, scenesInput,
                 new Scenes(scenePlan.visualStyle(), scenes, new DynamicScenePlan(1, intents)));
         assertThat(executionMapper.release(request, "manual", 1)).isEqualTo(1);
@@ -583,6 +643,96 @@ class PlanningExecutionIT {
                 p.creativeProfile(), p.contentStrategy(), p.contentStrategySha256(),
                 new com.aistudio.production.contract.FrozenPrompts(2, f.outputSchema(), f.worker(), f.narrationStyle(),
                         f.narrationHookStyle()), p.supplierMode());
+    }
+
+    static DynamicScenePlan.SoundEvent criticalImpact() {
+        return new DynamicScenePlan.SoundEvent("bang", DynamicScenePlan.Category.SFX, "the rock lands", "playful",
+                List.of("impact"), new DynamicScenePlan.Anchor(DynamicScenePlan.AnchorType.SCENE_START, null), 0, null,
+                null, DynamicScenePlan.Priority.CRITICAL, DynamicScenePlan.Portrayal.STYLISTIC);
+    }
+
+    static String breakAudioLibrary(String fault) throws IOException {
+        switch (fault) {
+            case "missing" -> writeAudioLibrary(AUDIO_ROOT, false, true);
+            case "rights" -> writeAudioLibrary(AUDIO_ROOT, true, false);
+            default -> java.nio.file.Files.write(AUDIO_ROOT.resolve("sfx-impact.wav"), silentWav(801));
+        }
+        return switch (fault) {
+            case "missing" -> "MEDIA_AUDIO_CRITICAL_MISSING";
+            case "rights" -> "MEDIA_AUDIO_RIGHTS";
+            default -> "MEDIA_AUDIO_INTEGRITY";
+        };
+    }
+
+    private Map<String, Object> stageStep(long request, String stage) {
+        return jdbc.queryForMap("SELECT status, attempts, last_error_code, retry_at FROM production_step"
+                + " WHERE production_request_id = ? AND stage = ?", request, stage);
+    }
+
+    /** Required sounds are verified before any paid stage freezes or sends anything (approved audio precheck). */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"missing", "rights", "hash"})
+    void unreadySoundLibraryHoldsPaidStagesWithoutAttemptsOrSpendAndResumesWhenFixed(String fault) throws Exception {
+        long request = plannedForNarration(List.of(criticalImpact()));
+        int reservations = jdbc.queryForObject("SELECT COUNT(*) FROM budget_reservation", Integer.class);
+        Ports.narrationDuration.set(42);
+        try {
+            String code = breakAudioLibrary(fault);
+            // the second pass is a restarted executor (new owner) and keeps the same contract
+            for (String worker : List.of("media-worker", "media-worker-restarted")) {
+                jdbc.update("UPDATE production_step SET retry_at = NULL WHERE production_request_id = ? AND stage = 'TTS'",
+                        request);
+                executor.runOnce(worker);
+                var tts = stageStep(request, "TTS");
+                assertThat(tts.get("status")).isEqualTo("RETRY_WAIT");
+                assertThat(((Number) tts.get("attempts")).intValue()).isZero();
+                assertThat(tts.get("last_error_code")).isEqualTo(code);
+                assertThat(tts.get("retry_at")).isNotNull();
+            }
+            assertThat(count(OPERATIONS, request)).isZero();
+            assertThat(count(TTS_ITEMS, request)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_reservation", Integer.class)).isEqualTo(reservations);
+            var row = jdbc.queryForMap("SELECT status, lease_owner FROM production_request WHERE id = ?", request);
+            assertThat(row.get("status")).isNotEqualTo("RECOVERY_REQUIRED");
+            assertThat(row.get("lease_owner")).isNull();
+
+            // the library is fixed: the same request resumes and narrates once from attempt 1
+            writeAudioLibrary(AUDIO_ROOT, true, true);
+            // and breaks again while the narration is sent, so the next paid stage sees the broken library
+            onNarrationSend.set(() -> {
+                try {
+                    breakAudioLibrary(fault);
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            });
+            jdbc.update("UPDATE production_step SET retry_at = UTC_TIMESTAMP(6) WHERE production_request_id = ? AND stage = 'TTS'",
+                    request);
+            assertThat(executor.runOnce("media-worker-fixed")).isTrue();
+            var tts = stageStep(request, "TTS");
+            assertThat(tts.get("status")).isEqualTo("SUCCEEDED");
+            assertThat(((Number) tts.get("attempts")).intValue()).isEqualTo(1);
+            assertThat(count(OPERATIONS, request)).isEqualTo(1);
+
+            // the library broke after narration: paid images and clips waited before anything was frozen or sent
+            var image = stageStep(request, "IMAGE");
+            assertThat(image.get("status")).isEqualTo("RETRY_WAIT");
+            assertThat(((Number) image.get("attempts")).intValue()).isZero();
+            assertThat(image.get("last_error_code")).isEqualTo(code);
+            assertThat(count(OPERATIONS, request)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM production_media_item i JOIN production_step s ON s.id = i.production_step_id
+                    WHERE i.production_request_id = ? AND s.stage = 'IMAGE' AND i.kind <> 'PROFILE'
+                    """, Integer.class, request)).isZero();
+            // a frozen and sent narration is only recovered, never held by the current library
+            assertThat(media.audioUnavailableBeforeFreeze(request, ProductionStage.TTS)).isNull();
+            writeAudioLibrary(AUDIO_ROOT, true, true);
+            assertThat(media.audioUnavailableBeforeFreeze(request, ProductionStage.IMAGE)).isNull();
+        } finally {
+            onNarrationSend.set(() -> {});
+            writeAudioLibrary(AUDIO_ROOT, true, true);
+            Ports.narrationDuration.remove();
+        }
     }
 
     private Map<String, Object> ttsStep(long request) {
@@ -1016,7 +1166,7 @@ class PlanningExecutionIT {
         assertThat(workerAdoption.adopt(owner, fixed.json(), draft, review)).isFalse();
     }
 
-    private void verifyRealSupplierLifecycle(long request, int scenario) {
+    private void verifyRealSupplierLifecycle(long request, int scenario) throws IOException {
         long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'IMAGE'",
                 Long.class, request);
         jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = 1 WHERE id = ?", step);
@@ -1055,9 +1205,15 @@ class PlanningExecutionIT {
             return;
         }
         if (scenario == -1) {
-            // An unsupported current prompt snapshot must not block settlement of an already accepted job.
+            // An unsupported current prompt snapshot or an unusable sound library must not block settlement of an
+            // already accepted job.
             replaceProfile(request, unsupportedPrompts(profileOf(request)));
-            verifyCancelledJobSettles(request, step, encoded, job, supplier);
+            try {
+                writeAudioLibrary(AUDIO_ROOT, false, false);
+                verifyCancelledJobSettles(request, step, encoded, job, supplier);
+            } finally {
+                writeAudioLibrary(AUDIO_ROOT, true, true);
+            }
             return;
         }
         var result = realEffects.recoverReal(item, supplier);
@@ -1198,6 +1354,7 @@ class PlanningExecutionIT {
                 if (!"POST".equals(call.method()) || !"generativelanguage.googleapis.com".equals(call.uri().getHost())) {
                     throw new AssertionError("Unexpected fixture media call");
                 }
+                onNarrationSend.get().run();
                 int sampleRate = 24_000;
                 int dataBytes = narrationDuration.get() * sampleRate * 2;
                 var wav = java.nio.ByteBuffer.allocate(44 + dataBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);

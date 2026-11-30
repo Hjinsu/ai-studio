@@ -69,6 +69,17 @@ class MediaFlow {
         return supplierModeUnavailable(workerProfile(requestId));
     }
 
+    /**
+     * Sound-library readiness for a paid stage that has not frozen any paid item yet. Frozen or sent items are only
+     * recovered, so their lookup and settlement never depend on the current library.
+     */
+    String audioUnavailableBeforeFreeze(long requestId, ProductionStage stage) {
+        if (!items.items(requestId, stage).isEmpty()) {
+            return null;
+        }
+        return real.audioUnavailable(requestId);
+    }
+
     private String supplierModeUnavailable(RealMediaProfile profile) {
         if (profile == null || profile.supplierMode() == null) {
             return "MEDIA_SUPPLIER_MODE_UNVERIFIED";
