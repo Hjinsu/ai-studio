@@ -166,7 +166,9 @@
 
 ### 4.2 CI · 비밀정보 · diff
 
-CI_PLACEHOLDER
+- **CI**: 수정 커밋을 포함한 `7c3018071f75816b964d3d39a2c731674cb6d63b`에서 run [`46450912457`](https://github.com/Hjinsu/ai-studio/actions/runs/46450912457)이 7/7 성공했다(Linux 단위·통합, Windows 백엔드, 프런트 2개, Edge E2E, OpenAPI, Gitleaks). 이 보고서 갱신 커밋은 문서만 변경한다.
+- **Gitleaks**: 로컬에서 `gitleaks git --redact --log-opts "e9e4494..HEAD"`를 실행했다. 2개 커밋, 유출 없음.
+- **diff 검사**: `git diff --check` 통과.
 
 ## 5. 미검증
 
