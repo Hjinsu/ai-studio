@@ -26,6 +26,7 @@ import com.aistudio.production.contract.ProductionDiscovery.Mode;
 import com.aistudio.production.contract.ProductionStatus;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.media.product.MediaCueReviews;
+import com.aistudio.production.media.product.MediaMotionReviews;
 import com.aistudio.security.CurrentActor;
 import com.aistudio.shared.api.ApiId;
 import com.aistudio.shared.api.PageResponse;
@@ -67,9 +68,12 @@ class ProductionRequestController {
     private final ProductionRequestService service;
     private final MediaCueReviews cueReviews;
 
-    ProductionRequestController(ProductionRequestService service, MediaCueReviews cueReviews) {
+    private final MediaMotionReviews motionReviews;
+
+    ProductionRequestController(ProductionRequestService service, MediaCueReviews cueReviews, MediaMotionReviews motionReviews) {
         this.service = service;
         this.cueReviews = cueReviews;
+        this.motionReviews = motionReviews;
     }
 
     record CueApproval(@NotNull @Pattern(regexp = "[0-9a-f]{64}") String sourceSha256,
@@ -90,6 +94,22 @@ class ProductionRequestController {
             @Valid @RequestBody CueApproval body) {
         return cueReviews.approve(ApiId.parse("id", id), CurrentActor.principal().id(), body.sourceSha256(),
                 body.positions());
+    }
+
+    record MotionApproval(@NotNull @Pattern(regexp = "[0-9a-f]{64}") String sourceSha256,
+            @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 80) String sceneId,
+            @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 500) String reason) {}
+
+    @GetMapping("/{id}/motion-review")
+    MediaMotionReviews.Review motionReview(@PathVariable @Pattern(regexp = ApiId.PATTERN) String id) {
+        return motionReviews.get(ApiId.parse("id", id), CurrentActor.principal().id());
+    }
+
+    @PostMapping("/{id}/motion-review")
+    MediaMotionReviews.Review approveMotion(@PathVariable @Pattern(regexp = ApiId.PATTERN) String id,
+            @Valid @RequestBody MotionApproval body) {
+        return motionReviews.approve(ApiId.parse("id", id), CurrentActor.principal().id(), body.sourceSha256(),
+                body.sceneId(), body.reason().strip());
     }
 
     @GetMapping

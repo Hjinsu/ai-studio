@@ -182,6 +182,12 @@ class PlanningExecutionIT {
         registry.add("ai-studio.production.media.storage-root", () -> mediaRoot);
     }
 
+    @org.springframework.beans.factory.annotation.Value("${ai-studio.production.media.storage-root}")
+    String mediaRoot;
+
+    @Autowired
+    com.aistudio.production.media.product.MediaMotionReviews motionReviews;
+
     private static String isolatedMediaRoot() {
             try {
                 return java.nio.file.Files.createTempDirectory("ai-studio-it-media-").toRealPath().toString();
@@ -311,7 +317,7 @@ class PlanningExecutionIT {
         String hash = "a".repeat(64);
         jdbc.update("UPDATE production_request SET status = 'RUNNING' WHERE id = ?", request);
         jdbc.update("""
-                UPDATE production_step SET status = 'RETRY_WAIT', last_error_code = 'MEDIA_CUE_REVIEW_REQUIRED'
+                UPDATE production_step SET attempts = 3, status = 'RETRY_WAIT', last_error_code = 'MEDIA_CUE_REVIEW_REQUIRED'
                 WHERE production_request_id = ? AND stage = 'RENDER'
                 """, request);
         jdbc.update("""
@@ -337,6 +343,114 @@ class PlanningExecutionIT {
         assertThat(jdbc.queryForObject("""
                 SELECT last_error_code FROM production_step WHERE production_request_id = ? AND stage = 'RENDER'
                 """, String.class, request)).isNull();
+        assertThat(renderAttempts(request)).isEqualTo(2);
+    }
+
+    @Test
+    void motionReviewResumesOnlyAfterAllCurrentAssetsAreApproved() throws Exception {
+        long request = create("SHORTS", ",\"pipelineVersion\":\"v2-media-2\"");
+        var fixtures = new com.aistudio.content.ContentFixtures(root());
+        long config = jdbc.queryForObject("SELECT channel_config_id FROM production_request WHERE id = ?", Long.class, request);
+        var content = fixtures.content(channel, fixtures.topic(channel), config);
+        long run = fixtures.activate(content.contentId(), content.revisionId(), 1);
+        jdbc.update("""
+                UPDATE production_request SET content_id = ?, run_id = ?, selection_hash = ?, status = 'RUNNING'
+                WHERE id = ?
+                """, content.contentId(), run, "1".repeat(64), request);
+        long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id=? AND stage='IMAGE'",
+                Long.class, request);
+        var scenes = List.of(motionAsset(request, step, content.contentId(), run, "s1"),
+                motionAsset(request, step, content.contentId(), run, "s2"));
+        String hash = PlanningJson.encode(scenes).hash();
+        var reviewCode = com.aistudio.production.media.product.MediaMotionReviews.HOLD_CODE;
+        long render = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id=? AND stage='RENDER'",
+                Long.class, request);
+        jdbc.update("""
+                UPDATE production_request SET lease_owner='render-hold', lease_epoch=1,
+                    lease_until=UTC_TIMESTAMP(6) + INTERVAL 2 MINUTE WHERE id=?
+                """, request);
+        jdbc.update("UPDATE production_step SET attempts=3, status='RUNNING' WHERE id=?", render);
+        var owner = new ProductionCostPort.StepOwner(request, render, "render-hold", 1);
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(motionReviews, "pending", owner, hash, scenes);
+        assertThat(executionMapper.holdMedia(request, render, reviewCode)).isEqualTo(1);
+        assertThat(executionMapper.release(request, "render-hold", 1)).isEqualTo(1);
+        String url = PATH + "/" + request + "/motion-review";
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get(url).with(ApiTestSupport.as(admin))).andExpect(status().isOk())
+                .andExpect(ApiTestSupport.matchesContract()).andExpect(jsonPath("$.scenes[1].direction").value("jump"));
+        mvc.perform(get(PATH + "/" + request + "/media/" + scenes.getFirst().assetId()).with(ApiTestSupport.as(admin)))
+                .andExpect(status().isOk());
+        String first = PlanningJson.encode(Map.of("sourceSha256", hash, "sceneId", "s1", "reason", "Object moved")).json();
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(url).with(ApiTestSupport.as(admin)).contentType(MediaType.APPLICATION_JSON).content(first))
+                    .andExpect(status().isOk()).andExpect(ApiTestSupport.matchesContract())
+                    .andExpect(jsonPath("$.approvals.s1").value("Object moved"));
+        }
+        assertThat(renderAttempts(request)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("""
+                SELECT last_error_code FROM production_step WHERE production_request_id=? AND stage='RENDER'
+                """, String.class, request)).isEqualTo(reviewCode);
+        var second = first.replace("s1", "s2");
+        String relative = jdbc.queryForObject("SELECT relative_path FROM production_media_asset WHERE id=?",
+                String.class, Long.parseLong(scenes.getFirst().assetId()));
+        Path clip = Path.of(mediaRoot).resolve(relative);
+        byte[] original = java.nio.file.Files.readAllBytes(clip);
+        try {
+            java.nio.file.Files.write(clip, new byte[original.length]);
+            assertThat(approveMotionStatus(url, second)).isEqualTo(409);
+        } finally {
+            java.nio.file.Files.write(clip, original);
+        }
+        mvc.perform(post(url).with(ApiTestSupport.as(admin)).contentType(MediaType.APPLICATION_JSON)
+                        .content(second.replace(hash, "0".repeat(64)))).andExpect(status().isConflict());
+        jdbc.update("UPDATE production_request SET cancel_requested_at=UTC_TIMESTAMP(6) WHERE id=?", request);
+        mvc.perform(post(url).with(ApiTestSupport.as(admin)).contentType(MediaType.APPLICATION_JSON).content(second))
+                .andExpect(status().isConflict());
+        // Isolated fixture reset, then simulate concurrent retries of the final approval.
+        jdbc.update("UPDATE production_request SET cancel_requested_at=NULL WHERE id=?", request);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var calls = pool.invokeAll(List.<java.util.concurrent.Callable<Integer>>of(
+                    () -> approveMotionStatus(url, second), () -> approveMotionStatus(url, second)));
+            assertThat(calls.get(0).get()).isEqualTo(200);
+            assertThat(calls.get(1).get()).isEqualTo(200);
+        }
+        assertThat(renderAttempts(request)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_event WHERE action='MEDIA_MOTION_APPROVE' AND entity_id=?
+                """, Integer.class, Long.toString(request))).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id=?",
+                Integer.class, request)).isZero();
+    }
+
+    private int approveMotionStatus(String url, String body) throws Exception {
+        return mvc.perform(post(url).with(ApiTestSupport.as(admin)).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andReturn().getResponse().getStatus();
+    }
+
+    private int renderAttempts(long request) {
+        return jdbc.queryForObject("SELECT attempts FROM production_step WHERE production_request_id=? AND stage='RENDER'",
+                Integer.class, request);
+    }
+
+    private com.aistudio.production.media.product.MediaMotionReviews.Scene motionAsset(
+            long request, long step, long content, long run, String scene) throws IOException {
+        long item = insertRealMediaItem(request, step, "video:" + scene, PlanningJson.encode(Map.of()));
+        jdbc.update("UPDATE production_media_item SET state='ACTIVE',attempt_no=1,lease_epoch=1 WHERE id=?", item);
+        var attempt = new com.aistudio.production.contract.MediaStore.Attempt(channel, content, run, item, 1);
+        var role = Role.NORMALIZED_VIDEO;
+        var store = new com.aistudio.production.media.storage.WorkspaceMediaStore(Path.of(mediaRoot));
+        var identity = store.stage(attempt, role, new java.io.ByteArrayInputStream(scene.getBytes(StandardCharsets.UTF_8)), 32);
+        store.commit(attempt, role, identity);
+        jdbc.update("""
+                INSERT INTO production_media_asset (item_id, role, attempt_no, writer_epoch, relative_path,
+                    mime_type, byte_length, sha256, lineage_json, rights_json, state, created_at)
+                VALUES (?, 'NORMALIZED_VIDEO', 1, 1, ?, 'video/mp4', ?, ?, '{}', '{}', 'STAGED', UTC_TIMESTAMP(6))
+                """, item, attempt.relativePath(role), identity.bytes(), identity.sha256());
+        jdbc.update("UPDATE production_media_asset SET state='FINAL',finalized_at=UTC_TIMESTAMP(6) WHERE item_id=?", item);
+        jdbc.update("UPDATE production_media_item SET state='APPLIED' WHERE id=?", item);
+        long asset = jdbc.queryForObject("SELECT id FROM production_media_asset WHERE item_id=?", Long.class, item);
+        return new com.aistudio.production.media.product.MediaMotionReviews.Scene(scene, Long.toString(asset),
+                identity.sha256(), "jump", "jump over an obstacle", "SUBJECT_MOTION_UNCERTAIN");
     }
 
     @org.junit.jupiter.params.ParameterizedTest

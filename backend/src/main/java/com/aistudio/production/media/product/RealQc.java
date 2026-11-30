@@ -49,6 +49,11 @@ final class RealQc {
 
     static Report check(MediaTools tools, RealComposer composer, String mp4Alias, int expectedMs,
             List<SceneEvidence> scenes, CueSheet.Resolution cues) {
+        return check(tools, composer, mp4Alias, expectedMs, scenes, cues, java.util.Set.of());
+    }
+
+    static Report check(MediaTools tools, RealComposer composer, String mp4Alias, int expectedMs,
+            List<SceneEvidence> scenes, CueSheet.Resolution cues, java.util.Set<String> approvedMotion) {
         List<String> failures = new ArrayList<>();
         Map<String, Object> measured = new LinkedHashMap<>();
         try {
@@ -76,7 +81,7 @@ final class RealQc {
             if (!scene.motionRequired()) {
                 continue;
             }
-            if (!subjectMotion(scene)) {
+            if (!subjectMotion(scene) && !(scene.kind() == Shots.Kind.CLIP && approvedMotion.contains(scene.sceneId()))) {
                 failures.add("QC_SUBJECT_MOTION_MISSING:" + scene.sceneId());
             }
         }
@@ -87,6 +92,7 @@ final class RealQc {
         if (streams.output().contains("subtitle")) {
             failures.add("QC_SUBTITLE_STREAM_PRESENT");
         }
+        measured.put("manuallyApprovedMotion", approvedMotion.stream().sorted().toList());
         measured.put("cueSheetSha256", cues.sha256());
         measured.put("placedCues", cues.placed().size());
         return new Report(failures.isEmpty(), failures, measured);

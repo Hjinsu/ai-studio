@@ -34,6 +34,7 @@ import { LabelBadge, StatusBadge } from '../ui/StatusBadge'
 import { useToast } from '../ui/toast-context'
 import { MediaSection } from './ProductionMediaSection'
 import { ProductionCueReview } from './ProductionCueReview'
+import { ProductionMotionReview } from './ProductionMotionReview'
 import { PlanningSection } from './ProductionPlanningSection'
 import { hasFinalVideo, useProductionMedia } from './useProductionMedia'
 import {
@@ -133,6 +134,8 @@ export function ProductionRequestDetailPage() {
               <MediaSection request={request} />
               {request.steps.some((step) => step.lastErrorCode === 'MEDIA_CUE_REVIEW_REQUIRED') &&
                 <ProductionCueReview requestId={request.id} />}
+              {open && request.steps.some((step) => step.lastErrorCode === 'MEDIA_SUBJECT_MOTION_REVIEW_REQUIRED') &&
+                <ProductionMotionReview requestId={request.id} />}
               <Card title="진행 단계" description="고정된 11단계를 순서대로 실행합니다.">
                 <DataTable<ProductionStep>
                   caption="진행 단계"

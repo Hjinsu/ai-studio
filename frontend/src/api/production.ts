@@ -43,6 +43,11 @@ type CueApproval = operations['approveProductionCueReview']['requestBody']['cont
 export const getCueReview = (id: string) => request<MediaCueReview>('GET', `${PATH}/${id}/cue-review`)
 export const approveCueReview = (id: string, body: CueApproval) =>
   request<MediaCueReview>('POST', `${PATH}/${id}/cue-review`, { body })
+export type MediaMotionReview = Schemas['MediaMotionReview']
+type MotionApproval = operations['approveProductionMotionReview']['requestBody']['content']['application/json']
+export const getMotionReview = (id: string) => request<MediaMotionReview>('GET', `${PATH}/${id}/motion-review`)
+export const approveMotionReview = (id: string, body: MotionApproval) =>
+  request<MediaMotionReview>('POST', `${PATH}/${id}/motion-review`, { body })
 export const cancelProductionRequest = (id: string) => request<ProductionRequestDetail>('POST', `${PATH}/${id}/cancel`)
 export const getProductionDiscovery = (id: string) => request<ProductionDiscovery>('GET', `${PATH}/${id}/discovery`)
 /** 적용된 조사·대본·장면 본문과 검수 지적(V2-03). 과거 요청과 미실행 단계는 결과가 비어 있다. */

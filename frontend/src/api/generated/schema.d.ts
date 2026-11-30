@@ -870,6 +870,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/production-requests/{id}/motion-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Read the scene clips awaiting subject motion review */
+        get: operations["getProductionMotionReview"];
+        put?: never;
+        /** Approve subject motion for one scene in the current review */
+        post: operations["approveProductionMotionReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/production-requests/{id}/planning": {
         parameters: {
             query?: never;
@@ -928,6 +948,20 @@ export interface components {
                 byteLength: string;
                 sha256: string;
             }[];
+        };
+        MediaMotionReview: {
+            sourceSha256: string;
+            scenes: {
+                sceneId: string;
+                assetId: components["schemas"]["Id"];
+                assetSha256: string;
+                direction: string;
+                visualDescription: string;
+                failureCode: string;
+            }[];
+            approvals: {
+                [key: string]: string;
+            };
         };
         MediaCuePositions: {
             [key: string]: number;
@@ -3547,6 +3581,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MediaCueReview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getProductionMotionReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current scene review and approvals */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaMotionReview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    approveProductionMotionReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sourceSha256: string;
+                    sceneId: string;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Current review after approval */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaMotionReview"];
                 };
             };
             400: components["responses"]["BadRequest"];

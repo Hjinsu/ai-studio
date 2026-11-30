@@ -79,20 +79,24 @@ public class MediaCueReviews {
             })) {
                 throw ApiException.validation("positions", "Choose a position inside each cue's scene.");
             }
-            if (jdbc.update("""
-                    UPDATE production_step s JOIN production_request r ON r.id = s.production_request_id
-                    SET s.last_error_code = NULL, s.retry_at = NULL
-                    WHERE r.id = ? AND r.status = 'RUNNING' AND r.cancel_requested_at IS NULL AND r.lease_owner IS NULL
-                      AND s.stage = 'RENDER' AND s.status = 'RETRY_WAIT' AND s.last_error_code = 'MEDIA_CUE_REVIEW_REQUIRED'
-                    """, requestId) != 1) {
-                throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION);
-            }
+            resumeRender(requestId, "MEDIA_CUE_REVIEW_REQUIRED");
             jdbc.update("UPDATE production_media_cue_review SET positions_json = ? WHERE production_request_id = ?",
                     json.writeValueAsString(positions), requestId);
             audit.record(AuditService.Actor.admin(actor), "MEDIA_CUE_APPROVE", "PRODUCTION_REQUEST", requestId,
                     Map.of("sourceSha256", hash, "positions", positions));
             return new Review(hash, review.cues(), Map.copyOf(positions));
         });
+    }
+
+    void resumeRender(long requestId, String code) {
+        if (jdbc.update("""
+                    UPDATE production_step s JOIN production_request r ON r.id = s.production_request_id
+                    SET s.last_error_code = NULL, s.retry_at = NULL, s.attempts = GREATEST(s.attempts - 1, 0)
+                    WHERE r.id = ? AND r.status = 'RUNNING' AND r.cancel_requested_at IS NULL AND r.lease_owner IS NULL
+                      AND s.stage = 'RENDER' AND s.status = 'RETRY_WAIT' AND s.last_error_code = ?
+                    """, requestId, code) != 1) {
+            throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION);
+        }
     }
 
     Review read(long id) {
@@ -106,7 +110,7 @@ public class MediaCueReviews {
                 }, id).stream().findFirst().orElse(null);
     }
 
-    private void requireOwner(long request, long actor, boolean lock) {
+    void requireOwner(long request, long actor, boolean lock) {
         var ids = jdbc.queryForList("""
                 SELECT id FROM production_request WHERE id = ? AND requested_by = ? AND pipeline_version = 'v2-media-2'
                 """ + (lock ? " FOR UPDATE" : ""), Long.class, request, actor);

@@ -78,7 +78,7 @@ class RealComposerFfmpegTest {
                 "-f", "lavfi", "-i", "sine=f=7000:r=48000:d=5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
                 "-shortest");
         plainClip = generate("plain.mp4", "-f", "lavfi", "-i",
-                "color=c=teal:s=720x1280:r=30:d=5,drawgrid=w=71:h=71:t=7:c=white[bg];"
+                "color=c=teal:s=720x1280:r=30:d=5[bg];"
                         + "color=c=navy:s=240x240:r=30:d=5,drawgrid=w=57:h=57:t=12:c=yellow[b];"
                         + "[bg][b]overlay=x='150+mod(t*150\\,150)':y=530:eval=frame",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p");
@@ -168,6 +168,7 @@ class RealComposerFfmpegTest {
         var plans = new ArrayList<>(Shots.timeline(choices, List.of(d1, d2, d3, d4, d5)));
         var probe1 = composer.probe("probe-s1.mp4", eventClip);
         var probe4 = composer.probe("probe-s4.mp4", plainClip);
+        assertThat(probe4.motion()).isFalse();
         plans.set(0, plans.get(0).withHit(probe1.peakMs()));
 
         var events1 = List.of(event("bgm", Category.BGM, new Anchor(AnchorType.SCENE_START, null), Priority.NORMAL,
@@ -223,13 +224,18 @@ class RealComposerFfmpegTest {
                 new RealQc.SceneEvidence("s3", false, Shots.Kind.STILL, null),
                 new RealQc.SceneEvidence("s4", true, Shots.Kind.CLIP, probe4),
                 new RealQc.SceneEvidence("s5", false, Shots.Kind.STILL, null));
-        var qc = RealQc.check(tools, composer, RealComposer.OUTPUT, 42000, evidence, cues);
+        assertThat(RealQc.check(tools, composer, RealComposer.OUTPUT, 42000, evidence, cues).failures())
+                .containsExactly("QC_SUBJECT_MOTION_MISSING:s4");
+        var qc = RealQc.check(tools, composer, RealComposer.OUTPUT, 42000, evidence, cues, Set.of("s4"));
+        assertThat(qc.measurements().get("manuallyApprovedMotion")).isEqualTo(List.of("s4"));
+        assertThat(RealQc.check(tools, composer, RealComposer.OUTPUT, 39000, evidence, cues, Set.of("s4")).failures())
+                .contains("QC_DURATION_OUT_OF_RANGE", "QC_OUTPUT_SPEC");
         assertThat(qc.failures()).isEmpty();
         assertThat(qc.pass()).isTrue();
         assertThat((Double) qc.measurements().get("integratedLufs")).isBetween(-18.0, -14.0);
         var stillAsMotion = new ArrayList<>(evidence);
         stillAsMotion.set(2, new RealQc.SceneEvidence("s3", true, Shots.Kind.STILL, null));
-        assertThat(RealQc.check(tools, composer, RealComposer.OUTPUT, 42000, stillAsMotion, cues).failures())
+        assertThat(RealQc.check(tools, composer, RealComposer.OUTPUT, 42000, stillAsMotion, cues, Set.of("s3", "s4")).failures())
                 .containsExactly("QC_SUBJECT_MOTION_MISSING:s3");
         Path mp4 = temp.resolve("final.mp4");
         Files.write(mp4, output.mp4());

@@ -75,6 +75,8 @@ export const SOURCE_TYPE: Record<string, string> = {
 export const STEP_ERROR: Record<string, string> = {
   MEDIA_PLAN_HOLD: '현재 내레이션 길이와 남은 예산에 맞는 미디어 구성을 찾지 못했습니다.',
   MEDIA_CUE_REVIEW_REQUIRED: '핵심 효과음의 위치를 승인하면 렌더가 재개됩니다.',
+  MEDIA_SUBJECT_MOTION_REVIEW_REQUIRED: '피사체 움직임을 확인해야 합니다. 대상 장면을 검수해 주세요.',
+  MEDIA_MOTION_REVIEW_STALE: '검수한 영상 또는 장면 계획이 변경되었습니다.',
   MEDIA_CUE_REVIEW_STALE: '효과음 검수 뒤 영상이나 음원 입력이 바뀌었습니다.',
   DISCOVERY_NO_ELIGIBLE_CANDIDATE: '선정 가능한 후보 없음',
   DISCOVERY_RESPONSE_INVALID: '저장된 발굴 응답 형식 오류',

@@ -414,6 +414,10 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
             return false;
         }
         var outcome = result.outcome();
+        if (outcome == MediaStageWork.Outcome.HOLD && step.stage() == ProductionStage.RENDER) {
+            // Approval may reuse this attempt. Release its scratch reservation before the lease becomes available.
+            media.finishStage(lease.requestId());
+        }
         boolean applied = fenced(lease, locked -> {
             CostState state = cost.readCostState(locked.id());
             if (state.unresolved() || !state.unappliedReceipts().isEmpty()) {

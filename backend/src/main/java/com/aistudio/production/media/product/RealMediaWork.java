@@ -48,10 +48,11 @@ public class RealMediaWork {
     private final ExchangeRateService rates;
     private final String audioRoot;
     private final MediaCueReviews reviews;
+    private final MediaMotionReviews motionReviews;
 
     RealMediaWork(RealMediaEffectPort real, MediaEffectPort effects, MediaSuppliers suppliers,
             StageSupport support, JsonMapper json, PlanningResultMapper planning, MediaWorkMapper items,
-            LocalMediaAssets assets, ProductionCostService cost, ExchangeRateService rates, MediaCueReviews reviews,
+            LocalMediaAssets assets, ProductionCostService cost, ExchangeRateService rates, MediaCueReviews reviews, MediaMotionReviews motionReviews,
             @Value("${ai-studio.production.media.audio-library-root:}") String audioRoot) {
         this.paid = new RealPaidItems(real, effects, suppliers, json);
         this.suppliers = suppliers;
@@ -64,6 +65,7 @@ public class RealMediaWork {
         this.rates = rates;
         this.audioRoot = audioRoot;
         this.reviews = reviews;
+        this.motionReviews = motionReviews;
     }
 
     public List<String> approvedSkus() {
@@ -401,6 +403,7 @@ public class RealMediaWork {
         var shotMedia = new ArrayList<RealComposer.ShotMedia>();
         var sceneAudio = new ArrayList<CueSheet.SceneAudio>();
         var evidence = new ArrayList<RealQc.SceneEvidence>();
+        var uncertain = new ArrayList<MediaMotionReviews.Scene>();
         var ranges = alignment.millis();
         for (int i = 0; i < shots.size(); i++) {
             var shot = shots.get(i);
@@ -427,7 +430,17 @@ public class RealMediaWork {
             }).toList();
             sceneAudio.add(new CueSheet.SceneAudio(shot, sounds, sceneRanges, probe,
                     (video != null ? video : sprite != null ? sprite : image).identity().sha256()));
-            evidence.add(new RealQc.SceneEvidence(shot.sceneId(), intent.subjectMotionRequired(), shot.kind(), probe));
+            var observed = new RealQc.SceneEvidence(shot.sceneId(), intent.subjectMotionRequired(), shot.kind(), probe);
+            evidence.add(observed);
+            if (observed.motionRequired() && !RealQc.subjectMotion(observed)) {
+                if (shot.kind() != Shots.Kind.CLIP || video == null) {
+                    return blocked("MEDIA_SUBJECT_MOTION_MISSING");
+                }
+                var planned = scenes.scenes().get(i);
+                uncertain.add(new MediaMotionReviews.Scene(shot.sceneId(), Long.toString(video.id()),
+                        video.identity().sha256(), java.util.Objects.toString(planned.direction(), ""),
+                        java.util.Objects.toString(planned.visualDescription(), ""), "SUBJECT_MOTION_UNCERTAIN"));
+            }
         }
         var library = audioLibrary();
         var cues = CueSheet.resolve(sceneAudio, Map.of(), library.library(), java.util.Set.of());
@@ -460,32 +473,51 @@ public class RealMediaWork {
                 return blocked("MEDIA_AUDIO_UNAVAILABLE");
             }
         }
-        if (context.stage() == ProductionStage.RENDER) {
-            if (evidence.stream().anyMatch(scene -> scene.motionRequired() && !RealQc.subjectMotion(scene))) {
-                return new MediaStageWork.Result(MediaStageWork.Outcome.HOLD, "MEDIA_SUBJECT_MOTION_REVIEW_REQUIRED");
+        String motionHash = "";
+        Map<String, String> approvals = Map.of();
+        if (!uncertain.isEmpty()) {
+            motionHash = PlanningJson.encode(Map.of("plan", base.get("planSha256"),
+                    "scenes", accepted.bodyHash(), "targets", uncertain)).hash();
+            var review = context.stage() == ProductionStage.RENDER
+                    ? motionReviews.pending(context.owner(), motionHash, uncertain)
+                    : motionReviews.read(context.owner().requestId());
+            if (review == null || !motionHash.equals(review.sourceSha256())
+                    || !review.approvals().keySet().containsAll(uncertain.stream().map(MediaMotionReviews.Scene::sceneId).toList())) {
+                return context.stage() == ProductionStage.RENDER
+                        ? new MediaStageWork.Result(MediaStageWork.Outcome.HOLD, MediaMotionReviews.HOLD_CODE)
+                        : blocked("MEDIA_MOTION_REVIEW_STALE");
             }
+            approvals = review.approvals();
+        }
+        if (context.stage() == ProductionStage.RENDER) {
             var pcm = support.inputs(context, ProductionStage.TTS, Role.PCM_AUDIO, 1).getFirst();
             var output = composer.compose(shotMedia, support.read(context, pcm), cues, library);
             var lineage = new LinkedHashMap<String, Object>(base);
             lineage.put("mix", output.report());
             lineage.put("cueSheetSha256", cues.sha256());
             lineage.put("audioLibrarySha256", library.librarySha256());
+            lineage.put("motionReviewSha256", motionHash);
             assets.publish(context, List.of(payload(Role.MP4, output.mp4(), lineage)));
         } else {
             var video = support.inputs(context, ProductionStage.RENDER, Role.MP4, 1).getFirst();
             var lineage = json.readTree(assets.lineage(context, video));
             if (!base.get("planSha256").equals(lineage.path("planSha256").asString())
+                    || !motionHash.equals(lineage.path("motionReviewSha256").asString(""))
                     || !cues.sha256().equals(lineage.path("cueSheetSha256").asString())
                     || !library.librarySha256().equals(lineage.path("audioLibrarySha256").asString())) {
                 return blocked("MEDIA_RENDER_INPUT_CHANGED");
             }
             tools.copy(RealComposer.OUTPUT, support.open(context, video));
-            var qc = RealQc.check(tools, composer, RealComposer.OUTPUT, alignment.durationMs(), evidence, cues);
+            var qc = RealQc.check(tools, composer, RealComposer.OUTPUT, alignment.durationMs(), evidence, cues,
+                    approvals.keySet());
             if (!qc.pass()) {
                 return blocked("MEDIA_QC_FAILED");
             }
             var manifest = new LinkedHashMap<String, Object>(base);
             manifest.put("mp4Sha256", video.identity().sha256());
+            if (!motionHash.isEmpty()) {
+                manifest.put("motionReviewSha256", motionHash);
+            }
             manifest.put("cueSheetSha256", cues.sha256());
             manifest.put("audioLibrarySha256", library.librarySha256());
             manifest.put("assets", java.util.stream.Stream.concat(images.values().stream(), videos.values().stream())

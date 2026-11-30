@@ -1405,6 +1405,51 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/production-requests/{id}/motion-review:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    get:
+      operationId: getProductionMotionReview
+      summary: Read the scene clips awaiting subject motion review
+      tags: [Production]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Current scene review and approvals
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MediaMotionReview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      operationId: approveProductionMotionReview
+      summary: Approve subject motion for one scene in the current review
+      tags: [Production]
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourceSha256, sceneId, reason]
+              properties:
+                sourceSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+                sceneId: { type: string, minLength: 1, maxLength: 80 }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '200':
+          description: Current review after approval
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MediaMotionReview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/production-requests/{id}/planning:
     parameters:
       - $ref: '#/components/parameters/ProductionRequestId'
@@ -1624,6 +1669,27 @@ components:
               contentType: { type: string }
               byteLength: { type: string, pattern: '^[1-9][0-9]*$' }
               sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+
+    MediaMotionReview:
+      type: object
+      required: [sourceSha256, scenes, approvals]
+      properties:
+        sourceSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        scenes:
+          type: array
+          items:
+            type: object
+            required: [sceneId, assetId, assetSha256, direction, visualDescription, failureCode]
+            properties:
+              sceneId: { type: string }
+              assetId: { $ref: '#/components/schemas/Id' }
+              assetSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+              direction: { type: string }
+              visualDescription: { type: string }
+              failureCode: { type: string }
+        approvals:
+          type: object
+          additionalProperties: { type: string }
 
     MediaCuePositions:
       type: object
