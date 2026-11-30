@@ -18,14 +18,24 @@ import com.aistudio.production.contract.RealMediaProfile;
  * profile must equal the bundled pack, so a running request never switches to different prompt text.
  */
 public final class WorkerInstructions {
-    public static final String VERSION = "worker-instructions-3";
-    static final String CREATIVE_VERSION = "worker-instructions-4";
+    public static final String VERSION = "worker-instructions-5";
+    static final String CREATIVE_VERSION = "worker-instructions-6";
 
     public record Instruction(String version, String sha256, String text) {}
 
-    /** The bundled strategy no longer matches the pack frozen in the request; nothing is issued. */
+    /** Version of the Worker result contracts the frozen prompts were written for (exchange 1, planning 1, scene plan 1). */
+    public static final String OUTPUT_SCHEMA = "worker-output-1";
+    static final java.util.List<ProductionStage> WORKER_STAGES = java.util.List.of(ProductionStage.DISCOVER,
+            ProductionStage.RESEARCH, ProductionStage.SCRIPT, ProductionStage.SCENES);
+
+    /**
+     * The request cannot receive its frozen instruction: nothing is issued and no attempt is counted. Codes:
+     * {@code WORKER_STRATEGY_CHANGED} / {@code WORKER_STRATEGY_UNAVAILABLE} (composition from a changed bundle),
+     * {@code WORKER_INSTRUCTIONS_UNFROZEN} (a request created before prompts were frozen),
+     * {@code WORKER_INSTRUCTIONS_UNSUPPORTED}, {@code WORKER_OUTPUT_SCHEMA_CHANGED}, {@code WORKER_INSTRUCTIONS_INTEGRITY}.
+     */
     public static final class StrategyChanged extends IllegalStateException {
-        StrategyChanged(String message) {
+        public StrategyChanged(String message) {
             super(message);
         }
     }
@@ -37,8 +47,53 @@ public final class WorkerInstructions {
         return new Instruction(VERSION, CanonicalJson.sha256Hex(text), text);
     }
 
+    /** Freezes the final instruction of every Worker stage and the TTS styles for a request being created. */
+    public static com.aistudio.production.contract.FrozenPrompts freeze(RealMediaProfile profile) {
+        java.util.Map<ProductionStage, com.aistudio.production.contract.FrozenPrompts.Prompt> worker =
+                new java.util.EnumMap<>(ProductionStage.class);
+        for (ProductionStage stage : WORKER_STAGES) {
+            Instruction instruction = forProfile(stage, profile);
+            worker.put(stage, new com.aistudio.production.contract.FrozenPrompts.Prompt(instruction.version(),
+                    instruction.sha256(), instruction.text()));
+        }
+        return new com.aistudio.production.contract.FrozenPrompts(com.aistudio.production.contract.FrozenPrompts.SCHEMA,
+                OUTPUT_SCHEMA, worker, com.aistudio.production.media.product.RealItemInputs.narrationStyle(profile, false),
+                com.aistudio.production.media.product.RealItemInputs.narrationStyle(profile, true));
+    }
+
+    /**
+     * Why the request cannot receive its frozen instruction for this stage, or {@code null}. A request without a
+     * profile (pipelines converted outside the app) keeps the base instructions.
+     */
+    public static String unavailable(ProductionStage stage, RealMediaProfile profile) {
+        if (profile == null) {
+            return null;
+        }
+        var frozen = profile.prompts();
+        if (frozen == null) {
+            return "WORKER_INSTRUCTIONS_UNFROZEN";
+        }
+        if (frozen.schema() != com.aistudio.production.contract.FrozenPrompts.SCHEMA) {
+            return "WORKER_INSTRUCTIONS_UNSUPPORTED";
+        }
+        if (!OUTPUT_SCHEMA.equals(frozen.outputSchema())) {
+            return "WORKER_OUTPUT_SCHEMA_CHANGED";
+        }
+        var prompt = frozen.worker().get(stage);
+        return prompt == null || !prompt.intact() ? "WORKER_INSTRUCTIONS_INTEGRITY" : null;
+    }
+
+    /** The instruction issued to the user: always the frozen bytes of the request, never a fresh composition. */
     static Instruction forSession(WorkerPorts.Session session) {
-        return forProfile(session.stage(), session.profile());
+        if (session.profile() == null) {
+            return forStage(session.stage());
+        }
+        String problem = unavailable(session.stage(), session.profile());
+        if (problem != null) {
+            throw new StrategyChanged(problem);
+        }
+        var prompt = session.profile().prompts().worker().get(session.stage());
+        return new Instruction(prompt.version(), prompt.sha256(), prompt.text());
     }
 
     static Instruction forProfile(ProductionStage stage, RealMediaProfile profile) {

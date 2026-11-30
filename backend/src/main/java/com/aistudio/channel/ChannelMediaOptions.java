@@ -5,8 +5,32 @@ import java.util.Map;
 /** Versioned channel configuration options. Legacy fixture profiles do not consume these values. */
 public record ChannelMediaOptions(boolean subtitlesEnabled, String audioStyle, CreativeProfile creativeProfile,
         String contentStrategy) {
-    /** Fixed content strategies that exist as bundled resources (V2-05A). A channel without one keeps the base prompts. */
-    public static final java.util.Set<String> CONTENT_STRATEGIES = java.util.Set.of("ifnova");
+    /** Production language and format a fixed content strategy requires (V2-05A fix A-H01, A-M02). */
+    public record StrategyRule(String language, String contentType) {}
+
+    /** Fixed content strategies that exist as bundled resources. A channel without one keeps the base prompts. */
+    public static final Map<String, StrategyRule> STRATEGY_RULES = Map.of("ifnova", new StrategyRule("en-US", "SHORTS"));
+    public static final java.util.Set<String> CONTENT_STRATEGIES = STRATEGY_RULES.keySet();
+
+    /**
+     * Server-side check that a channel bound to a strategy uses the strategy's language and Shorts format. Called
+     * when a channel or configuration is saved and again before a request is created, so a UI-only setting is never
+     * trusted. Channels without a strategy are not affected.
+     */
+    public static void requireCompatible(Map<String, Object> providerOptions, String language, String contentType) {
+        String strategy = from(providerOptions).contentStrategy();
+        if (strategy == null) {
+            return;
+        }
+        StrategyRule rule = STRATEGY_RULES.get(strategy);
+        if (!rule.language().equals(language)) {
+            throw new IllegalArgumentException("contentStrategy " + strategy + " requires channel language "
+                    + rule.language());
+        }
+        if (contentType != null && !rule.contentType().equalsIgnoreCase(contentType)) {
+            throw new IllegalArgumentException("contentStrategy " + strategy + " requires " + rule.contentType());
+        }
+    }
 
     public ChannelMediaOptions {
         if (contentStrategy != null && !CONTENT_STRATEGIES.contains(contentStrategy)) {

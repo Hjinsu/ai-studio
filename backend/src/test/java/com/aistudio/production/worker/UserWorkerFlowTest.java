@@ -172,15 +172,38 @@ class UserWorkerFlowTest {
     void aChangedContentStrategyIsRefusedBeforeAnythingIsIssued() {
         var stale = new com.aistudio.production.contract.RealMediaProfile(1, 7, "en-US", "Puck", "CINEMATIC_COMEDY",
                 false, "price-1", com.aistudio.production.contract.RealMediaProfile.ExecutionMode.USER_FILE_WORKER,
-                List.of("x"), null, "ifnova", "0".repeat(64));
+                List.of("x"), null, "ifnova", "0".repeat(64), null);
         var session = new WorkerPorts.Session(OWNER, ProductionStage.SCRIPT, 5, "3000", stale);
         var outcome = flow(Optional.of(session), owner -> false, d -> {}).run(9, "h", Duration.ofMinutes(1),
                 Duration.ofSeconds(5));
-        assertThat(outcome.status()).isEqualTo(UserWorkerFlow.Status.REJECTED);
-        assertThat(outcome.detail()).isEqualTo("WORKER_STRATEGY_CHANGED");
+        // a profile without frozen prompts never gets a freshly composed instruction
+        assertThat(outcome.status()).isEqualTo(UserWorkerFlow.Status.INSTRUCTIONS_UNAVAILABLE);
+        assertThat(outcome.detail()).isEqualTo("WORKER_INSTRUCTIONS_UNFROZEN");
         verify(exchanges, never()).issue(any(), any(), any());
         assertThat(store).isEmpty();
         assertThat(closed).hasValue(1);
+    }
+
+    @Test
+    void sessionsRefusedForUnavailableInstructionsReportAWaitWithoutAnySession() {
+        WorkerPorts.Sessions refusing = new WorkerPorts.Sessions() {
+            @Override
+            public Optional<WorkerPorts.Session> open(long requestId, String holder) {
+                throw new WorkerInstructions.StrategyChanged("WORKER_OUTPUT_SCHEMA_CHANGED");
+            }
+
+            @Override
+            public void close(WorkerPorts.Session s) {
+                closed.incrementAndGet();
+            }
+        };
+        var flow = new UserWorkerFlow(refusing, files(), exchanges, adoption, owner -> false, discovery, planning, JSON,
+                now::get, d -> {});
+        var outcome = flow.run(9, "h", Duration.ofMinutes(1), Duration.ofSeconds(5));
+        assertThat(outcome.status()).isEqualTo(UserWorkerFlow.Status.INSTRUCTIONS_UNAVAILABLE);
+        assertThat(outcome.detail()).isEqualTo("WORKER_OUTPUT_SCHEMA_CHANGED");
+        verify(exchanges, never()).issue(any(), any(), any());
+        assertThat(closed).hasValue(0);
     }
 
     @Test

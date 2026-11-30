@@ -62,6 +62,24 @@ class MediaFlow {
         availability.finishStage(requestId);
     }
 
+    /**
+     * Why the narration input cannot be frozen now, or {@code null}. Frozen TTS items are authoritative and are only
+     * recovered; profiles with frozen prompts never depend on the bundled strategy. Only a request created before
+     * prompts were frozen, whose strategy bundle changed, has to wait.
+     */
+    String narrationUnavailable(long requestId) {
+        if (!items.items(requestId, ProductionStage.TTS).isEmpty()) {
+            return null;
+        }
+        var profile = workerProfile(requestId);
+        if (profile == null || profile.prompts() != null || profile.contentStrategy() == null) {
+            return null;
+        }
+        return com.aistudio.production.content.ContentStrategies.find(profile.contentStrategy())
+                .filter(pack -> pack.sha256().equals(profile.contentStrategySha256())).isPresent()
+                        ? null : "MEDIA_STRATEGY_CHANGED";
+    }
+
     RealMediaProfile workerProfile(long requestId) {
         var profile = profiles.find(requestId);
         if (profile == null) {

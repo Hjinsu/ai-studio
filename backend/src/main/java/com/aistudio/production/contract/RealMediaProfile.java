@@ -11,7 +11,9 @@ public record RealMediaProfile(int version, long channelConfigId, String languag
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
         String contentStrategy,
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        String contentStrategySha256) {
+        String contentStrategySha256,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        FrozenPrompts prompts) {
     public static final String PIPELINE = "v2-media-2";
     public enum ExecutionMode { USER_FILE_WORKER, EXPLICIT_LLM_API }
 
@@ -37,14 +39,14 @@ public record RealMediaProfile(int version, long channelConfigId, String languag
     public RealMediaProfile(int version, long channelConfigId, String language, String voiceId, String audioStyle,
             boolean subtitlesEnabled, String priceVersion, ExecutionMode executionMode, List<String> approvedSkus) {
         this(version, channelConfigId, language, voiceId, audioStyle, subtitlesEnabled, priceVersion, executionMode,
-                approvedSkus, ChannelMediaOptions.CreativeProfile.DEFAULTS, null, null);
+                approvedSkus, ChannelMediaOptions.CreativeProfile.DEFAULTS, null, null, null);
     }
 
     public RealMediaProfile(int version, long channelConfigId, String language, String voiceId, String audioStyle,
             boolean subtitlesEnabled, String priceVersion, ExecutionMode executionMode, List<String> approvedSkus,
             ChannelMediaOptions.CreativeProfile creativeProfile) {
         this(version, channelConfigId, language, voiceId, audioStyle, subtitlesEnabled, priceVersion, executionMode,
-                approvedSkus, creativeProfile, null, null);
+                approvedSkus, creativeProfile, null, null, null);
     }
 
     public static RealMediaProfile fromChannel(long configId, String language, String voiceId,
@@ -52,7 +54,14 @@ public record RealMediaProfile(int version, long channelConfigId, String languag
         return new RealMediaProfile(1, configId, language, voiceId, options.audioStyle(), options.subtitlesEnabled(),
                 priceVersion, mode, approvedSkus, options.creativeProfile(), options.contentStrategy(),
                 options.contentStrategy() == null ? null
-                        : com.aistudio.production.content.ContentStrategies.require(options.contentStrategy()).sha256());
+                        : com.aistudio.production.content.ContentStrategies.require(options.contentStrategy()).sha256(), null);
+    }
+
+    /** Same profile with the prompts composed at request creation frozen into it. */
+    public RealMediaProfile withPrompts(FrozenPrompts frozen) {
+        return new RealMediaProfile(version, channelConfigId, language, voiceId, audioStyle, subtitlesEnabled,
+                priceVersion, executionMode, approvedSkus, creativeProfile, contentStrategy, contentStrategySha256,
+                java.util.Objects.requireNonNull(frozen));
     }
 
     public static List<ProductionStage> order(String pipeline) {

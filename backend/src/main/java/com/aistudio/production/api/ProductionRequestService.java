@@ -164,9 +164,17 @@ class ProductionRequestService {
                         var options = config.providerOptionsJson() == null ? null
                                 : json.readValue(config.providerOptionsJson(),
                                         new tools.jackson.core.type.TypeReference<java.util.Map<String, Object>>() {});
-                        profile = RealMediaProfile.fromChannel(configId, channel.language(), "Puck",
+                        try {
+                            // A-H01: a fixed strategy's language and format are enforced by the server, not the UI.
+                            ChannelMediaOptions.requireCompatible(options, channel.language(), type);
+                        } catch (IllegalArgumentException e) {
+                            throw new ApiException(ErrorCode.POLICY_VIOLATION, e.getMessage());
+                        }
+                        var base = RealMediaProfile.fromChannel(configId, channel.language(), "Puck",
                                 realMedia.priceVersion(), RealMediaProfile.ExecutionMode.USER_FILE_WORKER,
                                 realMedia.approvedSkus(), ChannelMediaOptions.from(options));
+                        // A-H02: the final Worker instructions and TTS styles of this request are frozen now.
+                        profile = base.withPrompts(com.aistudio.production.worker.WorkerInstructions.freeze(base));
                     } else {
                         profile = media.snapshot(configId, channel.language());
                     }
@@ -300,6 +308,8 @@ class ProductionRequestService {
         WorkerReason reason = WorkerReason.WAITING_FOR_USER;
         if (request.leaseValid()) {
             reason = WorkerReason.LEASE_ACTIVE;
+        } else if (first.stage() != ProductionStage.SELECT && instructionsUnavailable(request.id(), first.stage())) {
+            reason = WorkerReason.INSTRUCTIONS_UNAVAILABLE;
         } else if (first.attempts() >= ExecutionProperties.MAX_ATTEMPTS) {
             reason = WorkerReason.ATTEMPTS_EXHAUSTED;
         } else if (first.stage() == ProductionStage.SELECT
@@ -311,6 +321,19 @@ class ProductionRequestService {
             return null;
         }
         return new WorkerStatus(first.stage(), reason);
+    }
+
+    /** The request cannot receive its frozen Worker instruction for this stage (A-H02, A-H03). */
+    private boolean instructionsUnavailable(long requestId, ProductionStage stage) {
+        var stored = profiles.find(requestId);
+        if (stored == null) {
+            return false;
+        }
+        if (!PlanningJson.matches(stored.json(), stored.hash())) {
+            return true;
+        }
+        var profile = json.readValue(stored.json(), RealMediaProfile.class);
+        return com.aistudio.production.worker.WorkerInstructions.unavailable(stage, profile) != null;
     }
 
     private static String idString(Long id) {

@@ -1177,7 +1177,7 @@ export interface components {
                 /** @enum {string} */
                 stage: "DISCOVER" | "SELECT" | "RESEARCH" | "SCRIPT" | "SCENES";
                 /** @enum {string} */
-                reason: "WAITING_FOR_USER" | "WAITING_FOR_SELECTION" | "LEASE_ACTIVE" | "RETRY_WAIT" | "ATTEMPTS_EXHAUSTED";
+                reason: "WAITING_FOR_USER" | "WAITING_FOR_SELECTION" | "LEASE_ACTIVE" | "RETRY_WAIT" | "ATTEMPTS_EXHAUSTED" | "INSTRUCTIONS_UNAVAILABLE";
             } | null;
             steps: {
                 /** @enum {string} */

@@ -107,7 +107,7 @@ export function ChannelSettingsFields({
                 )}
               </Select>
             </FormField>
-            <FormField label="콘텐츠 전략" hint="채널에 고정할 제작 전략입니다. 소재 발굴부터 검수까지 AI 작업 지시에 자동으로 포함되며, 제작 요청을 만들 때의 전략 버전이 그 요청에 고정됩니다.">
+            <FormField label="콘텐츠 전략" hint="채널에 고정할 제작 전략입니다. 소재 발굴부터 검수까지 AI 작업 지시에 자동으로 포함되며, 제작 요청을 만들 때의 최종 지시문이 그 요청에 고정됩니다. IFNOVA 전략은 채널 언어 en-US와 기본 유형 쇼츠에서만 저장됩니다(서버가 검증)." error={errors["providerOptions.realMedia.contentStrategy"]}>
               <Select value={realMedia.contentStrategy ?? ''}
                 onChange={(e) => setRealMedia({ ...realMedia, contentStrategy: e.target.value === '' ? null : e.target.value })}>
                 <option value="">사용 안 함(기본 지시)</option>

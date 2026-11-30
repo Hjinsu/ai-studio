@@ -56,7 +56,7 @@ class ContentStrategyPromptTest {
         for (ProductionStage stage : WORKER) {
             var instruction = WorkerInstructions.forProfile(stage, ifnova);
             String text = instruction.text();
-            assertThat(instruction.version()).isEqualTo("worker-instructions-4+ifnova-strategy-1");
+            assertThat(instruction.version()).isEqualTo("worker-instructions-6+ifnova-strategy-1");
             assertThat(count(text, master)).as(stage + " master once").isEqualTo(1);
             assertThat(count(text, rules)).as(stage + " rules once").isEqualTo(1);
             for (String name : all) {
@@ -108,7 +108,7 @@ class ContentStrategyPromptTest {
         }
         assertThat(WorkerInstructions.forProfile(ProductionStage.RESEARCH, plain))
                 .isEqualTo(WorkerInstructions.forStage(ProductionStage.RESEARCH));
-        assertThat(WorkerInstructions.forProfile(ProductionStage.SCRIPT, plain).version()).isEqualTo("worker-instructions-4");
+        assertThat(WorkerInstructions.forProfile(ProductionStage.SCRIPT, plain).version()).isEqualTo("worker-instructions-6");
         assertThat(WorkerInstructions.forProfile(ProductionStage.SCRIPT, null))
                 .isEqualTo(WorkerInstructions.forStage(ProductionStage.SCRIPT));
     }
@@ -122,11 +122,11 @@ class ContentStrategyPromptTest {
                 .contains("\"contentStrategySha256\":\"" + pack.sha256() + "\"");
         var stale = new RealMediaProfile(1, 7, "en-US", "Puck", "CINEMATIC_COMEDY", false, "price-1",
                 RealMediaProfile.ExecutionMode.USER_FILE_WORKER, List.of("x"), ifnova.creativeProfile(),
-                ContentStrategies.IFNOVA, "0".repeat(64));
+                ContentStrategies.IFNOVA, "0".repeat(64), null);
         assertThatThrownBy(() -> WorkerInstructions.forProfile(ProductionStage.SCRIPT, stale))
                 .isInstanceOf(WorkerInstructions.StrategyChanged.class).hasMessage("WORKER_STRATEGY_CHANGED");
         assertThatThrownBy(() -> new RealMediaProfile(1, 7, "en-US", "Puck", "CINEMATIC_COMEDY", false, "price-1",
-                RealMediaProfile.ExecutionMode.USER_FILE_WORKER, List.of("x"), null, ContentStrategies.IFNOVA, null))
+                RealMediaProfile.ExecutionMode.USER_FILE_WORKER, List.of("x"), null, ContentStrategies.IFNOVA, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> ChannelMediaOptions.from(Map.of("realMedia", Map.of("contentStrategy", "kids"))))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -147,7 +147,7 @@ class ContentStrategyPromptTest {
         assertThat(RealItemInputs.narrationStyle(profile("ko-KR", null), false)).contains("Korean");
         var stale = new RealMediaProfile(1, 7, "en-US", "Puck", "CINEMATIC_COMEDY", false, "price-1",
                 RealMediaProfile.ExecutionMode.USER_FILE_WORKER, List.of("x"), ifnova.creativeProfile(),
-                ContentStrategies.IFNOVA, "1".repeat(64));
+                ContentStrategies.IFNOVA, "1".repeat(64), null);
         assertThatThrownBy(() -> RealItemInputs.narrationStyle(stale, false)).hasMessageContaining("frozen pack");
     }
 }

@@ -34,6 +34,10 @@ public final class RealItemInputs {
     private RealItemInputs() {}
 
     public static String narrationStyle(RealMediaProfile profile, boolean hook) {
+        if (profile.prompts() != null) {
+            // Styles frozen at request creation; a later deployment never changes them for this request.
+            return hook ? profile.prompts().narrationHookStyle() : profile.prompts().narrationStyle();
+        }
         if (profile.contentStrategy() != null) {
             // Fixed channel narration style (frozen with the strategy pack); the hook cue is the only addition.
             var pack = com.aistudio.production.content.ContentStrategies.require(profile.contentStrategy());

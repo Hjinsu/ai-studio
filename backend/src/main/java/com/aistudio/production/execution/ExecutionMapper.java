@@ -210,6 +210,16 @@ interface ExecutionMapper {
     int endStep(@Param("requestId") long requestId, @Param("stepId") long stepId,
             @Param("status") StepStatus status, @Param("code") String code);
 
+    /** Not started yet and not runnable now: wait until a DB-clock due time without counting an attempt. */
+    @Update("""
+            UPDATE production_step
+            SET status = 'RETRY_WAIT', last_error_code = #{code},
+                retry_at = UTC_TIMESTAMP(6) + INTERVAL #{delayMicros} MICROSECOND
+            WHERE id = #{stepId} AND production_request_id = #{requestId} AND status IN ('PENDING', 'RETRY_WAIT')
+            """)
+    int deferStep(@Param("requestId") long requestId, @Param("stepId") long stepId, @Param("code") String code,
+            @Param("delayMicros") long delayMicros);
+
     /** RETRY_WAIT (local retry) or RECOVERY_REQUIRED (effect recheck) with a DB-clock due time. */
     @Update("""
             UPDATE production_step

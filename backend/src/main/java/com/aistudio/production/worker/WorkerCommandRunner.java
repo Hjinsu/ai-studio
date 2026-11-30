@@ -93,7 +93,7 @@ public class WorkerCommandRunner implements ApplicationRunner, ExitCodeGenerator
                 + (outcome.detail() == null ? "" : " " + outcome.detail()));
         exitCode = switch (outcome.status()) {
             case ADOPTED, ALREADY_APPLIED, SELECTED -> 0;
-            case TIMED_OUT -> 3;
+            case TIMED_OUT, INSTRUCTIONS_UNAVAILABLE -> 3;
             case REJECTED, LEASE_UNAVAILABLE, NOT_A_WORKER_STAGE -> 2;
             case FILE_ERROR -> 1;
         };
