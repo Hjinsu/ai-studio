@@ -16,6 +16,15 @@
 ## 인수인계 기록
 작업 ID / 상태 / 변경 파일 / 테스트 명령 및 실제 결과 / 미해결 문제 / 다음 작업 / 필요 환경변수. 커밋 해시는 생성된 경우만 기록.
 
+### V2-05A — IFNOVA 고정 콘텐츠 전략 · IMPLEMENTED (2026-11-30 KST)
+
+- Claude Code. 브랜치 `v2/05-content-strategy`(별도 worktree), 분기 `1f9ea08`. `v2/05-product`는 변경하지 않았다. [구현 보고서](docs/reports/V2-05A_CONTENT_STRATEGY_REPORT.md), [단계별 최종 프롬프트](docs/reports/V2-05A_PROMPTS.md)
+- IFNOVA MASTER PROMPT v1.0 원문과 단계별 전략을 `content-intelligence/` 리소스로 추가했다. 채널 `realMedia.contentStrategy=ifnova`를 요청 프로필에 묶음 SHA-256과 함께 동결하고, Worker 지시문은 단계별로 공통 규칙·MASTER·해당 전략·창작 프로필·기존 스키마·검수(+IFNOVA 검수 전략)를 조합한다. 동결 해시가 다르면 발행·TTS 입력을 거부한다.
+- IFNOVA를 en-US로 전환. 영어 내레이션 프롬프트를 TTS 스타일로 적용. 기본 SCRIPT 지시문의 ko-KR 고정과 TTS 기본 스타일의 한국어 고정을 채널 언어 기준으로 수정. 전략 없는 채널의 프로필 JSON·지시문은 유지.
+- 테스트: 단위 382(실패 0, 건너뜀 2), 통합 297(실패 0, 건너뜀 1), V2-04 `ProductMediaIT` 20/20, 프런트 108, 실제 앱 영어 IFNOVA Fake E2E SUCCEEDED(요청 10). migration·OpenAPI 변경 없음.
+- 별도 커밋으로 `ai-studio` 스킬의 시작 시 읽기 범위와 테스트 실행 범위를 좁혔다(모델·검증 수준 변경 없음).
+- 미검증: 실제 영어 TTS 품질·비용, 실제 Worker 대본의 전략 효과, 별도 세션 독립 검수. 다음: Codex 독립 검수(`1f9ea08..v2/05-content-strategy`).
+
 ### V2-05-INTEGRATION — Claude 인계 · IMPLEMENTED (2026-11-30 KST)
 
 - Codex 사용량 제한으로 사용자가 잔여 통합을 Claude에 인계(이번 인계에 한해 공통 코드 수정 권한). 착수 기준 `72304349`, 미커밋 변경 없음, Codex 커밋 보존. [통합 보고서 Claude 인계 절](docs/reports/V2-05_INTEGRATION_REPORT.md#claude-인계-통합-2026-11-30-kst)

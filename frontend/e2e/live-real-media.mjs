@@ -94,9 +94,10 @@ try {
     initialConfig: {
       defaultContentType: 'SHORTS', shortsMinSeconds: 40, shortsMaxSeconds: 60, longformMinSeconds: 480,
       longformMaxSeconds: 720, syntheticDisclosureDefault: true,
-      contentStrategy: 'Korean science comedy Shorts: one surprising what-if, character-led',
+      contentStrategy: 'Science comedy Shorts for a global English-speaking audience, character-led',
       targetAudience: 'Curious teens and adults', narrationStyle: 'Deadpan', visualStyle: 'Cinematic comedy',
-      providerOptions: { realMedia: { subtitlesEnabled: false, audioStyle: 'CINEMATIC_COMEDY', ...creative } },
+      providerOptions: { realMedia: { subtitlesEnabled: false, audioStyle: 'CINEMATIC_COMEDY', ...creative,
+        ...(process.env.LIVE_STRATEGY ? { contentStrategy: process.env.LIVE_STRATEGY } : {}) } },
     },
   })
   const channelId = channel.id
@@ -175,6 +176,18 @@ try {
   results.status = detail.status
   results.stepsFinal = detail.steps.map((s) => `${s.stage}:${s.status}:${s.attempts}:${s.lastErrorCode ?? ''}`)
   results.cost = { limitKrw: detail.limitKrw, reservedKrw: detail.reservedKrw, recognizedKrw: detail.recognizedKrw }
+  // V2-05A: the Worker request files of this request carry the frozen strategy prompts.
+  results.prompts = []
+  for (const name of readdirSync(join(exchange, 'requestScript'))) {
+    const file = JSON.parse(readFileSync(join(exchange, 'requestScript', name), 'utf8'))
+    if (String(file.identity.requestId) !== String(id)) continue
+    results.prompts.push({ stage: file.identity.stage, version: file.instructionsVersion, sha256: file.instructionsSha256,
+      master: file.instructions.includes('# IFNOVA — SCIENCE CONTENT MASTER PROMPT v1.0'),
+      rules: file.instructions.includes('# Shorts production rules'),
+      review: file.instructions.includes('# Independent review strategy'),
+      own: file.instructions.match(/^# (DISCOVER strategy|Candidate scoring guidance|RESEARCH strategy|SCRIPT strategy|SCENES direction strategy|Sound planning strategy|Anti-patterns to avoid)/gm) ?? [] })
+    writeFileSync(join(out, `prompt-${file.identity.stage.toLowerCase()}.txt`), file.instructions)
+  }
   writeFileSync(join(out, 'request-detail.json'), JSON.stringify(detail, null, 2))
   log('status', detail.status, results.stepsFinal.join(' '))
   if (detail.status !== 'SUCCEEDED') throw new Error(`not succeeded: ${JSON.stringify(results.stepsFinal)}`)

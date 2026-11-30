@@ -93,7 +93,7 @@ class E2eWorkerAuthorTool {
         Object body = switch (identity.stage()) {
             case DISCOVER -> discover(JSON.readValue(input, WorkerDiscoveryRequest.class));
             case RESEARCH -> research(JSON.readValue(input, ProductionPlanning.ResearchInput.class));
-            case SCRIPT -> provider.writeScript(JSON.readValue(input, ProductionPlanning.ScriptInput.class));
+            case SCRIPT -> script(JSON.readValue(input, ProductionPlanning.ScriptInput.class));
             case SCENES -> scenes(JSON.readValue(input, ProductionPlanning.ScenesInput.class));
             default -> throw new IllegalArgumentException(identity.stage().name());
         };
@@ -105,6 +105,17 @@ class E2eWorkerAuthorTool {
         Files.writeString(root.resolve("resultScript").resolve(name),
                 WorkerEnvelopes.writeReview(identity, CanonicalJson.sha256Hex(payload), payload, JSON));
         System.out.println("answered " + identity.stage() + " " + name);
+    }
+
+    /** The English fixture script, tagged with the snapshot language (for example en-US) as the Worker writes it. */
+    private ProductionPlanning.Script script(ProductionPlanning.ScriptInput input) {
+        var script = provider.writeScript(input);
+        String language = input.snapshot().language();
+        if (language == null || !language.startsWith(script.language())) {
+            return script;
+        }
+        return new ProductionPlanning.Script(language, script.segments(), script.hookSegmentIds(),
+                script.estimatedDurationMs(), script.timingRuleVersion(), script.editorialIntent());
     }
 
     private ProductionDiscovery.Response discover(WorkerDiscoveryRequest request) {

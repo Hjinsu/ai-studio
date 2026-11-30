@@ -268,3 +268,11 @@ V10의 `ck_pd_response`는 DISCOVER 응답 존재와 유료 provider_operation �
 - **Worker RESEARCH 근거 저장소**: 승인 설계의 "서버가 보유한 검증 문서(TrustedDocuments)"를 운영자 관리 디렉터리(`ai-studio.production.research.verified-documents-root`, 문서별 url·title·publisher·text·verifiedBy·verifiedAt)로 구현했다. Worker는 쓸 수 없고 텍스트 SHA-256으로만 인용한다. 기존 검수 규칙(RETRIEVED/VERIFIED는 비-fixture 문서, `.invalid` 금지, 인용 일치)은 그대로다. 문서 수집·검증 절차의 운영 정책은 후속 검토 대상이다.
 - **공급자 큐 대기 재확인**: 접수된 비동기 job은 `MEDIA_SUPPLIER_QUEUED`로 3초 후 같은 job을 조회한다. 불명 결과는 기존 5분 재확인과 재발송 금지를 유지한다.
 - **Fake 공급자 전송**: 로컬 E2E 전용, 명시 설정 시에만 활성, 네트워크·실제 키 미사용, 결과·증거에 FAKE 표시. 운영 설정에 넣지 않는다.
+
+### V2-05A IFNOVA 고정 콘텐츠 전략과 글로벌 영어 전환 (2026-11-30 KST, 사용자 결정 반영)
+
+- 사용자가 IFNOVA를 글로벌 영어(en-US) 채널로 전환했다. 이전의 한국어 IFNOVA 요구사항은 대체한다. 관리자 UI는 한국어, 다른 채널의 언어 설정은 유지한다.
+- 사용자 제공 IFNOVA SCIENCE CONTENT MASTER PROMPT v1.0을 원문 그대로 고정 전략으로 사용한다. 카테고리 선택 UI·DB는 두지 않고 채널 설정의 `realMedia.contentStrategy`로 전략 묶음을 고정한다.
+- 전략 묶음은 요청 생성 시 SHA-256과 함께 프로필에 동결되며, 번들 내용이 바뀌면 진행 중인 요청에는 발행하지 않는다. 비용·안전·사실 검증·출력 스키마 계약이 전략보다 우선한다.
+- 참고 채널 분석은 관찰 가설로 별도 문서에 보존하고 주입하지 않는다. 성과 수치는 기록하지 않는다.
+- `ai-studio` 스킬은 읽기·테스트 범위만 좁히고, 비용 원장·lease·fencing·복구 작업의 정확성을 위해 모델은 바꾸지 않는다.
