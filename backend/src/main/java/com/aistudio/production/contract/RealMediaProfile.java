@@ -7,7 +7,13 @@ import com.aistudio.channel.ChannelMediaOptions;
 /** Request-frozen settings for the real media profile. The fixture profile remains separately decoded. */
 public record RealMediaProfile(int version, long channelConfigId, String language, String voiceId,
         String audioStyle, boolean subtitlesEnabled, String priceVersion, ExecutionMode executionMode,
-        List<String> approvedSkus, ChannelMediaOptions.CreativeProfile creativeProfile, SupplierMode supplierMode) {
+        List<String> approvedSkus, ChannelMediaOptions.CreativeProfile creativeProfile,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String contentStrategy,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String contentStrategySha256,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        FrozenPrompts prompts, SupplierMode supplierMode) {
     public static final String PIPELINE = "v2-media-2";
     public enum SupplierMode { FAKE, REAL }
     public enum ExecutionMode { USER_FILE_WORKER, EXPLICIT_LLM_API }
@@ -25,18 +31,38 @@ public record RealMediaProfile(int version, long channelConfigId, String languag
                 || priceVersion == null || priceVersion.isBlank() || executionMode == null) {
             throw new IllegalArgumentException("Invalid real media profile");
         }
+        if ((contentStrategy == null) != (contentStrategySha256 == null)
+                || (contentStrategySha256 != null && !contentStrategySha256.matches("[0-9a-f]{64}"))) {
+            throw new IllegalArgumentException("A content strategy is frozen together with its SHA-256");
+        }
     }
 
     public RealMediaProfile(int version, long channelConfigId, String language, String voiceId, String audioStyle,
             boolean subtitlesEnabled, String priceVersion, ExecutionMode executionMode, List<String> approvedSkus) {
         this(version, channelConfigId, language, voiceId, audioStyle, subtitlesEnabled, priceVersion, executionMode,
-                approvedSkus, ChannelMediaOptions.CreativeProfile.DEFAULTS, null);
+                approvedSkus, ChannelMediaOptions.CreativeProfile.DEFAULTS, null, null, null, null);
+    }
+
+    public RealMediaProfile(int version, long channelConfigId, String language, String voiceId, String audioStyle,
+            boolean subtitlesEnabled, String priceVersion, ExecutionMode executionMode, List<String> approvedSkus,
+            ChannelMediaOptions.CreativeProfile creativeProfile) {
+        this(version, channelConfigId, language, voiceId, audioStyle, subtitlesEnabled, priceVersion, executionMode,
+                approvedSkus, creativeProfile, null, null, null, null);
     }
 
     public static RealMediaProfile fromChannel(long configId, String language, String voiceId,
             String priceVersion, ExecutionMode mode, List<String> approvedSkus, ChannelMediaOptions options, SupplierMode supplierMode) {
         return new RealMediaProfile(1, configId, language, voiceId, options.audioStyle(), options.subtitlesEnabled(),
-                priceVersion, mode, approvedSkus, options.creativeProfile(), java.util.Objects.requireNonNull(supplierMode));
+                priceVersion, mode, approvedSkus, options.creativeProfile(), options.contentStrategy(),
+                options.contentStrategy() == null ? null
+                        : com.aistudio.production.content.ContentStrategies.require(options.contentStrategy()).sha256(), null, java.util.Objects.requireNonNull(supplierMode));
+    }
+
+    /** Same profile with the prompts composed at request creation frozen into it. */
+    public RealMediaProfile withPrompts(FrozenPrompts frozen) {
+        return new RealMediaProfile(version, channelConfigId, language, voiceId, audioStyle, subtitlesEnabled,
+                priceVersion, executionMode, approvedSkus, creativeProfile, contentStrategy, contentStrategySha256,
+                java.util.Objects.requireNonNull(frozen), supplierMode);
     }
 
     public static List<ProductionStage> order(String pipeline) {

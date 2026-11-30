@@ -56,7 +56,8 @@ class ProductionRequestController {
             String contentId, String runId, Instant cancelRequestedAt, String limitKrw, String reservedKrw,
             String recognizedKrw, List<ProductionRequestMapper.Step> steps, WorkerStatus worker) {}
 
-    enum WorkerReason { WAITING_FOR_USER, WAITING_FOR_SELECTION, LEASE_ACTIVE, RETRY_WAIT, ATTEMPTS_EXHAUSTED }
+    enum WorkerReason { WAITING_FOR_USER, WAITING_FOR_SELECTION, LEASE_ACTIVE, RETRY_WAIT, ATTEMPTS_EXHAUSTED,
+        INSTRUCTIONS_UNAVAILABLE }
 
     record WorkerStatus(ProductionStage stage, WorkerReason reason) {}
 

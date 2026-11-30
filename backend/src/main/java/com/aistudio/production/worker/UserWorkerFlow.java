@@ -30,7 +30,9 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public class UserWorkerFlow {
     public enum Status {
-        ADOPTED, ALREADY_APPLIED, SELECTED, TIMED_OUT, REJECTED, LEASE_UNAVAILABLE, NOT_A_WORKER_STAGE, FILE_ERROR
+        ADOPTED, ALREADY_APPLIED, SELECTED, TIMED_OUT, REJECTED, LEASE_UNAVAILABLE, NOT_A_WORKER_STAGE, FILE_ERROR,
+        /** The request cannot receive its frozen instructions; nothing changed and no attempt was counted. */
+        INSTRUCTIONS_UNAVAILABLE
     }
 
     public record Outcome(Status status, ProductionStage stage, String requestFile, String detail) {}
@@ -77,7 +79,12 @@ public class UserWorkerFlow {
     }
 
     public Outcome run(long requestId, String holder, Duration wait, Duration pollEvery) {
-        var opened = sessions.open(requestId, holder);
+        java.util.Optional<Session> opened;
+        try {
+            opened = sessions.open(requestId, holder);
+        } catch (WorkerInstructions.StrategyChanged unavailable) {
+            return new Outcome(Status.INSTRUCTIONS_UNAVAILABLE, null, null, unavailable.getMessage());
+        }
         if (opened.isEmpty()) {
             return new Outcome(Status.LEASE_UNAVAILABLE, null, null, "WORKER_LEASE_UNAVAILABLE");
         }
@@ -93,11 +100,18 @@ public class UserWorkerFlow {
                     && stage != ProductionStage.SCENES) {
                 return new Outcome(Status.NOT_A_WORKER_STAGE, stage, null, stage.name());
             }
+            WorkerInstructions.Instruction instruction;
+            try {
+                // Before issuing: a request never receives prompt text other than the strategy frozen at creation.
+                instruction = WorkerInstructions.forSession(session);
+            } catch (WorkerInstructions.StrategyChanged changed) {
+                return new Outcome(Status.INSTRUCTIONS_UNAVAILABLE, stage, null, changed.getMessage());
+            }
             String fixed = fixedInput(session);
             var request = exchanges.issue(session.owner(), stage, fixed);
             var identity = request.identity();
             String name = WorkerEnvelopes.name(identity);
-            files.publish(Kind.REQUEST, identity, WorkerEnvelopes.request(request, WorkerInstructions.forSession(session), json));
+            files.publish(Kind.REQUEST, identity, WorkerEnvelopes.request(request, instruction, json));
             log.info("Worker request {} published requestScript/{}", requestId, name);
             Instant deadline = clock.get().plus(wait);
             while (true) {

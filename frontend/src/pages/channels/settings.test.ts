@@ -11,7 +11,7 @@ describe('real media channel options', () => {
   it('writes only the realMedia key and keeps other provider options', () => {
     const json = withRealMedia('{"imageModel":"draft"}', { subtitlesEnabled: true, audioStyle: 'CALM_EXPLAINER' })
     expect(JSON.parse(json)).toEqual({ imageModel: 'draft', realMedia: { subtitlesEnabled: true, audioStyle: 'CALM_EXPLAINER' } })
-    expect(realMediaOf(json)).toEqual({ subtitlesEnabled: true, audioStyle: 'CALM_EXPLAINER' })
+    expect(realMediaOf(json)).toEqual({ subtitlesEnabled: true, audioStyle: 'CALM_EXPLAINER', contentStrategy: null })
   })
 
   it('preserves creative settings when toggling subtitles', () => {
@@ -34,5 +34,18 @@ describe('real media channel options', () => {
       before: '자체 자막 꺼짐 · 오디오 시네마틱 코미디',
       after: '자체 자막 켜짐 · 오디오 시네마틱 코미디',
     })
+  })
+})
+
+describe('fixed content strategy option', () => {
+  it('binds and unbinds the IFNOVA strategy without touching other options', () => {
+    const bound = withRealMedia('{"realMedia":{"humorIntensity":4}}',
+      { subtitlesEnabled: false, audioStyle: 'CINEMATIC_COMEDY', contentStrategy: 'ifnova' })
+    expect(JSON.parse(bound).realMedia).toEqual({ humorIntensity: 4, subtitlesEnabled: false, audioStyle: 'CINEMATIC_COMEDY', contentStrategy: 'ifnova' })
+    expect(realMediaOf(bound)?.contentStrategy).toBe('ifnova')
+    const unbound = withRealMedia(bound, { subtitlesEnabled: false, audioStyle: 'CINEMATIC_COMEDY', contentStrategy: null })
+    expect(JSON.parse(unbound).realMedia).not.toHaveProperty('contentStrategy')
+    const after = { ...DEFAULT_SETTINGS, providerOptions: JSON.parse(bound) }
+    expect(realMediaLabel(after)).toBe('자체 자막 꺼짐 · 오디오 시네마틱 코미디 · 전략 IFNOVA 과학 코미디(영어, 글로벌)')
   })
 })

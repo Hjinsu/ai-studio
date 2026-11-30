@@ -213,6 +213,15 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
             if (select ? mapper.awaitingManualChoice(requestId) : !workerExchangeStage(step.stage())) {
                 return Optional.empty();
             }
+            if (!select && media != null) {
+                // A-H03: verify the frozen instruction before the lease or attempt changes; throwing rolls back this
+                // transaction, so a request that cannot receive its prompts waits without spending attempts.
+                String problem = com.aistudio.production.worker.WorkerInstructions.unavailable(step.stage(),
+                        media.workerProfile(requestId));
+                if (problem != null) {
+                    throw new com.aistudio.production.worker.WorkerInstructions.StrategyChanged(problem);
+                }
+            }
             var lease = claimLocked(requestId, holder);
             if (lease.isEmpty()) {
                 return Optional.empty();
@@ -378,6 +387,19 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
         if (recoveryOnly && (!recover || (storedResult && !request.cancelRequested()))) {
             release(lease);
             return false;
+        }
+        if (request.realMedia() && MediaFlow.paidStage(step.stage()) && !recoveryOnly) {
+            String problem = media.supplierModeUnavailableBeforeFreeze(request.id(), step.stage());
+            if (problem == null && step.stage() == ProductionStage.TTS) {
+                // Check before start and freeze, including recovery of a step interrupted before it froze an item.
+                problem = media.narrationUnavailable(request.id());
+            }
+            if (problem != null) {
+                String code = problem;
+                fenced(lease, locked -> mapper.deferStep(locked.id(), step.id(), code, recheckMicros()));
+                release(lease);
+                return false;
+            }
         }
         int attempt = start(lease, step, recover ? 0 : 1);
         MediaStageWork.Result result;

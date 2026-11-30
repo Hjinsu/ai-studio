@@ -211,6 +211,24 @@ interface ExecutionMapper {
     int endStep(@Param("requestId") long requestId, @Param("stepId") long stepId,
             @Param("status") StepStatus status, @Param("code") String code);
 
+    /**
+     * Not runnable now and nothing frozen or sent for this step: wait until a DB-clock due time without counting an
+     * attempt. A step that was never started waits in RETRY_WAIT. A step interrupted before it froze any input
+     * (RUNNING or RECOVERY_REQUIRED) keeps its status and attempts, so it resumes through recovery unchanged.
+     */
+    @Update("""
+            UPDATE production_step s
+            SET s.status = IF(s.status IN ('PENDING', 'RETRY_WAIT'), 'RETRY_WAIT', s.status),
+                s.last_error_code = #{code},
+                s.retry_at = UTC_TIMESTAMP(6) + INTERVAL #{delayMicros} MICROSECOND
+            WHERE s.id = #{stepId} AND s.production_request_id = #{requestId}
+              AND s.status IN ('PENDING', 'RETRY_WAIT', 'RUNNING', 'RECOVERY_REQUIRED')
+              AND NOT EXISTS (SELECT 1 FROM production_media_item i WHERE i.production_step_id = s.id AND i.kind <> 'PROFILE')
+              AND NOT EXISTS (SELECT 1 FROM provider_operation o WHERE o.production_step_id = s.id)
+            """)
+    int deferStep(@Param("requestId") long requestId, @Param("stepId") long stepId, @Param("code") String code,
+            @Param("delayMicros") long delayMicros);
+
     /** RETRY_WAIT (local retry) or RECOVERY_REQUIRED (effect recheck) with a DB-clock due time. */
     @Update("""
             UPDATE production_step

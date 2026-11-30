@@ -62,6 +62,46 @@ class MediaFlow {
         availability.finishStage(requestId);
     }
 
+    String supplierModeUnavailableBeforeFreeze(long requestId, ProductionStage stage) {
+        if (!items.items(requestId, stage).isEmpty()) {
+            return null;
+        }
+        return supplierModeUnavailable(workerProfile(requestId));
+    }
+
+    private String supplierModeUnavailable(RealMediaProfile profile) {
+        if (profile == null || profile.supplierMode() == null) {
+            return "MEDIA_SUPPLIER_MODE_UNVERIFIED";
+        }
+        return profile.supplierMode() == real.supplierMode() ? null : "MEDIA_SUPPLIER_MODE_MISMATCH";
+    }
+
+    /**
+     * Why the narration input cannot be frozen now, or {@code null}. Frozen TTS items are authoritative and are only
+     * recovered (their supplier operation keeps its own lineage); this check only guards a new narration input. Frozen
+     * prompts are used only when this app supports their snapshot format. A request created before prompts were
+     * frozen waits only when its strategy bundle changed.
+     */
+    String narrationUnavailable(long requestId) {
+        if (!items.items(requestId, ProductionStage.TTS).isEmpty()) {
+            return null;
+        }
+        var profile = workerProfile(requestId);
+        if (profile == null) {
+            return null;
+        }
+        if (profile.prompts() != null) {
+            return com.aistudio.production.contract.FrozenPrompts.supported(profile.prompts())
+                    ? null : "MEDIA_PROMPTS_UNSUPPORTED";
+        }
+        if (profile.contentStrategy() == null) {
+            return null;
+        }
+        return com.aistudio.production.content.ContentStrategies.find(profile.contentStrategy())
+                .filter(pack -> pack.sha256().equals(profile.contentStrategySha256())).isPresent()
+                        ? null : "MEDIA_STRATEGY_CHANGED";
+    }
+
     RealMediaProfile workerProfile(long requestId) {
         var profile = profiles.find(requestId);
         if (profile == null) {
@@ -109,11 +149,12 @@ class MediaFlow {
         if (realMedia) {
             if (paidStage(context.stage())) {
                 var profile = json.readValue(context.profileJson(), RealMediaProfile.class);
-                if (profile.supplierMode() != real.supplierMode()) {
+                String problem = supplierModeUnavailable(profile);
+                if (problem != null) {
                     // Finalize any already recorded evidence locally. Never bind a transport for this request.
                     recoverCosts(context, false);
                     return new MediaStageWork.Result(MediaStageWork.Outcome.RECOVERY_REQUIRED,
-                            profile.supplierMode() == null ? "MEDIA_SUPPLIER_MODE_UNVERIFIED" : "MEDIA_SUPPLIER_MODE_MISMATCH");
+                            problem);
                 }
             }
             return real.run(context);

@@ -2148,7 +2148,7 @@ components:
           required: [stage, reason]
           properties:
             stage: { type: string, enum: [DISCOVER, SELECT, RESEARCH, SCRIPT, SCENES] }
-            reason: { type: string, enum: [WAITING_FOR_USER, WAITING_FOR_SELECTION, LEASE_ACTIVE, RETRY_WAIT, ATTEMPTS_EXHAUSTED] }
+            reason: { type: string, enum: [WAITING_FOR_USER, WAITING_FOR_SELECTION, LEASE_ACTIVE, RETRY_WAIT, ATTEMPTS_EXHAUSTED, INSTRUCTIONS_UNAVAILABLE] }
         steps:
           type: array
           items:

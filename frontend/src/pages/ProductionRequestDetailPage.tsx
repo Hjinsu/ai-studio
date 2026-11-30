@@ -58,6 +58,7 @@ const WORKER_REASON = {
   LEASE_ACTIVE: 'Worker가 이 단계를 처리 중입니다.',
   RETRY_WAIT: 'Worker 단계가 재시도 대기 중입니다.',
   ATTEMPTS_EXHAUSTED: 'Worker 시도 횟수가 한도에 도달했습니다.',
+  INSTRUCTIONS_UNAVAILABLE: '이 요청에 고정된 작업 지시문을 사용할 수 없어 대기 중입니다. 시도 횟수는 차감되지 않았습니다. 새 제작 요청을 만들거나 관리자에게 문의하세요.',
 }
 
 /**

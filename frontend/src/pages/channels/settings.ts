@@ -147,9 +147,16 @@ export function toSettings(draft: SettingsDraft): { settings?: ChannelConfigSett
 export interface RealMediaOptions {
   subtitlesEnabled: boolean
   audioStyle: string
+  /** 고정 콘텐츠 전략(서버 리소스). null이면 기본 프롬프트만 사용한다. */
+  contentStrategy?: string | null
 }
 
-export const REAL_MEDIA_DEFAULTS: RealMediaOptions = { subtitlesEnabled: false, audioStyle: 'CINEMATIC_COMEDY' }
+export const REAL_MEDIA_DEFAULTS: RealMediaOptions = { subtitlesEnabled: false, audioStyle: 'CINEMATIC_COMEDY', contentStrategy: null }
+
+/** 서버 ChannelMediaOptions.CONTENT_STRATEGIES와 같은 목록. 카테고리 선택이 아니라 채널에 고정할 전략 묶음이다. */
+export const CONTENT_STRATEGIES: { value: string; label: string }[] = [
+  { value: 'ifnova', label: 'IFNOVA 과학 코미디(영어, 글로벌)' },
+]
 
 export const AUDIO_STYLES: { value: string; label: string }[] = [
   { value: 'CINEMATIC_COMEDY', label: '시네마틱 코미디' },
@@ -176,6 +183,7 @@ export function realMediaOf(providerOptions: string): RealMediaOptions | undefin
   return {
     subtitlesEnabled: typeof value.subtitlesEnabled === 'boolean' ? value.subtitlesEnabled : REAL_MEDIA_DEFAULTS.subtitlesEnabled,
     audioStyle: typeof value.audioStyle === 'string' && value.audioStyle.trim() !== '' ? value.audioStyle : REAL_MEDIA_DEFAULTS.audioStyle,
+    contentStrategy: typeof value.contentStrategy === 'string' ? value.contentStrategy : null,
   }
 }
 
@@ -184,11 +192,16 @@ export function withRealMedia(providerOptions: string, options: RealMediaOptions
   const parsed = parseObject(providerOptions) ?? {}
   const existing = parsed.realMedia
   const media = existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {}
-  return JSON.stringify({ ...parsed, realMedia: { ...media, ...options } }, null, 2)
+  const merged: Record<string, unknown> = { ...media, ...options }
+  if (merged.contentStrategy == null) delete merged.contentStrategy
+  return JSON.stringify({ ...parsed, realMedia: merged }, null, 2)
 }
 
 export function realMediaLabel(settings: ChannelConfigSettings): string {
   const options = realMediaOf(settings.providerOptions ? JSON.stringify(settings.providerOptions) : '') ?? REAL_MEDIA_DEFAULTS
   const style = AUDIO_STYLES.find((s) => s.value === options.audioStyle)?.label ?? options.audioStyle
-  return `자체 자막 ${options.subtitlesEnabled ? '켜짐' : '꺼짐'} · 오디오 ${style}`
+  const strategy = options.contentStrategy
+    ? ` · 전략 ${CONTENT_STRATEGIES.find((s) => s.value === options.contentStrategy)?.label ?? options.contentStrategy}`
+    : ''
+  return `자체 자막 ${options.subtitlesEnabled ? '켜짐' : '꺼짐'} · 오디오 ${style}${strategy}`
 }

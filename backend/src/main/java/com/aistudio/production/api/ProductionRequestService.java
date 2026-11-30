@@ -141,12 +141,23 @@ class ProductionRequestService {
                 if (!"ACTIVE".equals(channel.status())) {
                     throw new ApiException(ErrorCode.POLICY_VIOLATION, "Channel is not active.");
                 }
+                var config = channels.latestConfigInTransaction(channelId);
+                long configId = config.id();
+                var options = config.providerOptionsJson() == null ? null
+                        : json.readValue(config.providerOptionsJson(),
+                                new tools.jackson.core.type.TypeReference<java.util.Map<String, Object>>() {});
+                try {
+                    // A-H01/A-M02: every new request of a fixed-strategy channel (any pipeline, including the
+                    // existing fixed and discovery paths) must match the strategy's language and format. Replays of
+                    // stored requests return above and channels without a strategy are unaffected.
+                    ChannelMediaOptions.requireCompatible(options, channel.language(), type);
+                } catch (IllegalArgumentException e) {
+                    throw new ApiException(ErrorCode.POLICY_VIOLATION, e.getMessage());
+                }
                 BigDecimal limit = mapper.typeLimit(channelId, type);
                 if (limit == null) {
                     throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "An active video budget is required.");
                 }
-                var config = channels.latestConfigInTransaction(channelId);
-                long configId = config.id();
                 String pipeline = real ? RealMediaProfile.PIPELINE : mediaEnabled ? MediaProfile.PIPELINE
                         : discoveryEnabled ? shortsPipeline : "v2-fixed-1";
                 mapper.insert(channelId, configId, actorId, type, pipeline, key, hash,
@@ -161,12 +172,11 @@ class ProductionRequestService {
                 if (mediaEnabled || real) {
                     Object profile;
                     if (real) {
-                        var options = config.providerOptionsJson() == null ? null
-                                : json.readValue(config.providerOptionsJson(),
-                                        new tools.jackson.core.type.TypeReference<java.util.Map<String, Object>>() {});
-                        profile = RealMediaProfile.fromChannel(configId, channel.language(), "Puck",
+                        var base = RealMediaProfile.fromChannel(configId, channel.language(), "Puck",
                                 realMedia.priceVersion(), RealMediaProfile.ExecutionMode.USER_FILE_WORKER,
                                 realMedia.approvedSkus(), ChannelMediaOptions.from(options), realMedia.supplierMode());
+                        // A-H02: the final Worker instructions and TTS styles of this request are frozen now.
+                        profile = base.withPrompts(com.aistudio.production.worker.WorkerInstructions.freeze(base));
                     } else {
                         profile = media.snapshot(configId, channel.language());
                     }
@@ -300,6 +310,8 @@ class ProductionRequestService {
         WorkerReason reason = WorkerReason.WAITING_FOR_USER;
         if (request.leaseValid()) {
             reason = WorkerReason.LEASE_ACTIVE;
+        } else if (first.stage() != ProductionStage.SELECT && instructionsUnavailable(request.id(), first.stage())) {
+            reason = WorkerReason.INSTRUCTIONS_UNAVAILABLE;
         } else if (first.attempts() >= ExecutionProperties.MAX_ATTEMPTS) {
             reason = WorkerReason.ATTEMPTS_EXHAUSTED;
         } else if (first.stage() == ProductionStage.SELECT
@@ -311,6 +323,19 @@ class ProductionRequestService {
             return null;
         }
         return new WorkerStatus(first.stage(), reason);
+    }
+
+    /** The request cannot receive its frozen Worker instruction for this stage (A-H02, A-H03). */
+    private boolean instructionsUnavailable(long requestId, ProductionStage stage) {
+        var stored = profiles.find(requestId);
+        if (stored == null) {
+            return false;
+        }
+        if (!PlanningJson.matches(stored.json(), stored.hash())) {
+            return true;
+        }
+        var profile = json.readValue(stored.json(), RealMediaProfile.class);
+        return com.aistudio.production.worker.WorkerInstructions.unavailable(stage, profile) != null;
     }
 
     private static String idString(Long id) {

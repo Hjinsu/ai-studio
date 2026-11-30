@@ -27,7 +27,7 @@ public final class ProviderInputs {
         public Part {
             requireText(segmentId, 64);
             requireText(text, 4000);
-            requireText(style, 600);
+            requireText(style, 2000);
         }
     }
 
