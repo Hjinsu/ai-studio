@@ -64,6 +64,11 @@ final class RealBundles implements ProductionMediaSupplier {
     }
 
     @Override
+    public Binding binding() {
+        return delegate.binding();
+    }
+
+    @Override
     public Submission submit(Permit permit, String canonicalInput) {
         Submission submission = delegate.submit(permit, canonicalInput);
         return submission instanceof Completed completed ? new Completed(shape(completed.result())) : submission;
@@ -75,8 +80,9 @@ final class RealBundles implements ProductionMediaSupplier {
     }
 
     @Override
-    public ProviderResult retrieve(JobId job) {
-        return shape(delegate.retrieve(job));
+    public ProviderResult retrieve(JobId job, RecoveryCharge charge, boolean evidenceOnly) {
+        var result = delegate.retrieve(job, charge, evidenceOnly);
+        return evidenceOnly ? result : shape(result);
     }
 
     ProviderResult shape(ProviderResult result) {

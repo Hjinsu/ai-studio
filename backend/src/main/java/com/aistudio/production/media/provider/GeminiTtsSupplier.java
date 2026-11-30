@@ -21,6 +21,7 @@ import com.aistudio.production.contract.MediaEffectPort.Payload;
 import com.aistudio.production.contract.MediaEffectPort.ProviderResult;
 import com.aistudio.production.contract.MediaStore.Role;
 import com.aistudio.production.contract.ProductionMediaSupplier;
+import com.aistudio.production.contract.RealMediaProfile.SupplierMode;
 import com.aistudio.production.media.provider.ApprovedSku.Unit;
 
 import tools.jackson.databind.JsonNode;
@@ -64,6 +65,12 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
     @Override
     public Capability capability() {
         return new Capability(sku.namespace(), sku.sku(), Output.NARRATION, false, false, 70_000, 0, 0);
+    }
+
+    @Override
+    public Binding binding() {
+        var mode = http instanceof FakeProviderHttp ? SupplierMode.FAKE : SupplierMode.REAL;
+        return new Binding(mode, ENDPOINT + "|" + sku.endpoint());
     }
 
     public Quote quote() {
@@ -204,7 +211,7 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
     }
 
     @Override
-    public ProviderResult retrieve(JobId job) {
+    public ProviderResult retrieve(JobId job, RecoveryCharge charge, boolean evidenceOnly) {
         throw new ProviderBlocked("PROVIDER_NOT_RETRIEVABLE", "Gemini TTS results cannot be retrieved later");
     }
 }

@@ -99,7 +99,8 @@ interface ExecutionMapper {
               AND r.status IN ('QUEUED', 'RUNNING', 'RECOVERY_REQUIRED')
               AND (r.cancel_requested_at IS NOT NULL OR NOT EXISTS (
                   SELECT 1 FROM production_step h WHERE h.production_request_id = r.id
-                    AND h.status = 'RETRY_WAIT' AND h.last_error_code IN ('MEDIA_PLAN_HOLD', 'MEDIA_CUE_REVIEW_REQUIRED')))
+                    AND h.status = 'RETRY_WAIT' AND h.last_error_code IN
+                        ('MEDIA_PLAN_HOLD', 'MEDIA_CUE_REVIEW_REQUIRED', 'MEDIA_SUBJECT_MOTION_REVIEW_REQUIRED')))
               AND (r.lease_owner IS NULL OR r.lease_until <= UTC_TIMESTAMP(6))
               AND ((r.cancel_requested_at IS NOT NULL AND r.status <> 'RECOVERY_REQUIRED')
                    OR NOT EXISTS (SELECT 1 FROM production_step s

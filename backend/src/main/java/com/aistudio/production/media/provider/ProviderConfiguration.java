@@ -19,6 +19,7 @@ import tools.jackson.databind.json.JsonMapper;
  * Wires the approved SKUs. Real dispatch additionally needs the shared real-dispatch switch (default off).
  * {@code fake-transport=true} (local end-to-end tests only) replaces the network with {@link FakeProviderHttp}:
  * no socket is opened, results are marked FAKE and placeholder credentials are used instead of any real key.
+ * Fake dispatch additionally requires its own switch and a guarded local test database.
  */
 @Configuration
 @EnableConfigurationProperties(ProviderProperties.class)

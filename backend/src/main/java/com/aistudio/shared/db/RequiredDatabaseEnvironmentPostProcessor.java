@@ -29,6 +29,9 @@ public class RequiredDatabaseEnvironmentPostProcessor implements EnvironmentPost
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        if (environment.getProperty("ai-studio.production.media.providers.fake-transport", Boolean.class, false)) {
+            verifyFakeMediaDatabase(environment);
+        }
         if (!environment.acceptsProfiles(DATABASE_PROFILES)) {
             return;
         }
@@ -49,6 +52,16 @@ public class RequiredDatabaseEnvironmentPostProcessor implements EnvironmentPost
                     + " 설정이 없습니다. 허용 DB를 지정하지 않은 profile로는 실행할 수 없습니다.");
         }
         DatabaseTarget.verifyUrl(environment.getProperty("AI_STUDIO_DB_URL"), expectedDatabase);
+    }
+
+    private static void verifyFakeMediaDatabase(ConfigurableEnvironment environment) {
+        String url = environment.getProperty("AI_STUDIO_DB_URL");
+        String schema = DatabaseTarget.databaseNameFromJdbcUrl(url);
+        if (!environment.acceptsProfiles(Profiles.of("local & !prod & !docker"))
+                || schema == null || !schema.matches("ai_studio_(test|e2e)_[a-z0-9_]+")
+                || !url.matches("jdbc:mariadb://(127\\.0\\.0\\.1|localhost):[0-9]+/.*")) {
+            throw new IllegalStateException("Fake media transport requires an isolated loopback test database on the local profile.");
+        }
     }
 
     @Override

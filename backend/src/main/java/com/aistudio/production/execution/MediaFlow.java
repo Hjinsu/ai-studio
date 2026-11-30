@@ -73,10 +73,13 @@ class MediaFlow {
         return json.readValue(profile.json(), RealMediaProfile.class);
     }
 
-    MediaStageWork.Result recoverCosts(MediaStageWork.Context context) {
+    MediaStageWork.Result recoverCosts(MediaStageWork.Context context, boolean realMedia) {
         if (context.stage() != ProductionStage.IMAGE && context.stage() != ProductionStage.TTS) {
             return new MediaStageWork.Result(context.cancelled().getAsBoolean()
                     ? MediaStageWork.Outcome.BLOCKED : MediaStageWork.Outcome.RETRY, "MEDIA_UNAVAILABLE");
+        }
+        if (realMedia && context.cancelled().getAsBoolean()) {
+            return real.recoverCosts(context);
         }
         boolean pending = false;
         for (var frozen : context.items()) {
@@ -104,6 +107,15 @@ class MediaFlow {
 
     MediaStageWork.Result run(MediaStageWork.Context context, boolean realMedia, boolean recover) {
         if (realMedia) {
+            if (paidStage(context.stage())) {
+                var profile = json.readValue(context.profileJson(), RealMediaProfile.class);
+                if (profile.supplierMode() != real.supplierMode()) {
+                    // Finalize any already recorded evidence locally. Never bind a transport for this request.
+                    recoverCosts(context, false);
+                    return new MediaStageWork.Result(MediaStageWork.Outcome.RECOVERY_REQUIRED,
+                            profile.supplierMode() == null ? "MEDIA_SUPPLIER_MODE_UNVERIFIED" : "MEDIA_SUPPLIER_MODE_MISMATCH");
+                }
+            }
             return real.run(context);
         }
         var stages = work.getObject();

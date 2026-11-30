@@ -28,6 +28,14 @@ final class RealQc {
 
     record SceneEvidence(String sceneId, boolean motionRequired, Shots.Kind kind, MotionProbe.Result probe) {}
 
+    static boolean subjectMotion(SceneEvidence scene) {
+        return switch (scene.kind()) {
+            case SPRITE -> true; // A procedural preset moves the subject by construction.
+            case CLIP -> scene.probe() != null && scene.probe().motion();
+            case STILL -> false;
+        };
+    }
+
     record Report(boolean pass, List<String> failures, Map<String, Object> measurements) {
         Report {
             failures = List.copyOf(failures);
@@ -68,12 +76,7 @@ final class RealQc {
             if (!scene.motionRequired()) {
                 continue;
             }
-            boolean moving = switch (scene.kind()) {
-                case SPRITE -> true; // a procedural preset moves the subject by construction
-                case CLIP -> scene.probe() != null && scene.probe().motion();
-                case STILL -> false; // camera moves over a still never satisfy subject motion
-            };
-            if (!moving) {
+            if (!subjectMotion(scene)) {
                 failures.add("QC_SUBJECT_MOTION_MISSING:" + scene.sceneId());
             }
         }

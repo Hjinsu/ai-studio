@@ -41,9 +41,10 @@ final class RealComposer {
     /** Frame-difference analysis of a supplier clip (or any rendered shot) before cues are resolved. */
     MotionProbe.Result probe(String alias, byte[] media) {
         tools.write(alias, media);
-        String out = alias.replace('.', '-') + "-ydif.txt";
+        String out = alias.replace('.', '-') + "-motion.gray";
+        tools.delete(out);
         tools.ffmpeg(Purpose.DECODE_QC, MotionProbe.arguments(alias, out));
-        return MotionProbe.parse(new String(tools.read(out, 8L * 1024 * 1024), StandardCharsets.UTF_8));
+        return MotionProbe.analyze(tools.read(out, MotionProbe.MAX_BYTES));
     }
 
     Output compose(List<ShotMedia> shots, byte[] narrationPcm, CueSheet.Resolution cues, AudioLibrary.Loaded library) {

@@ -179,7 +179,7 @@ class ContentUpgradeIT {
         assertThat(v9History.get(10)).startsWith("13:");
         assertThat(v9History.get(11)).startsWith("14:");
         assertThat(v9History.get(12)).startsWith("15:");
-        assertThat(v9History.getLast()).startsWith("16:");
+        assertThat(v9History.getLast()).startsWith("17:");
         assertThat(checksums()).isEqualTo(beforeV9);
         assertThat(contents.get(view.content().id()).currentRevision()).isEqualTo(view.currentRevision());
         assertThat(jdbc.queryForList("""

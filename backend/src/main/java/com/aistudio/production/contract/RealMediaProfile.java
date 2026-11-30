@@ -7,8 +7,9 @@ import com.aistudio.channel.ChannelMediaOptions;
 /** Request-frozen settings for the real media profile. The fixture profile remains separately decoded. */
 public record RealMediaProfile(int version, long channelConfigId, String language, String voiceId,
         String audioStyle, boolean subtitlesEnabled, String priceVersion, ExecutionMode executionMode,
-        List<String> approvedSkus, ChannelMediaOptions.CreativeProfile creativeProfile) {
+        List<String> approvedSkus, ChannelMediaOptions.CreativeProfile creativeProfile, SupplierMode supplierMode) {
     public static final String PIPELINE = "v2-media-2";
+    public enum SupplierMode { FAKE, REAL }
     public enum ExecutionMode { USER_FILE_WORKER, EXPLICIT_LLM_API }
 
     private static final List<ProductionStage> STAGES = List.of(ProductionStage.DISCOVER, ProductionStage.SELECT,
@@ -29,13 +30,13 @@ public record RealMediaProfile(int version, long channelConfigId, String languag
     public RealMediaProfile(int version, long channelConfigId, String language, String voiceId, String audioStyle,
             boolean subtitlesEnabled, String priceVersion, ExecutionMode executionMode, List<String> approvedSkus) {
         this(version, channelConfigId, language, voiceId, audioStyle, subtitlesEnabled, priceVersion, executionMode,
-                approvedSkus, ChannelMediaOptions.CreativeProfile.DEFAULTS);
+                approvedSkus, ChannelMediaOptions.CreativeProfile.DEFAULTS, null);
     }
 
     public static RealMediaProfile fromChannel(long configId, String language, String voiceId,
-            String priceVersion, ExecutionMode mode, List<String> approvedSkus, ChannelMediaOptions options) {
+            String priceVersion, ExecutionMode mode, List<String> approvedSkus, ChannelMediaOptions options, SupplierMode supplierMode) {
         return new RealMediaProfile(1, configId, language, voiceId, options.audioStyle(), options.subtitlesEnabled(),
-                priceVersion, mode, approvedSkus, options.creativeProfile());
+                priceVersion, mode, approvedSkus, options.creativeProfile(), java.util.Objects.requireNonNull(supplierMode));
     }
 
     public static List<ProductionStage> order(String pipeline) {

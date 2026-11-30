@@ -166,7 +166,7 @@ class ProductionRequestService {
                                         new tools.jackson.core.type.TypeReference<java.util.Map<String, Object>>() {});
                         profile = RealMediaProfile.fromChannel(configId, channel.language(), "Puck",
                                 realMedia.priceVersion(), RealMediaProfile.ExecutionMode.USER_FILE_WORKER,
-                                realMedia.approvedSkus(), ChannelMediaOptions.from(options));
+                                realMedia.approvedSkus(), ChannelMediaOptions.from(options), realMedia.supplierMode());
                     } else {
                         profile = media.snapshot(configId, channel.language());
                     }

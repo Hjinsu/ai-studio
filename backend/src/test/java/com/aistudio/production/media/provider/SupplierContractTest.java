@@ -238,7 +238,7 @@ class SupplierContractTest {
         assertThat(supplier.submit(permit(supplier.quote(), narration()), narration())).isInstanceOf(Unknown.class);
         assertThat(http.calls).hasSize(1);
         assertThat(supplier.poll(new JobId("gemini", "x")).state()).isEqualTo(JobState.UNKNOWN);
-        assertThatThrownBy(() -> supplier.retrieve(new JobId("gemini", "x"))).isInstanceOf(ProviderBlocked.class);
+        assertThatThrownBy(() -> supplier.retrieve(new JobId("gemini", "x"), ProductionMediaSupplier.RecoveryCharge.fromQuote(supplier.quote()), false)).isInstanceOf(ProviderBlocked.class);
         assertThat(http.calls).hasSize(1);
     }
 
@@ -289,6 +289,27 @@ class SupplierContractTest {
     }
 
     static final String JOB = "0f6c1a2b-3c4d-4e5f-8a9b-0123456789ab";
+
+    @Test
+    void acceptedFalJobSettlesAfterExpiryUsingTheOriginalMaximum() {
+        var sku = flux();
+        var http = new ScriptedHttp().reply(200, accepted("fal-ai/flux", JOB))
+                .reply(200, "{\"status\":\"COMPLETED\"}").reply(200, "{\"status\":\"COMPLETED\"}");
+        var input = image(720, 1280);
+        var original = new FalQueueSupplier(sku, input, http, () -> FAL_KEY, JSON, CLOCK, null);
+        var quote = original.quote();
+        var job = ((Accepted) original.submit(permit(quote, input), input)).jobId();
+        var expired = new FalQueueSupplier(sku, input, http, () -> FAL_KEY, JSON,
+                Clock.fixed(sku.validUntil().plusSeconds(1), ZoneOffset.UTC), null);
+        assertThatThrownBy(expired::quote).isInstanceOfSatisfying(ProviderBlocked.class,
+                e -> assertThat(e.code()).isEqualTo("PROVIDER_PRICE_EXPIRED"));
+        assertThat(expired.poll(job).state()).isEqualTo(JobState.SUCCEEDED);
+        var recovery = expired.retrieve(job, ProductionMediaSupplier.RecoveryCharge.fromQuote(quote), true);
+        assertThat(recovery.payloads()).isEmpty();
+        assertThat(recovery.proof().amount()).isEqualByComparingTo(quote.maximumAmount());
+        assertThat(recovery.proof().currency()).isEqualTo(quote.currency());
+        assertThat(http.calls).extracting(ProviderHttp.Call::method).containsExactly("POST", "GET", "GET");
+    }
 
     @Test
     void fluxSubmitsOnceAndReturnsTheQueueJob() {
@@ -364,7 +385,7 @@ class SupplierContractTest {
                 + "\"content_type\":\"image/png\"}],\"seed\":1001,\"has_nsfw_concepts\":[false]}";
         var http = new ScriptedHttp().reply(200, "{\"status\":\"COMPLETED\"}").reply(200, result).bytes(200, png);
         var supplier = new FalQueueSupplier(flux(), image(720, 1280), http, () -> FAL_KEY, JSON, CLOCK, null);
-        var retrieved = supplier.retrieve(new JobId("fal", JOB));
+        var retrieved = supplier.retrieve(new JobId("fal", JOB), ProductionMediaSupplier.RecoveryCharge.fromQuote(supplier.quote()), false);
         assertThat(retrieved.payloads()).singleElement().satisfies(p -> {
             assertThat(p.role()).isEqualTo(Role.SOURCE_IMAGE);
             MediaMetadata.require(p, JSON);
@@ -378,7 +399,7 @@ class SupplierContractTest {
         String foreign = result.replace("v3b.fal.media", "evil.example.com");
         var redirected = new ScriptedHttp().reply(200, "{\"status\":\"COMPLETED\"}").reply(200, foreign);
         var other = new FalQueueSupplier(flux(), image(720, 1280), redirected, () -> FAL_KEY, JSON, CLOCK, null);
-        assertThatThrownBy(() -> other.retrieve(new JobId("fal", JOB))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> other.retrieve(new JobId("fal", JOB), ProductionMediaSupplier.RecoveryCharge.fromQuote(other.quote()), false)).isInstanceOf(IllegalStateException.class);
         assertThat(redirected.calls).hasSize(2);
     }
 
@@ -391,7 +412,7 @@ class SupplierContractTest {
         for (String reply : List.of(landscape, flagged)) {
             var http = new ScriptedHttp().reply(200, "{\"status\":\"COMPLETED\"}").reply(200, reply);
             var supplier = new FalQueueSupplier(flux(), image(720, 1280), http, () -> FAL_KEY, JSON, CLOCK, null);
-            var result = supplier.retrieve(new JobId("fal", JOB));
+            var result = supplier.retrieve(new JobId("fal", JOB), ProductionMediaSupplier.RecoveryCharge.fromQuote(supplier.quote()), false);
             assertThat(result.payloads()).isEmpty();
             assertThat(http.calls).hasSize(2);
         }
@@ -431,7 +452,7 @@ class SupplierContractTest {
                 + "\"width\":720,\"height\":1280,\"fps\":30,\"duration\":5,\"num_frames\":150},\"seed\":4}";
         var http = new ScriptedHttp().reply(200, "{\"status\":\"COMPLETED\"}").reply(200, result).bytes(200, mp4);
         var supplier = new FalQueueSupplier(wan(), video(), http, () -> FAL_KEY, JSON, CLOCK, sha -> FRAME);
-        var retrieved = supplier.retrieve(new JobId("fal", JOB));
+        var retrieved = supplier.retrieve(new JobId("fal", JOB), ProductionMediaSupplier.RecoveryCharge.fromQuote(supplier.quote()), false);
         assertThat(retrieved.payloads()).singleElement().satisfies(p -> {
             assertThat(p.role()).isEqualTo(Role.SOURCE_VIDEO);
             assertThat(JSON.readTree(p.lineageJson()).path("startFrameSha256").asString()).isEqualTo(SupplierChecks.sha256(FRAME));

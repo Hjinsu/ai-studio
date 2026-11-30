@@ -67,7 +67,7 @@ class RealBundlesTest {
         }
 
         @Override
-        public ProviderResult retrieve(JobId job) {
+        public ProviderResult retrieve(JobId job, RecoveryCharge charge, boolean evidenceOnly) {
             return result;
         }
     }
@@ -136,7 +136,7 @@ class RealBundlesTest {
         AtomicReference<String> failure = new AtomicReference<>();
         var bundles = new RealBundles(supplier, List.of(Map.entry("seg-1", "x")), 0, null, ProductTestKit.JSON,
                 failure::set);
-        var result = bundles.retrieve(new ProductionMediaSupplier.JobId("fal", "id"));
+        var result = bundles.retrieve(new ProductionMediaSupplier.JobId("fal", "id"), null, false);
         assertThat(result.payloads()).isEmpty();
         assertThat(result.proof()).isEqualTo(PROOF);
         assertThat(failure.get()).isEqualTo("MEDIA_AUDIO_INVALID");
@@ -156,7 +156,7 @@ class RealBundlesTest {
         var supplier = new Fixed(ProductionMediaSupplier.Output.IMAGE,
                 new ProviderResult(PROOF, List.of(source(Role.SOURCE_IMAGE, "image/png", png))));
         var bundles = new RealBundles(supplier, List.of(), 0, null, ProductTestKit.JSON, code -> {});
-        var result = bundles.retrieve(new ProductionMediaSupplier.JobId("fal", "id"));
+        var result = bundles.retrieve(new ProductionMediaSupplier.JobId("fal", "id"), null, false);
         assertThat(result.payloads()).extracting(Payload::role).containsExactly(Role.SOURCE_IMAGE, Role.NORMALIZED_IMAGE);
         var normalized = result.payloads().get(1);
         MediaMetadata.require(normalized, ProductTestKit.JSON);
@@ -181,7 +181,7 @@ class RealBundlesTest {
                 new ProviderResult(PROOF, List.of(source(Role.SOURCE_VIDEO, "video/mp4", mp4))));
         var bundles = new RealBundles(supplier, List.of(), 5000,
                 () -> MediaTools.open(runner, new Scratch(1, 2, 1), () -> false), ProductTestKit.JSON, code -> {});
-        var result = bundles.retrieve(new ProductionMediaSupplier.JobId("fal", "id"));
+        var result = bundles.retrieve(new ProductionMediaSupplier.JobId("fal", "id"), null, false);
         assertThat(result.payloads()).extracting(Payload::role).containsExactly(Role.SOURCE_VIDEO, Role.NORMALIZED_VIDEO);
         Path normalized = temp.resolve("normalized.mp4");
         Files.write(normalized, read(result.payloads().get(1)));
@@ -194,7 +194,7 @@ class RealBundlesTest {
         AtomicReference<String> failure = new AtomicReference<>();
         var wrongLength = new RealBundles(supplier, List.of(), 10_000,
                 () -> MediaTools.open(runner, new Scratch(1, 3, 1), () -> false), ProductTestKit.JSON, failure::set);
-        assertThat(wrongLength.retrieve(new ProductionMediaSupplier.JobId("fal", "id")).payloads()).isEmpty();
+        assertThat(wrongLength.retrieve(new ProductionMediaSupplier.JobId("fal", "id"), null, false).payloads()).isEmpty();
         assertThat(failure.get()).isEqualTo("MEDIA_VIDEO_INVALID");
     }
 

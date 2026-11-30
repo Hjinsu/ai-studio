@@ -12,6 +12,20 @@ import com.aistudio.production.contract.ProductionCostPort.StepOwner;
 
 @Mapper
 interface ProductionProviderJobMapper {
+    record DispatchBinding(long operationId, String mode, String route, String priceVersion) {}
+
+    @Select("""
+            SELECT operation_id, supplier_mode AS mode, supplier_route AS route, price_version
+            FROM production_provider_binding WHERE operation_id = #{operationId}
+            """)
+    DispatchBinding binding(long operationId);
+
+    @Insert("""
+            INSERT INTO production_provider_binding (operation_id, supplier_mode, supplier_route, price_version)
+            VALUES (#{operationId}, #{mode}, #{route}, #{priceVersion})
+            """)
+    int bind(DispatchBinding binding);
+
     record Job(long operationId, String providerNamespace, String providerJobId, Instant submittedAt,
             String submissionSha256, Instant nextPollAt) {}
 

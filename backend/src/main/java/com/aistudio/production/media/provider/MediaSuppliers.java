@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 import com.aistudio.production.contract.ProductionMediaSupplier;
+import com.aistudio.production.contract.RealMediaProfile.SupplierMode;
 import com.aistudio.production.contract.ProductionMediaSupplier.Output;
 import com.aistudio.production.contract.ProductionMediaSupplier.Quote;
 
@@ -40,6 +41,10 @@ public final class MediaSuppliers {
         this.falKey = falKey;
         this.json = json;
         this.clock = clock;
+    }
+
+    public SupplierMode mode() {
+        return http instanceof FakeProviderHttp ? SupplierMode.FAKE : SupplierMode.REAL;
     }
 
     public Optional<ApprovedSku> sku(String namespace, String sku) {

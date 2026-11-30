@@ -70,6 +70,14 @@ public class RealMediaWork {
         return List.of(NARRATION_SKU, IMAGE_SKU, VIDEO_SKU);
     }
 
+    public RealMediaProfile.SupplierMode supplierMode() {
+        return suppliers.mode();
+    }
+
+    public MediaStageWork.Result recoverCosts(MediaStageWork.Context context) {
+        return paid.recoverCosts(context);
+    }
+
     public String priceVersion() {
         return suppliers.sku("gemini", NARRATION_SKU).map(sku -> sku.priceVersion()).orElse("UNAVAILABLE");
     }
@@ -402,7 +410,7 @@ public class RealMediaWork {
             var video = videos.get("video:" + shot.sceneId());
             byte[] clip = video == null ? null : support.read(context, video);
             var probe = clip == null ? null : composer.probe("motion" + i + ".mp4", clip);
-            if (probe != null) {
+            if (probe != null && probe.confidentPeak()) {
                 shot = shot.withHit(probe.peakMs());
             }
             shotMedia.add(new RealComposer.ShotMedia(shot, support.read(context, image),
@@ -453,6 +461,9 @@ public class RealMediaWork {
             }
         }
         if (context.stage() == ProductionStage.RENDER) {
+            if (evidence.stream().anyMatch(scene -> scene.motionRequired() && !RealQc.subjectMotion(scene))) {
+                return new MediaStageWork.Result(MediaStageWork.Outcome.HOLD, "MEDIA_SUBJECT_MOTION_REVIEW_REQUIRED");
+            }
             var pcm = support.inputs(context, ProductionStage.TTS, Role.PCM_AUDIO, 1).getFirst();
             var output = composer.compose(shotMedia, support.read(context, pcm), cues, library);
             var lineage = new LinkedHashMap<String, Object>(base);

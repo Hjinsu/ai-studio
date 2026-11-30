@@ -20,6 +20,7 @@ import com.aistudio.production.contract.MediaEffectPort.Payload;
 import com.aistudio.production.contract.MediaEffectPort.ProviderResult;
 import com.aistudio.production.contract.MediaStore.Role;
 import com.aistudio.production.contract.ProductionMediaSupplier;
+import com.aistudio.production.contract.RealMediaProfile.SupplierMode;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -80,6 +81,12 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
                 ? new Capability(sku.namespace(), sku.sku(), Output.IMAGE_TO_VIDEO, true, false,
                         video.durationSeconds() * 1000, 720, 1280)
                 : new Capability(sku.namespace(), sku.sku(), Output.IMAGE, true, false, 0, 1440, 2560);
+    }
+
+    @Override
+    public Binding binding() {
+        var mode = http instanceof FakeProviderHttp ? SupplierMode.FAKE : SupplierMode.REAL;
+        return new Binding(mode, QUEUE_HOST + "|" + sku.endpoint() + "|" + sku.queueAppPath());
     }
 
     public Quote quote() {
@@ -184,24 +191,31 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
     }
 
     @Override
-    public ProviderResult retrieve(JobId job) {
+    public ProviderResult retrieve(JobId job, RecoveryCharge charge, boolean evidenceOnly) {
         String id = own(job);
-        var maximum = quote().maximumAmount();
+        if (!sku.sku().equals(charge.sku())) {
+            throw new IllegalArgumentException("Recovery quote SKU differs from the job");
+        }
+        var maximum = charge.maximumAmount();
+        String currency = charge.currency();
         JsonNode status = readJson(statusUri(id));
         if (status == null || !"COMPLETED".equals(status.path("status").asString(""))) {
             throw new IllegalStateException("fal job is not completed");
         }
         String requestId = "fal-" + id;
         if (status.hasNonNull("error")) {
-            return failed(requestId, maximum, "job error " + status.path("error_type").asString("unknown"));
+            return failed(requestId, maximum, currency, "job error " + status.path("error_type").asString("unknown"));
+        }
+        // The bill is the fixed approved unit count of the frozen input (MP rounded up, requested seconds).
+        String evidence = (http instanceof FakeProviderHttp ? "FAKE transport; " : "")
+                + "fixed units x %s; console reconciliation pending".formatted(charge.priceVersion());
+        if (evidenceOnly || sku.rights() == null || !sku.rights().complete()) {
+            return new ProviderResult(new ExecutionProof(requestId, "fal-" + id, maximum, currency, evidence), List.of());
         }
         JsonNode result = readJson(resultUri(id));
         if (result == null) {
             throw new IllegalStateException("fal result unavailable");
         }
-        // The bill is the fixed approved unit count of the frozen input (MP rounded up, requested seconds).
-        String evidence = (http instanceof FakeProviderHttp ? "FAKE transport; " : "")
-                + "fixed units x %s; console reconciliation pending".formatted(sku.priceVersion());
         if (input instanceof ProviderInputs.Image image) {
             JsonNode first = result.path("images").path(0);
             String mime = first.path("content_type").asString("");
@@ -209,32 +223,33 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
                     || first.path("height").asInt() != image.height()
                     || !(mime.equals("image/png") || mime.equals("image/jpeg"))
                     || result.path("has_nsfw_concepts").path(0).asBoolean(true)) {
-                return failed(requestId, maximum, evidence + "; image metadata rejected");
+                return failed(requestId, maximum, currency, evidence + "; image metadata rejected");
             }
             byte[] bytes = download(first.path("url").asString(""), MAX_IMAGE_BYTES);
             if (bytes == null) {
                 throw new IllegalStateException("fal image download incomplete");
             }
-            return completed(requestId, maximum, evidence, Role.SOURCE_IMAGE, mime, bytes, id,
+            return completed(requestId, maximum, currency, charge.priceVersion(), evidence, Role.SOURCE_IMAGE, mime, bytes, id,
                     Map.of("seed", result.path("seed").asLong(-1)));
         }
         var video = (ProviderInputs.Video) input;
         JsonNode file = result.path("video");
         if (!"video/mp4".equals(file.path("content_type").asString(""))
                 || Math.abs(file.path("duration").asDouble(-1) - video.durationSeconds()) > 0.25) {
-            return failed(requestId, maximum, evidence + "; video metadata rejected");
+            return failed(requestId, maximum, currency, evidence + "; video metadata rejected");
         }
         byte[] bytes = download(file.path("url").asString(""), MAX_VIDEO_BYTES);
         if (bytes == null) {
             throw new IllegalStateException("fal video download incomplete");
         }
-        return completed(requestId, maximum, evidence, Role.SOURCE_VIDEO, "video/mp4", bytes, id,
+        return completed(requestId, maximum, currency, charge.priceVersion(), evidence, Role.SOURCE_VIDEO, "video/mp4", bytes, id,
                 Map.of("width", file.path("width").asInt(), "height", file.path("height").asInt(),
                         "fps", file.path("fps").asDouble(), "duration", file.path("duration").asDouble(),
                         "startFrameSha256", video.startFrameSha256()));
     }
 
-    private ProviderResult completed(String requestId, java.math.BigDecimal amount, String evidence, Role role,
+    private ProviderResult completed(String requestId, java.math.BigDecimal amount, String currency,
+            String priceVersion, String evidence, Role role,
             String mime, byte[] bytes, String id, Map<String, Object> extra) {
         String sha = SupplierChecks.sha256(bytes);
         Map<String, Object> lineage = new LinkedHashMap<>();
@@ -242,18 +257,18 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         lineage.put("provider", sku.namespace());
         lineage.put("sku", sku.sku());
         lineage.put("endpoint", sku.endpoint());
-        lineage.put("priceVersion", sku.priceVersion());
+        lineage.put("priceVersion", priceVersion);
         lineage.put("providerJobId", id);
         lineage.put("mode", http instanceof FakeProviderHttp ? "FAKE" : "REAL");
         lineage.putAll(extra);
         var payload = new Payload(role, mime, bytes.length, json.writeValueAsString(lineage),
                 json.writeValueAsString(sku.rightsRecord(sha)), () -> new ByteArrayInputStream(bytes));
         return new ProviderResult(new ExecutionProof(requestId, "media-" + sha.substring(0, 32), amount,
-                sku.currency(), evidence), List.of(payload));
+                currency, evidence), List.of(payload));
     }
 
-    private ProviderResult failed(String requestId, java.math.BigDecimal amount, String evidence) {
-        return new ProviderResult(new ExecutionProof(requestId, "failed-" + requestId, amount, sku.currency(),
+    private ProviderResult failed(String requestId, java.math.BigDecimal amount, String currency, String evidence) {
+        return new ProviderResult(new ExecutionProof(requestId, "failed-" + requestId, amount, currency,
                 evidence), List.of());
     }
 

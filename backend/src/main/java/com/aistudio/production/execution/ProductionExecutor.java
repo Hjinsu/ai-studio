@@ -389,7 +389,7 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
                     frozen.profile().json(), frozen.profile().hash(), frozen.items(), mediaCancellation(lease),
                     recoveryOnly);
             result = withHeartbeat(lease, () -> {
-                MediaStageWork.Result prepared = recoveryOnly ? media.recoverCosts(context)
+                MediaStageWork.Result prepared = recoveryOnly ? media.recoverCosts(context, request.realMedia())
                         : media.run(context, request.realMedia(), recover);
                 if (step.stage() == ProductionStage.QC && prepared.outcome() == MediaStageWork.Outcome.APPLIED
                         && !context.cancelled().getAsBoolean()) {

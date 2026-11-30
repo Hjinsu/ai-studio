@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
@@ -111,6 +112,7 @@ import com.aistudio.production.worker.WorkerEnvelopes;
 import com.aistudio.production.worker.WorkerPorts.Kind;
 import com.aistudio.production.contract.ProductionMediaSupplier;
 import com.aistudio.production.contract.RealMediaEffectPort;
+import com.aistudio.production.contract.RealMediaProfile.SupplierMode;
 import com.aistudio.production.discovery.DiscoveryFixtures;
 import com.aistudio.production.discovery.DiscoveryRules;
 import com.aistudio.production.discovery.RuleBasedDiscoveryEvaluator;
@@ -140,6 +142,7 @@ import tools.jackson.databind.json.JsonMapper;
         "ai-studio.production.planning-enabled=true",
         "ai-studio.production.media.enabled=true",
         "ai-studio.production.media.real-dispatch-enabled=true",
+        "ai-studio.production.media.providers.fake-dispatch-enabled=true",
         "ai-studio.production.media.real-pipeline-enabled=true",
         "ai-studio.production.media.fixture-catalog=it-fixture-1",
         "ai-studio.production.media.voice-id=it-voice" })
@@ -189,6 +192,9 @@ class PlanningExecutionIT {
 
     @Autowired
     ManualWorkerExchange workerExchange;
+
+    @MockitoSpyBean(name = "fixtureMediaSuppliers")
+    MediaSuppliers fixtureMediaSuppliers;
 
     @Test
     void exchangeRejectsStaleLeaseAndAppliesOnlyOnceAfterReclaim() {
@@ -334,12 +340,14 @@ class PlanningExecutionIT {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(ints = {0, 42, 61})
+    @org.junit.jupiter.params.provider.ValueSource(ints = {-2, -1, 0, 42, 61})
     void reviewedWorkerPlanningHandsOffToNarration(int narrationSeconds) throws Exception {
         boolean appPipeline = narrationSeconds > 0;
         discover(VENUS);
-        long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\""
-                + (appPipeline ? ",\"pipelineVersion\":\"v2-media-2\"" : ""));
+        if (narrationSeconds == -2) {
+            doReturn(SupplierMode.FAKE).when(fixtureMediaSuppliers).mode();
+        }
+        long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\",\"pipelineVersion\":\"v2-media-2\"");
         jdbc.update("""
                 UPDATE production_request SET pipeline_version = 'v2-media-2', lease_owner = 'manual',
                     lease_epoch = 1, lease_until = UTC_TIMESTAMP(6) + INTERVAL 2 MINUTE, status = 'RUNNING'
@@ -472,7 +480,7 @@ class PlanningExecutionIT {
                     WHERE production_request_id = ? AND kind = 'TTS' AND state = 'APPLIED'
                     """, String.class, request)).isEqualTo("narration");
         } else {
-            verifyRealSupplierLifecycle(request);
+            verifyRealSupplierLifecycle(request, narrationSeconds);
         }
     }
 
@@ -507,7 +515,7 @@ class PlanningExecutionIT {
         assertThat(workerAdoption.adopt(owner, fixed.json(), draft, review)).isFalse();
     }
 
-    private void verifyRealSupplierLifecycle(long request) {
+    private void verifyRealSupplierLifecycle(long request, int scenario) {
         long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'IMAGE'",
                 Long.class, request);
         jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = 1 WHERE id = ?", step);
@@ -519,12 +527,15 @@ class PlanningExecutionIT {
         var supplier = org.mockito.Mockito.mock(ProductionMediaSupplier.class);
         org.mockito.Mockito.when(supplier.capability()).thenReturn(new ProductionMediaSupplier.Capability(
                 "fixture-account", "fixture-image", ProductionMediaSupplier.Output.IMAGE, true, false, 0, 1280, 1280));
+        var binding = new ProductionMediaSupplier.Binding(scenario == -2 ? SupplierMode.FAKE : SupplierMode.REAL,
+                "isolated-test-route");
+        org.mockito.Mockito.when(supplier.binding()).thenReturn(binding);
         var job = new ProductionMediaSupplier.JobId("fixture-account", "fixture-job-" + request);
         org.mockito.Mockito.when(supplier.submit(any(), any())).thenReturn(
                 new ProductionMediaSupplier.Accepted(job), new ProductionMediaSupplier.Unknown());
         org.mockito.Mockito.when(supplier.poll(job)).thenReturn(new ProductionMediaSupplier.Observation(
                 ProductionMediaSupplier.JobState.SUCCEEDED, null));
-        org.mockito.Mockito.when(supplier.retrieve(job)).thenReturn(new MediaEffectPort.ProviderResult(
+        org.mockito.Mockito.when(supplier.retrieve(org.mockito.ArgumentMatchers.eq(job), any(), anyBoolean())).thenReturn(new MediaEffectPort.ProviderResult(
                 new MediaEffectPort.ExecutionProof("fixture-request", "fixture-result", BigDecimal.ONE, "KRW",
                         "isolated receipt"), Ports.payloads(ProductionStage.IMAGE)));
         var quote = new ProductionMediaSupplier.Quote("fixture-image", "approved-fixture", "KRW",
@@ -532,6 +543,20 @@ class PlanningExecutionIT {
         var item = new MediaEffectPort.Item(owner, first);
         assertThat(realEffects.executeReal(item, quote, supplier).disposition())
                 .isEqualTo(ProductionCostPort.Disposition.WAITING);
+        if (scenario == -2) {
+            verifyModeChangeDoesNotCallSupplier(owner, second, item, quote, supplier);
+            doReturn(SupplierMode.REAL).when(fixtureMediaSuppliers).mode();
+            assertThat(executionMapper.release(request, "manual", 1)).isEqualTo(1);
+            executor.runOnce("restart-with-real-settings");
+            assertThat(jdbc.queryForObject("SELECT last_error_code FROM production_step WHERE id = ?",
+                    String.class, step)).isEqualTo("MEDIA_SUPPLIER_MODE_MISMATCH");
+            verify(supplier, never()).poll(any());
+            return;
+        }
+        if (scenario == -1) {
+            verifyCancelledJobSettles(request, step, encoded, job, supplier);
+            return;
+        }
         var result = realEffects.recoverReal(item, supplier);
         assertThat(result.disposition()).isEqualTo(ProductionCostPort.Disposition.RECEIPT);
         assertThat(result.receipt().outcome()).isEqualTo(ProductionCostPort.Outcome.RESULT_ADOPTED);
@@ -568,7 +593,7 @@ class PlanningExecutionIT {
         realEffects.attachKnownJob(unknown, recoveredJob, evidence, Actor.admin(admin.id()));
         org.mockito.Mockito.when(supplier.poll(recoveredJob)).thenReturn(new ProductionMediaSupplier.Observation(
                 ProductionMediaSupplier.JobState.SUCCEEDED, null));
-        org.mockito.Mockito.when(supplier.retrieve(recoveredJob)).thenReturn(new MediaEffectPort.ProviderResult(
+        org.mockito.Mockito.when(supplier.retrieve(org.mockito.ArgumentMatchers.eq(recoveredJob), any(), anyBoolean())).thenReturn(new MediaEffectPort.ProviderResult(
                 new MediaEffectPort.ExecutionProof("confirmed-request", "confirmed-result", BigDecimal.ONE, "KRW",
                         "confirmed receipt"), Ports.payloads(ProductionStage.IMAGE)));
         var recovered = realEffects.recoverReal(unknownItem, supplier);
@@ -576,6 +601,66 @@ class PlanningExecutionIT {
         assertThat(recovered.receipt().outcome()).isEqualTo(ProductionCostPort.Outcome.RESULT_ADOPTED);
         verify(supplier, times(2)).submit(any(), any());
         verify(supplier, times(1)).poll(recoveredJob);
+    }
+
+    private void verifyModeChangeDoesNotCallSupplier(ProductionCostPort.StepOwner owner, long unsentId,
+            MediaEffectPort.Item accepted, ProductionMediaSupplier.Quote quote, ProductionMediaSupplier fake) {
+        // A new adapter instance represents the configuration loaded by a restarted process.
+        var network = org.mockito.Mockito.mock(ProductionMediaSupplier.class);
+        var capability = fake.capability();
+        var route = fake.binding().route();
+        org.mockito.Mockito.when(network.capability()).thenReturn(capability);
+        org.mockito.Mockito.when(network.binding()).thenReturn(
+                new ProductionMediaSupplier.Binding(SupplierMode.REAL, route));
+        var unsent = new MediaEffectPort.Item(owner, unsentId);
+        assertThat(realEffects.executeReal(unsent, quote, network).disposition())
+                .isEqualTo(ProductionCostPort.Disposition.REJECTED);
+        assertThat(realEffects.recoverReal(accepted, network).disposition())
+                .isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
+        verify(network, never()).submit(any(), any());
+        verify(network, never()).poll(any());
+        verify(network, never()).retrieve(any(), any(), anyBoolean());
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?
+                """, Integer.class, owner.requestId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT b.supplier_mode FROM production_provider_binding b
+                JOIN provider_operation o ON o.id = b.operation_id WHERE o.production_request_id = ?
+                """, String.class, owner.requestId())).isEqualTo("FAKE");
+    }
+
+    private void verifyCancelledJobSettles(long request, long step, PlanningJson.Encoded encoded,
+            ProductionMediaSupplier.JobId job, ProductionMediaSupplier supplier) {
+        org.mockito.Mockito.when(supplier.retrieve(org.mockito.ArgumentMatchers.eq(job), any(),
+                org.mockito.ArgumentMatchers.eq(true))).thenReturn(new MediaEffectPort.ProviderResult(
+                new MediaEffectPort.ExecutionProof("fixture-request", "fixture-result", BigDecimal.ONE, "KRW",
+                        "isolated settlement"), List.of()));
+        jdbc.update("UPDATE production_request SET cancel_requested_at = UTC_TIMESTAMP(6) WHERE id = ?", request);
+        doReturn(supplier).when(fixtureMediaSuppliers).bind(encoded.json(), null);
+        assertThat(executionMapper.release(request, "manual", 1)).isEqualTo(1);
+        assertThat(executor.runOnce("cancel-known-job")).isTrue();
+        assertThat(executionMapper.read(request).status().name()).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("""
+                SELECT receipt_outcome FROM provider_operation WHERE production_request_id = ? AND applied_at IS NOT NULL
+                """, String.class, request)).isEqualTo("EXECUTED_FAILED");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM production_media_asset WHERE item_id IN
+                    (SELECT id FROM production_media_item WHERE production_step_id = ?)
+                """, Integer.class, step)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT r.reserved_remaining_krw FROM budget_reservation r
+                JOIN provider_operation o ON r.id = o.reservation_id WHERE o.production_request_id = ?
+                """, BigDecimal.class, request)).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(jdbc.queryForObject("""
+                SELECT r.recognized_cost_krw FROM budget_reservation r
+                JOIN provider_operation o ON r.id = o.reservation_id WHERE o.production_request_id = ?
+                """, BigDecimal.class, request)).isEqualByComparingTo(BigDecimal.ONE);
+        verify(supplier, times(1)).submit(any(), any());
+        verify(supplier, times(1)).poll(job);
+        verify(supplier, times(1)).retrieve(org.mockito.ArgumentMatchers.eq(job),
+                org.mockito.ArgumentMatchers.argThat(q -> q.maximumAmount().compareTo(BigDecimal.ONE) == 0
+                        && "approved-fixture".equals(q.priceVersion()) && "KRW".equals(q.currency())),
+                org.mockito.ArgumentMatchers.eq(true));
     }
 
     private long insertRealMediaItem(long request, long step, String target, PlanningJson.Encoded encoded) {

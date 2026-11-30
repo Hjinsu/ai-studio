@@ -28,6 +28,7 @@ import com.aistudio.content.command.CanonicalJson;
 import com.aistudio.production.contract.EffectKey;
 import com.aistudio.production.contract.MediaEffectPort;
 import com.aistudio.production.media.storage.MediaMetadata;
+import com.aistudio.production.media.storage.MediaProfileMapper;
 import com.aistudio.production.contract.MediaProfile;
 import com.aistudio.production.contract.ProductionMediaBudget;
 import com.aistudio.production.contract.ProductionMediaSupplier;
@@ -80,6 +81,8 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
     private final ProductionProviderJobMapper jobs;
     private final AuditService audit;
     private final boolean realDispatchEnabled;
+    private final boolean fakeDispatchEnabled;
+    private final MediaProfileMapper mediaProfiles;
 
     private record StoredMediaProof(String effectKey, String requestHash, String providerRequestId,
             String providerResultId, String amount,
@@ -93,7 +96,9 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
             ProductionDiscoveryMapper discovery, ObjectProvider<DiscoveryProvider> discoveryProvider,
             PlanningResultMapper planning, MediaCostMapper media,
             @Value("${ai-studio.production.media.storage-root:}") String mediaRoot, MediaAvailability mediaAvailability, ProductionProviderJobMapper jobs, AuditService audit,
-            @Value("${ai-studio.production.media.real-dispatch-enabled:false}") boolean realDispatchEnabled) {
+            MediaProfileMapper mediaProfiles,
+            @Value("${ai-studio.production.media.real-dispatch-enabled:false}") boolean realDispatchEnabled,
+            @Value("${ai-studio.production.media.providers.fake-dispatch-enabled:false}") boolean fakeDispatchEnabled) {
         this.mapper = mapper;
         this.budget = budget;
         this.control = control;
@@ -109,6 +114,8 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
         this.jobs = jobs;
         this.audit = audit;
         this.realDispatchEnabled = realDispatchEnabled;
+        this.fakeDispatchEnabled = fakeDispatchEnabled;
+        this.mediaProfiles = mediaProfiles;
     }
 
     @Override
@@ -565,7 +572,8 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
     @Override
     public EffectResult executeReal(MediaEffectPort.Item item, ProductionMediaSupplier.Quote quote,
             ProductionMediaSupplier supplier) {
-        if (!realDispatchEnabled || !mediaAvailability.protectedReady()) {
+        var binding = supplier.binding();
+        if (!validBinding(binding) || !dispatchEnabled(binding.mode()) || !mediaAvailability.protectedReady()) {
             return recover(item);
         }
         if (quote == null || !quote.validUntil().isAfter(Instant.now()) || quote.maximumAmount().signum() <= 0) {
@@ -588,6 +596,9 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
                         || !capability.namespace().equals(contract.path("providerNamespace").asText())) {
                     throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "Supplier or quote differs from frozen input.");
                 }
+                if (!matchesSupplierMode(request.id(), binding)) {
+                    return null;
+                }
                 var operation = reserve(owner, mediaKey(item, frozen), pricedHash(frozen.inputSha256(), priced),
                         priced, false, null, frozen);
                 return new RealSend(frozen, operation);
@@ -599,12 +610,18 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
             }
             throw e;
         }
-        var operation = pending.operation();
-        if (operation == null) {
+        if (pending == null || pending.operation() == null) {
             return result(Disposition.REJECTED);
         }
-        Dispatch permit = transactions.execute(() -> permit(owner, operation.id(), priced,
-                quote.validUntil().isAfter(Instant.now())));
+        var operation = pending.operation();
+        Dispatch permit = transactions.execute(() -> {
+            var decision = permit(owner, operation.id(), priced, quote.validUntil().isAfter(Instant.now()));
+            if (decision.send() != null && jobs.bind(new ProductionProviderJobMapper.DispatchBinding(operation.id(),
+                    binding.mode().name(), binding.route(), quote.priceVersion())) != 1) {
+                throw new IllegalStateException("Supplier dispatch binding could not be persisted");
+            }
+            return decision;
+        });
         if (permit.send() == null) {
             return permit.replay() != null && permit.replay().disposition() == Disposition.RECEIPT
                     ? permit.replay() : recoverReal(item, supplier);
@@ -636,6 +653,22 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
         return result(Disposition.RECOVERY_REQUIRED);
     }
 
+    private boolean dispatchEnabled(RealMediaProfile.SupplierMode mode) {
+        return mode == RealMediaProfile.SupplierMode.FAKE ? fakeDispatchEnabled : realDispatchEnabled;
+    }
+
+    private static boolean validBinding(ProductionMediaSupplier.Binding binding) {
+        return binding != null && binding.mode() != null && binding.route() != null && !binding.route().isBlank();
+    }
+
+    private boolean matchesSupplierMode(long requestId, ProductionMediaSupplier.Binding binding) {
+        var profile = mediaProfiles.find(requestId);
+        return validBinding(binding) && profile != null && PlanningJson.matches(profile.json(), profile.hash())
+                && binding.mode().name().equals(json.readTree(profile.json()).path("supplierMode").asText());
+    }
+
+    private record RealRecovery(Operation operation, ProductionMediaSupplier.RecoveryCharge charge, boolean cancelled) {}
+
     @Override
     public EffectResult recoverReal(MediaEffectPort.Item item, ProductionMediaSupplier supplier) {
         var replay = recover(item);
@@ -644,7 +677,8 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
         }
         var owner = item.owner();
         var capability = supplier.capability();
-        var operation = transactions.execute(() -> {
+        var binding = supplier.binding();
+        var recovery = transactions.execute(() -> {
             var request = requireRequest(owner.requestId());
             requireStep(owner);
             var frozen = requireMediaItem(item);
@@ -655,11 +689,20 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
                     || !capability.namespace().equals(contract.path("providerNamespace").asText())) {
                 return null;
             }
-            return mapper.operation(frozen.operationId());
+            var op = mapper.operation(frozen.operationId());
+            var dispatched = jobs.binding(op.id());
+            if (!op.dispatched() || !matchesSupplierMode(request.id(), binding) || dispatched == null
+                    || !dispatched.mode().equals(binding.mode().name()) || !dispatched.route().equals(binding.route())
+                    || !dispatched.priceVersion().equals(contract.path("priceVersion").asText())) {
+                return null;
+            }
+            return new RealRecovery(op, new ProductionMediaSupplier.RecoveryCharge(capability.sku(), dispatched.priceVersion(),
+                    op.originalCurrency(), op.estimateOriginal()), request.cancelled());
         });
-        if (operation == null || !operation.dispatched()) {
+        if (recovery == null) {
             return replay;
         }
+        var operation = recovery.operation();
         var stored = jobs.find(operation.id());
         if (stored == null || !stored.providerNamespace().equals(capability.namespace())) {
             return replay;
@@ -682,7 +725,8 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
                     quarantine(operation);
                     yield replay;
                 }
-                case SUCCEEDED, FAILED, CANCELLED -> completeReal(item, operation, supplier.retrieve(job));
+                case SUCCEEDED, FAILED, CANCELLED -> completeReal(item, operation,
+                        supplier.retrieve(job, recovery.charge(), recovery.cancelled()));
             };
         } catch (RuntimeException e) {
             return replay;
@@ -733,6 +777,9 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
 
     private EffectResult completeReal(MediaEffectPort.Item item, Operation operation, MediaEffectPort.ProviderResult returned) {
         recordMediaProof(item, operation, returned.proof());
+        if (returned.payloads().isEmpty()) {
+            return finalizeMedia(item, List.of(), true);
+        }
         try {
             stageMedia(item, returned.payloads());
         } catch (IOException e) {

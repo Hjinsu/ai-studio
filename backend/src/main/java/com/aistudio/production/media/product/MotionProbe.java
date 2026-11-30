@@ -1,88 +1,132 @@
 package com.aistudio.production.media.product;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
- * Frame-difference analysis of a rendered or supplier clip ({@code signalstats} YDIF per frame). It decides whether
- * the subject really moves (camera fixed by prompt; a camera move over a still is never analysed as subject motion)
- * and where the strongest visual event is, as a candidate PTS for an action cue. A weak or ambiguous peak is
- * reported as not confident, so a critical cue waits for review instead of trusting an estimate.
+ * Conservative motion evidence from bounded grayscale samples. An event needs displaced texture
+ * against stationary background references; differences alone cannot establish subject movement.
  */
 final class MotionProbe {
-    /** Mean YDIF below this is treated as no visible subject motion (spike clips measured 1.4–1.9). */
-    static final double MOTION_MEAN = 0.8;
-    static final double PEAK_RATIO = 2.0;
-    static final double PEAK_MIN = 2.5;
-    private static final Pattern FRAME = Pattern.compile("frame:(\\d+)\\s+pts:(\\d+)\\s+pts_time:([0-9.]+)");
-    private static final Pattern YDIF = Pattern.compile("lavfi\\.signalstats\\.YDIF=([0-9.]+)");
+    private static final int WIDTH = 96;
+    private static final int HEIGHT = 160;
+    private static final int FPS = 15;
+    private static final int FRAME_BYTES = WIDTH * HEIGHT;
+    private static final int TILE = 12;
+    private static final int BORDER = 8;
+    private static final int SEARCH = 6;
+    private static final int MAX_FRAMES = 11 * FPS;
+    static final long MAX_BYTES = (long) FRAME_BYTES * MAX_FRAMES;
 
-    record Result(int frames, double meanYdif, double maxYdif, int peakMs, boolean motion, boolean confidentPeak) {}
+    record Result(int frames, double meanStrength, double maxStrength, int peakMs, boolean motion, boolean confidentPeak) {}
 
     private MotionProbe() {}
 
-    /** Parses {@code metadata=print} output: a frame header line followed by its YDIF value. */
-    static Result parse(String metadata) {
-        List<double[]> samples = new ArrayList<>();
-        double time = -1;
-        for (String line : metadata.split("\\R")) {
-            Matcher f = FRAME.matcher(line);
-            if (f.find()) {
-                time = Double.parseDouble(f.group(3));
-                continue;
-            }
-            Matcher y = YDIF.matcher(line);
-            if (y.find() && time >= 0) {
-                samples.add(new double[] {time, Double.parseDouble(y.group(1))});
-                time = -1;
-            }
+    static Result analyze(byte[] samples) {
+        int frames = samples.length / FRAME_BYTES;
+        if (frames < 4 || frames > MAX_FRAMES || samples.length % FRAME_BYTES != 0) {
+            throw MediaFailure.blocked("MEDIA_MOTION_PROBE", "Invalid clip samples for motion analysis");
         }
-        if (samples.size() < 3) {
-            throw MediaFailure.blocked("MEDIA_MOTION_PROBE", "Clip has too few frames for motion analysis");
-        }
-        // the first frame has no predecessor; YDIF there is 0 by definition
-        double[] values = samples.stream().skip(1).mapToDouble(s -> s[1]).toArray();
-        double mean = Arrays.stream(values).average().orElse(0);
-        double[] smooth = new double[values.length];
-        for (int i = 0; i < values.length; i++) {
-            double sum = 0;
-            int n = 0;
-            for (int k = Math.max(0, i - 1); k <= Math.min(values.length - 1, i + 1); k++) {
-                sum += values[k];
-                n++;
-            }
-            smooth[i] = sum / n;
-        }
+        double[] strengths = new double[frames - 2];
+        int events = 0;
         int strongest = 0;
-        for (int i = 1; i < smooth.length; i++) {
-            if (smooth[i] > smooth[strongest]) {
+        for (int i = 0; i < strengths.length; i++) {
+            strengths[i] = localizedMotion(samples, i * FRAME_BYTES, (i + 2) * FRAME_BYTES);
+            if (strengths[i] > 0) {
+                events++;
+            }
+            if (strengths[i] > strengths[strongest]) {
                 strongest = i;
             }
         }
-        // the action cue belongs to the onset of the main event: the first frame reaching 80 % of the strongest change
-        int peak = strongest;
-        for (int i = 0; i < strongest; i++) {
-            if (smooth[i] >= 0.8 * smooth[strongest]) {
-                peak = i;
-                break;
-            }
+        double mean = Arrays.stream(strengths).average().orElse(0);
+        double max = strengths[strongest];
+        boolean motion = events >= 3;
+        // Even local continuous motion is not a timing anchor if it has no distinct onset.
+        boolean confident = motion && max >= 8 && max >= 2.5 * Math.max(mean, 1);
+        int onset = strongest;
+        while (onset > 0 && strengths[onset - 1] > 0) {
+            onset--;
         }
-        double[] sorted = values.clone();
-        Arrays.sort(sorted);
-        double median = sorted[sorted.length / 2];
-        double max = sorted[sorted.length - 1];
-        boolean motion = mean >= MOTION_MEAN;
-        boolean confident = motion && smooth[peak] >= PEAK_MIN && smooth[peak] >= PEAK_RATIO * Math.max(median, 0.05);
-        int peakMs = (int) Math.round(samples.get(peak + 1)[0] * 1000);
-        return new Result(samples.size(), mean, max, peakMs, motion, confident);
+        // The displacement is measured over two sample intervals. Use their midpoint for cue placement.
+        return new Result(frames, mean, max, Math.round((onset + 1) * 1000f / FPS), motion, confident);
     }
 
-    /** FFmpeg arguments that write per-frame YDIF of {@code input} to {@code output} (both scratch aliases). */
+    private static double localizedMotion(byte[] samples, int previous, int current) {
+        int references = 0;
+        int unstable = 0;
+        int displaced = 0;
+        int changed = 0;
+        double strength = 0;
+        for (int y = BORDER; y + TILE <= HEIGHT - BORDER; y += TILE) {
+            for (int x = BORDER; x + TILE <= WIDTH - BORDER; x += TILE) {
+                boolean edge = x < BORDER + TILE || x + 2 * TILE > WIDTH - BORDER
+                        || y < BORDER + TILE || y + 2 * TILE > HEIGHT - BORDER;
+                double texture = texture(samples, current, x, y);
+                double difference = distance(samples, previous, current, x, y, 0, 0);
+                if (edge) {
+                    if (difference > 3) {
+                        unstable++;
+                    } else if (texture >= 5) {
+                        int horizontal = x < WIDTH / 2 ? 0 : 1;
+                        int vertical = y < HEIGHT / 2 ? 0 : 2;
+                        references |= 1 << (horizontal + vertical);
+                    }
+                } else if (difference >= 5) {
+                    changed++;
+                    if (texture >= 5 && translatedMatch(samples, previous, current, x, y, difference)) {
+                        displaced++;
+                        strength += difference;
+                    }
+                }
+            }
+        }
+        // Moving/cut frames and clips with no verifiable background references are ambiguous.
+        return references == 15 && unstable <= 1 && displaced >= 2 && changed <= 20 ? strength / 4 : 0;
+    }
+
+    private static boolean translatedMatch(byte[] data, int previous, int current, int x, int y, double original) {
+        for (int dy = -SEARCH; dy <= SEARCH; dy += 2) {
+            for (int dx = -SEARCH; dx <= SEARCH; dx += 2) {
+                if ((dx != 0 || dy != 0) && distance(data, previous, current, x, y, dx, dy) < original * 0.45) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static double texture(byte[] data, int frame, int x, int y) {
+        int total = 0;
+        for (int row = 0; row < TILE; row++) {
+            for (int col = 0; col < TILE; col++) {
+                int p = frame + (y + row) * WIDTH + x + col;
+                total += Math.abs((data[p] & 255) - (data[p + 1] & 255))
+                        + Math.abs((data[p] & 255) - (data[p + WIDTH] & 255));
+            }
+        }
+        return total / (2.0 * TILE * TILE);
+    }
+
+    // Local gradient differences discard uniform illumination shifts without claiming they are events.
+    private static double distance(byte[] data, int previous, int current, int x, int y, int dx, int dy) {
+        int total = 0;
+        int offset = previous - current + dy * WIDTH + dx;
+        for (int row = 0; row < TILE; row++) {
+            for (int col = 0; col < TILE; col++) {
+                int p = current + (y + row) * WIDTH + x + col;
+                int q = p + offset;
+                int delta = (data[p] & 255) - (data[q] & 255);
+                total += Math.abs(delta - ((data[p + 1] & 255) - (data[q + 1] & 255)))
+                        + Math.abs(delta - ((data[p + WIDTH] & 255) - (data[q + WIDTH] & 255)));
+            }
+        }
+        return total / (2.0 * TILE * TILE);
+    }
+
     static List<String> arguments(String input, String output) {
         return List.of("-hide_banner", "-v", "error", "-i", input, "-an", "-vf",
-                "signalstats,metadata=mode=print:key=lavfi.signalstats.YDIF:file=" + output, "-f", "null", "-");
+                "fps=" + FPS + ",scale=" + WIDTH + ":" + HEIGHT + ":flags=area,format=gray",
+                "-frames:v", Integer.toString(MAX_FRAMES + 1), "-threads", "1", "-f", "rawvideo", output);
     }
 }

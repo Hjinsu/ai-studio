@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.aistudio.production.contract.MediaEffectPort;
+import com.aistudio.production.contract.MediaStageWork.Context;
 import com.aistudio.production.contract.MediaStageWork.Item;
 import com.aistudio.production.contract.MediaStageWork.Outcome;
 import com.aistudio.production.contract.MediaStageWork.Result;
@@ -45,6 +46,30 @@ final class RealPaidItems {
         this.effects = effects;
         this.suppliers = suppliers;
         this.json = json;
+    }
+
+    Result recoverCosts(Context context) {
+        for (Item frozen : context.items()) {
+            if ("APPLIED".equals(frozen.state()) || frozen.operationId() == null) {
+                continue;
+            }
+            var item = new MediaEffectPort.Item(context.owner(), frozen.id());
+            var result = effects.recover(item);
+            if (result.disposition() == ProductionCostPort.Disposition.RECOVERY_REQUIRED) {
+                try {
+                    // A cancelled request only needs charge evidence. No input frame or scratch is required.
+                    result = real.recoverReal(item, suppliers.bind(frozen.inputJson(), null));
+                } catch (ProviderBlocked blocked) {
+                    return new Result(Outcome.RECOVERY_REQUIRED, blocked.code());
+                }
+            }
+            if (result.disposition() != ProductionCostPort.Disposition.RECEIPT) {
+                return new Result(Outcome.RECOVERY_REQUIRED, result.disposition() == ProductionCostPort.Disposition.WAITING
+                        ? "MEDIA_SUPPLIER_QUEUED" : "MEDIA_EFFECT_PENDING");
+            }
+            effects.apply(item, result.receipt().operationId());
+        }
+        return new Result(Outcome.BLOCKED, "MEDIA_CANCELLED");
     }
 
     Result run(StepOwner owner, List<Item> items, FalQueueSupplier.StartFrames frames,

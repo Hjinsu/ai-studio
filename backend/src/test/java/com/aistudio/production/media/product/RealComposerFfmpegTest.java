@@ -54,6 +54,8 @@ class RealComposerFfmpegTest {
     byte[] eventClip;
     byte[] plainClip;
     byte[] staticClip;
+    byte[] brightnessClip;
+    byte[] cameraClip;
     byte[] narration;
 
     @BeforeAll
@@ -66,19 +68,28 @@ class RealComposerFfmpegTest {
         still = generate("still.png", "-f", "lavfi", "-i", "testsrc2=s=720x1280:d=1", "-frames:v", "1");
         sprite = generate("sprite.png", "-f", "lavfi", "-i",
                 "color=c=0x00FF00:s=400x400:d=1,drawbox=x=90:y=90:w=220:h=220:color=red:t=fill", "-frames:v", "1");
-        // a large box moves throughout (subject motion); a bright panel appears at 2.5 s (the on-screen event);
+        // A patterned object moves against fixed background references starting at 2.5 s.
         // the clip carries a loud 7 kHz tone that must never reach the final mix
         eventClip = generate("event.mp4", "-f", "lavfi", "-i",
-                "color=c=gray:s=720x1280:r=30:d=5[bg];color=c=navy:s=400x400:r=30:d=5[b];"
-                        + "[bg][b]overlay=x='mod(t*600\\,320)':y=300:eval=frame,"
-                        + "drawbox=x=10:y=100:w=700:h=1000:color=white:t=fill:enable='between(t,2.5,3.0)'",
+                "color=c=gray:s=720x1280:r=30:d=5,drawgrid=w=71:h=71:t=7:c=white[bg];"
+                        + "color=c=navy:s=240x240:r=30:d=5,drawgrid=w=57:h=57:t=12:c=yellow[b];"
+                        + "[bg][b]overlay=x='180+min(max(t-2.5\\,0)\\,0.5)*220':y=530:eval=frame",
                 "-f", "lavfi", "-i", "sine=f=7000:r=48000:d=5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
                 "-shortest");
         plainClip = generate("plain.mp4", "-f", "lavfi", "-i",
-                "color=c=teal:s=720x1280:r=30:d=5[bg];color=c=yellow:s=420x420:r=30:d=5[b];"
-                        + "[bg][b]overlay=x='mod(t*500\\,300)':y=500:eval=frame",
+                "color=c=teal:s=720x1280:r=30:d=5,drawgrid=w=71:h=71:t=7:c=white[bg];"
+                        + "color=c=navy:s=240x240:r=30:d=5,drawgrid=w=57:h=57:t=12:c=yellow[b];"
+                        + "[bg][b]overlay=x='150+mod(t*150\\,150)':y=530:eval=frame",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p");
         staticClip = generate("static.mp4", "-f", "lavfi", "-i", "color=c=blue:s=720x1280:r=30:d=5",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        brightnessClip = generate("brightness.mp4", "-f", "lavfi", "-i",
+                "color=gray:s=720x1280:r=30:d=2,drawgrid=w=71:h=71:t=7:c=white,"
+                        + "eq=brightness='0.28*sin(t*7)':eval=frame", "-c:v", "libx264", "-pix_fmt", "yuv420p");
+        cameraClip = generate("camera.mp4", "-f", "lavfi", "-i",
+                "color=gray:s=980x1600:r=30:d=3,drawgrid=w=71:h=58:t=7:c=white,"
+                        + "crop=900:1600:x='40+38*sin(t*10)':y=0,"
+                        + "zoompan=z='1.1+on/900':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s=720x1280:fps=30",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p");
         narration = generate("narration.wav", "-f", "lavfi", "-i",
                 "aevalsrc=0.5*sin(2*PI*220*t)*(0.6+0.4*sin(2*PI*0.7*t)):s=48000:d=42", "-ac", "1", "-c:a", "pcm_s16le");
@@ -119,10 +130,20 @@ class RealComposerFfmpegTest {
         var event = composer.probe("probe-event.mp4", eventClip);
         assertThat(event.motion()).isTrue();
         assertThat(event.confidentPeak()).isTrue();
-        assertThat(event.peakMs()).isBetween(2400, 2600);
+        assertThat(event.peakMs()).isBetween(2500, 3000);
         var still = composer.probe("probe-static.mp4", staticClip);
         assertThat(still.motion()).isFalse();
         assertThat(still.confidentPeak()).isFalse();
+    }
+
+    @Test
+    void rejectsGlobalBrightnessAndCameraOnlyMovement() {
+        var brightness = composer.probe("probe-light.mp4", brightnessClip);
+        var camera = composer.probe("probe-camera.mp4", cameraClip);
+        assertThat(brightness.motion()).isFalse();
+        assertThat(brightness.confidentPeak()).isFalse();
+        assertThat(camera.motion()).isFalse();
+        assertThat(camera.confidentPeak()).isFalse();
     }
 
     @Test
@@ -171,7 +192,7 @@ class RealComposerFfmpegTest {
         assertThat(cues.awaitingReview()).isFalse();
         var byKey = new java.util.HashMap<String, CueSheet.Cue>();
         cues.cues().forEach(c -> byKey.put(c.key(), c));
-        // the burst panel appears at 2.5 s of the clip: the freeze starts there, so the hit sound lands at 2.5 s
+        // The subject starts moving at 2.5 s. The freeze and its cue share the measured onset.
         assertThat(byKey.get("s1/burst").basis()).isEqualTo(CueSheet.Basis.MOTION_PEAK);
         assertThat(byKey.get("s1/burst").startMs()).isBetween(2400, 2600);
         // the procedural drop lands 700 ms into scene 2 (starts at 6.2 s)

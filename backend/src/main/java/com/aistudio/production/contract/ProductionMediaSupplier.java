@@ -15,6 +15,12 @@ public interface ProductionMediaSupplier {
 
     record Quote(String sku, String priceVersion, String currency, BigDecimal maximumAmount, Instant validUntil) {}
 
+    record RecoveryCharge(String sku, String priceVersion, String currency, BigDecimal maximumAmount) {
+        public static RecoveryCharge fromQuote(Quote quote) {
+            return new RecoveryCharge(quote.sku(), quote.priceVersion(), quote.currency(), quote.maximumAmount());
+        }
+    }
+
     record Permit(long operationId, String effectKey, String inputSha256, Quote quote) {}
 
     record JobId(String namespace, String value) {}
@@ -28,10 +34,14 @@ public interface ProductionMediaSupplier {
 
     Capability capability();
 
+    record Binding(RealMediaProfile.SupplierMode mode, String route) {}
+
+    default Binding binding() { return null; }
+
     Submission submit(Permit permit, String canonicalInput);
 
     Observation poll(JobId job);
 
-    /** Retrieves evidence and bounded artifact streams for the same job without submitting another effect. */
-    ProviderResult retrieve(JobId job);
+    /** Retrieves the same job using the original reservation, independent of current dispatch approval. */
+    ProviderResult retrieve(JobId job, RecoveryCharge charge, boolean evidenceOnly);
 }

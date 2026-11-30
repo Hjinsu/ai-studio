@@ -12,6 +12,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.aistudio.production.contract.MediaStore.Role;
 import com.aistudio.production.contract.ProductionMediaSupplier.Accepted;
+import com.aistudio.production.contract.ProductionMediaSupplier.RecoveryCharge;
 import com.aistudio.production.contract.ProductionMediaSupplier.Completed;
 import com.aistudio.production.contract.ProductionMediaSupplier.JobState;
 import com.aistudio.production.media.storage.MediaMetadata;
@@ -45,7 +46,7 @@ class FakeProviderHttpTest {
                 SupplierContractTest.CLOCK, null);
         var job = ((Accepted) flux.submit(SupplierContractTest.permit(flux.quote(), image), image)).jobId();
         assertThat(flux.poll(job).state()).isEqualTo(JobState.SUCCEEDED);
-        var still = flux.retrieve(job);
+        var still = flux.retrieve(job, RecoveryCharge.fromQuote(flux.quote()), false);
         assertThat(still.payloads()).singleElement().satisfies(p -> assertThat(p.role()).isEqualTo(Role.SOURCE_IMAGE));
         assertThat(still.proof().evidenceReference()).startsWith("FAKE transport");
 
@@ -53,7 +54,7 @@ class FakeProviderHttpTest {
         var wan = new FalQueueSupplier(SupplierContractTest.wan(), video, http, () -> "fake:fake-secret", JSON,
                 SupplierContractTest.CLOCK, sha -> SupplierContractTest.FRAME);
         var clipJob = ((Accepted) wan.submit(SupplierContractTest.permit(wan.quote(), video), video)).jobId();
-        var moving = wan.retrieve(clipJob);
+        var moving = wan.retrieve(clipJob, RecoveryCharge.fromQuote(wan.quote()), false);
         assertThat(moving.payloads()).singleElement().satisfies(p -> assertThat(p.role()).isEqualTo(Role.SOURCE_VIDEO));
 
         assertThat(http.requests()).allSatisfy(r -> assertThat(r).matches(
