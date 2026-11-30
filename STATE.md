@@ -15,6 +15,43 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05 / V2-05A · APPROVED · 개발 종료 (2026-12-01 KST)
+
+- **승인 범위**: Fake 기반 구현을 사용자가 최종 승인했다.
+  - 제품 승인 SHA `b85e58e3015632ca26d0db98a9069cb5766221e8`(`v2/05-final`, 통합 코드 `ccb0bfa`)
+  - 기록: [DECISIONS](DECISIONS.md#v2-05--v2-05a-구현-최종-승인-2026-12-01-kst)
+- **실제 유료 운영은 별도 승인 대기다.**
+- **결함 판정**: 다음이 모두 CLOSED다. 필수 수정은 없다.
+  - B01, H01, H02, H03, M01
+  - A-H01, A-H02, A-H03, A-M01, A-M02, A-L01
+- **승인 근거**:
+  - [독립 최종 확인](docs/reviews/V2-05_FINAL_CLAUDE_REVIEW.md)(원본 `review/v2-05-final` `87d5879`, 이 브랜치에 문서 그대로 반영)
+  - [최종 통합 보고서](docs/reports/V2-05_FINAL_INTEGRATION_REPORT.md)
+- **테스트 증빙**(Codex 최종 회귀, 독립 확인에서 재확인):
+  - CI run 46457123417 7/7 성공
+  - Windows 단위 391건, 실패 0
+  - 격리 MariaDB 통합 307건, 실패 0, 건너뜀 1
+  - V2-04 `ProductMediaIT` 20/20
+  - 보호 FFmpeg 5/5
+  - 프런트 Vitest 108/108
+  - 실제 bootJar 영어 IFNOVA Fake 요청 1 SUCCEEDED
+- **E2E 증거 영구 보관**: `%USERPROFILE%\AI-Studio-V2-05-Acceptance`, 29개 파일, `SHA256SUMS.txt` 전수 일치, Gitleaks 유출 없음.
+  - 최종 MP4: SHA-256 `499b8312…f9417f`, 52.4초, 1080×1920 CFR30, −16.0 LUFS
+  - 원장·감사·operation 스냅샷 3종, 동결 지시문
+  - 독립 확인 시 ffprobe·EBU R128 출력을 추가했다.
+  - 인증 파일, 설정, DB 덤프, 원시 로그는 보관하지 않았다.
+- **이번 기록 작업**: 승인 문서만 변경했다(독립 확인 보고서 반영, STATE·TASKS·DECISIONS, 사전 검증 계획). 제품 코드 변경과 전체 테스트 재실행은 없다. 문서 diff 검사와 Gitleaks만 수행했다.
+- **BACKLOG**(비차단, 보고서 §5):
+  - 공급자 모드 대기 사유 라벨
+  - RENDER 복구 재진입 직후 HOLD 시 로컬 재시도 1회 증가
+  - 견적 만료 후 결과 채택 회귀
+  - 움직임 검수 빈도 관측
+  - V2-05 M02·L01
+  - `ProductionMediaBudget.maximumKrw`의 세금·수수료 인자 미사용. 현재는 환율 등록값에 세금·수수료를 포함하는 운영 규칙으로 대체한다([사전 검증 계획](docs/v2/V2-05_PAID_OPERATION_READINESS_PLAN.md) §3).
+- **다음**: [실제 유료 운영 사전 검증 계획](docs/v2/V2-05_PAID_OPERATION_READINESS_PLAN.md)의 사용자 확인 항목(R0)과 승인.
+  - 실제 발송 스위치는 기본 false를 유지한다.
+  - 신규 유료 호출, 운영 DB 변경, 무인 Worker, 업로드, main/integration 병합, V2-06 착수는 하지 않는다.
+
 ### V2-05-FINAL · IMPLEMENTED (2026-12-01 KST)
 
 - 별도 `v2/05-final` worktree에서 승인된 두 수정본을 통합했다. 제품 코드 기준 `ccb0bfa152665cf322376674b18875a7ebf10d54`. 공급자 모드·동결 프롬프트·취소 정산·움직임 검수 경계를 함께 유지한다.

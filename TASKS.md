@@ -19,14 +19,14 @@
 | V2-04-PRODUCT | Claude Code | DONE | 실제 앱 기술 검증 및 사용자 인수 PASS. Product `925d736225828c720f11bc95569f84a6a17165f3`. [보고서](docs/reports/V2-04_PRODUCT_REPORT.md) |
 | V2-04-INTEGRATION | Codex | DONE | v2/04-integration. B01·B02 RESOLVED, 독립 리뷰 APPROVE. 최종 CI 통과 및 사용자 인수·병합 승인으로 v2/integration에 반영. [통합 보고서](docs/reports/V2-04_INTEGRATION_REPORT.md) |
 | V2-05-DESIGN | Codex | DONE · 사용자 승인 | 승인 기준 ac193284d127d78154777879c5e77da5266dafd2. [최종 상세 설계](docs/v2/V2-05_FINAL_DESIGN.md) |
-| V2-05-SPIKE | Claude Code / Codex | IMPLEMENTED | S2~S4 14회 실행, Nano 3회 보류. S1 구독 Worker 일회성 완료. 실제 청구 대조와 사용자 최종 영상 인수 남음. [검증 근거](docs/v2/V2-05_FINAL_DESIGN.md#기준과-적용-범위) |
+| V2-05-SPIKE | Claude Code / Codex | IMPLEMENTED | S2~S4 14회 실행, Nano 3회 보류. S1 구독 Worker 일회성 완료. 실제 청구 대조와 사용자 최종 영상 인수 남음(V2-05-PAID-READINESS에서 처리). [검증 근거](docs/v2/V2-05_FINAL_DESIGN.md#기준과-적용-범위) |
 | V2-05-COMMON | Codex | IMPLEMENTED | v2/05-common. 계약·V15 구현 및 Worker 계획 채택 회귀 추가. [공통 계획](docs/v2/V2-05_FINAL_COMMON_PLAN.md) |
-| V2-05-ADAPTER / V2-05-PRODUCT | Claude Code | IMPLEMENTED | 제품·어댑터 `e6e4465`, 통합 인계 후 앱 Fake E2E 통과. [제품 보고서](docs/reports/V2-05_PRODUCT_REPORT.md) |
-| V2-05-INTEGRATION / REVIEW | Codex → Claude Code(2026-11-30 인계) / 검수 Codex | IMPLEMENTED · 독립 검수 대기 | 보호 실행기 혼합 렌더와 실제 앱 Fake E2E(요청→MP4, 효과음 HOLD·승인, 복구) 통과. 실제 공급자 인수·별도 세션 독립 검수 남음. [통합 보고서](docs/reports/V2-05_INTEGRATION_REPORT.md) |
-| V2-05-FINAL | Codex | IMPLEMENTED · 독립 최종 확인 및 사용자 승인 대기 | 통합 코드와 전체 회귀, 실제 앱 영어 Fake 요청 1의 사용자 Worker부터 JVM 재기동·최종 MP4까지 확인. [최종 통합 보고서](docs/reports/V2-05_FINAL_INTEGRATION_REPORT.md) |
-
-| V2-05A | Claude Code | IMPLEMENTED · 독립 검수 대기 | IFNOVA 고정 콘텐츠 전략(en-US). `v2/05-content-strategy`. [구현 보고서](docs/reports/V2-05A_CONTENT_STRATEGY_REPORT.md) |
-| V2-05A-FIX | Claude Code | IMPLEMENTED · 재검수 대기 | 검수 A-H01~A-H03·A-M01·A-M02·A-L01 수정. `v2/05a-fix`. [수정 보고서](docs/reports/V2-05A_FIX_REPORT.md) |
+| V2-05-ADAPTER / V2-05-PRODUCT | Claude Code | APPROVED (2026-12-01, `v2/05-final`에 통합) | 제품·어댑터 `e6e4465`, 통합 인계 후 앱 Fake E2E 통과. [제품 보고서](docs/reports/V2-05_PRODUCT_REPORT.md) |
+| V2-05-INTEGRATION / REVIEW | Codex → Claude Code(2026-11-30 인계) / 검수 Codex·Claude | APPROVED (2026-12-01, `v2/05-final`에 통합) | B01·H01~H03·M01 CLOSED. [통합 보고서](docs/reports/V2-05_INTEGRATION_REPORT.md) |
+| V2-05-FINAL | Codex 통합 / Claude 독립 확인 | **APPROVED (2026-12-01, Fake 기반 구현)** · 실제 유료 운영은 별도 승인 대기 | 제품 승인 SHA `b85e58e3015632ca26d0db98a9069cb5766221e8`, CI run 46457123417 7/7. [최종 통합 보고서](docs/reports/V2-05_FINAL_INTEGRATION_REPORT.md) · [독립 최종 확인](docs/reviews/V2-05_FINAL_CLAUDE_REVIEW.md) |
+| V2-05A | Claude Code | **APPROVED (2026-12-01, `v2/05-final`에 통합)** | IFNOVA 고정 콘텐츠 전략(en-US). [구현 보고서](docs/reports/V2-05A_CONTENT_STRATEGY_REPORT.md) |
+| V2-05A-FIX | Claude Code | **APPROVED (2026-12-01, `v2/05-final`에 통합)** | A-H01~A-H03·A-M01·A-M02·A-L01 CLOSED. [1차](docs/reports/V2-05A_FIX_REPORT.md) · [2차 수정 보고서](docs/reports/V2-05A_FIX_ROUND2_REPORT.md) |
+| V2-05-PAID-READINESS | 사용자 승인 / Claude Code·Codex 준비 | PLANNED · 사용자 승인 대기 | 실제 유료 운영 사전 검증. 신규 유료 호출·발송 스위치·운영 DB 변경 없음. [사전 검증 계획](docs/v2/V2-05_PAID_OPERATION_READINESS_PLAN.md) |
 
 [품질·수익화 요구사항](docs/v2/05_CONTENT_QUALITY_AND_MONETIZATION.md)은 V2-02~08의 단계별 인수 기준에 적용한다. V2-01은 검수·재생성까지 동일 제작 요청 비용 경계를 제공한다. FFmpeg·FFprobe 준비는 V2-04에 포함한다.
 

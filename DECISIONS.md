@@ -1,5 +1,27 @@
 # 결정 기록
 
+## V2-05 / V2-05A 구현 최종 승인 (2026-12-01 KST)
+
+**사용자 승인.** 제품 브랜치 `v2/05-final` **`b85e58e3015632ca26d0db98a9069cb5766221e8`**의 Fake 기반 구현을 APPROVED로 기록한다.
+
+승인 근거:
+
+- 최종 CI run 46457123417 7/7 성공
+- Claude 독립 최종 확인 커밋 `87d5879`(`review/v2-05-final`)와 [보고서](docs/reviews/V2-05_FINAL_CLAUDE_REVIEW.md)
+
+판정과 처리:
+
+- B01, H01, H02, H03, H03 관련 M01, A-H01, A-H02, A-H03, A-M01, A-M02, A-L01의 CLOSED 판정을 수용한다. 추가 필수 수정 사항은 없다.
+- 출시 비차단 BACKLOG는 보고서 §5대로 보존한다.
+
+운영 범위:
+
+- **실제 유료 운영은 허가하지 않는다.** [사전 검증 계획](docs/v2/V2-05_PAID_OPERATION_READINESS_PLAN.md)의 조건 충족과 별도 사용자 승인 전까지 다음을 유지한다.
+  - 실제 발송 스위치 `ai-studio.production.media.real-dispatch-enabled=false`
+  - 승인 SKU의 `maximumChargeVerified`·`billingReconciled` 미설정
+- 숏폼 범위: IFNOVA와 향후 실제 운영 채널은 숏폼으로 운영한다. 전략 없는 기존 채널의 LONGFORM 지원은 제거하지 않는다. V2-02·V2-04 계약 변경은 승인하지 않는다.
+- 신규 유료 API, 운영 DB 변경, 무인 Worker, YouTube 업로드, main/integration 병합, V2-06 착수는 각각 별도 승인 대상이다.
+
 ## V2-05 / V2-05A 최종 통합 정책 (2026-12-01 KST)
 
 IFNOVA부터 운영하며 en-US, 글로벌 과학 엔터테인먼트 숏폼, 40~60초, 1080×1920 CFR 30fps, 자체 자막 기본 OFF, 3,000원 상한, Gemini Puck 영어 스타일과 MASTER PROMPT 원문을 유지한다. 향후 운영 채널은 숏폼으로 운용하고 전략 없는 기존 채널의 LONGFORM 및 기존 요청 멱등 재생을 보존한다. V2-02·V2-04 계약을 유지한다. 사용자 실행 Worker, 동결 공급자 모드, 기존 접수 작업 정산 및 보호 실행기 계약을 최종 통합에도 적용한다. 독립 최종 확인과 사용자 승인 후에만 상태를 APPROVED로 변경한다.
