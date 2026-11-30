@@ -16,6 +16,13 @@
 ## 인수인계 기록
 작업 ID / 상태 / 변경 파일 / 테스트 명령 및 실제 결과 / 미해결 문제 / 다음 작업 / 필요 환경변수. 커밋 해시는 생성된 경우만 기록.
 
+### V2-05A-FIX — 독립 검수 결함 수정 · IMPLEMENTED (2026-11-30 KST)
+
+- Claude Code. 브랜치 `v2/05a-fix`(별도 worktree), 기준 `8d0083d`(제품 `bc08106`). [수정 보고서](docs/reports/V2-05A_FIX_REPORT.md), [검수](docs/reviews/V2-05A_CODEX_REVIEW.md)
+- A-H01 IFNOVA en-US·SHORTS 서버 강제(채널 저장·언어 변경·요청 생성). A-H02 단계별 최종 지시문·출력 스키마 버전·TTS 스타일을 요청 프로필에 동결. A-H03 세션 열기 전 검증·롤백으로 시도 미소진, TTS 시작 전 대기(`RETRY_WAIT`), 대기 사유 `INSTRUCTIONS_UNAVAILABLE`. A-M01 DISCOVER 언어 기준. A-M02 서버 정책·운영 범위 문서화. A-L01 스킬 재검증 예외(별도 커밋).
+- 공통 실행기 추가 지점(`ProductionExecutor.open`·`runMediaStage`, `ExecutionMapper.deferStep`, `MediaFlow`)은 Codex `v2/05-fix`와 충돌 가능. 보고서 §4. migration 없음, OpenAPI 대기 사유 1개 추가.
+- 테스트: 단위 388(실패 0, 건너뜀 2), 통합 300(실패 0, 건너뜀 1, 신규 3 포함), V2-04 `ProductMediaIT` 20/20, 프런트 108, 실제 앱 영어 IFNOVA Fake E2E 요청 11 SUCCEEDED(발행 해시 = 동결 해시). 다음: 독립 재검수, V2-05 수정 승인 후 별도 통합 브랜치에서 결합.
+
 ### V2-05A — IFNOVA 고정 콘텐츠 전략 · IMPLEMENTED (2026-11-30 KST)
 
 - Claude Code. 브랜치 `v2/05-content-strategy`(별도 worktree), 분기 `1f9ea08`. `v2/05-product`는 변경하지 않았다. [구현 보고서](docs/reports/V2-05A_CONTENT_STRATEGY_REPORT.md), [단계별 최종 프롬프트](docs/reports/V2-05A_PROMPTS.md)
