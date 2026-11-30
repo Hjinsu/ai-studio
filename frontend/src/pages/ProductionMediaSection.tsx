@@ -250,6 +250,47 @@ function FileList({ requestId, assets }: { requestId: string; assets: Production
   )
 }
 
+/** Technical QC report of the real-media pipeline (v2-media-2): pass flag, failure codes and measurements. */
+interface RealMediaQcReport {
+  pass: boolean
+  failures: string[]
+  measurements: {
+    integratedLufs?: number | null
+    truePeakDbtp?: number | null
+    placedCues?: number
+    probe?: { durationMs?: number; video?: string; audio?: string }
+  }
+}
+
+function isRealMediaQc(data: unknown): data is RealMediaQcReport {
+  const value = data as Partial<RealMediaQcReport> | null
+  return !!value && typeof value.pass === 'boolean' && Array.isArray(value.failures) && typeof value.measurements === 'object'
+}
+
+function RealMediaQcSummary({ report }: { report: RealMediaQcReport }) {
+  const m = report.measurements
+  const seconds = m.probe?.durationMs != null ? (m.probe.durationMs / 1000).toFixed(2) : '—'
+  return (
+    <div className="grid min-w-0 grid-cols-1 gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusBadge tone={report.pass ? 'success' : 'danger'}>{report.pass ? '기술 QC 통과' : '기술 QC 실패'}</StatusBadge>
+        <span className="num text-sm text-muted">{seconds}초 · 자체 자막 없음</span>
+      </div>
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
+        <div><dt className="text-muted">통합 음량</dt><dd className="num">{m.integratedLufs != null ? `${m.integratedLufs.toFixed(1)} LUFS` : '—'}</dd></div>
+        <div><dt className="text-muted">True Peak</dt><dd className="num">{m.truePeakDbtp != null ? `${m.truePeakDbtp.toFixed(1)} dBTP` : '—'}</dd></div>
+        <div><dt className="text-muted">효과음</dt><dd className="num">{m.placedCues ?? 0}개 배치</dd></div>
+        <div className="col-span-2 sm:col-span-3"><dt className="text-muted">출력 규격</dt><dd className="break-all">{[m.probe?.video, m.probe?.audio].filter(Boolean).join(' · ') || '—'}</dd></div>
+      </dl>
+      {report.failures.length > 0 && (
+        <ul className="list-disc pl-5 text-sm text-danger" aria-label="기술 QC 실패 항목">
+          {report.failures.map((code) => <li key={code} className="break-all">{code}</li>)}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function QcSummary({ requestId, report }: { requestId: string; report: ProductionMediaAsset }) {
   const qc = useQuery({
     queryKey: mediaFileKey(requestId, report.id),
@@ -259,6 +300,7 @@ function QcSummary({ requestId, report }: { requestId: string; report: Productio
   if (qc.isPending) return <LoadingSkeleton rows={2} />
   if (qc.isError) return <ErrorState error={qc.error} compact onRetry={() => void qc.refetch()} />
   const data = qc.data
+  if (isRealMediaQc(data)) return <RealMediaQcSummary report={data} />
   const warnings = data.checks.filter((check) => check.result === 'WARN').length
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">

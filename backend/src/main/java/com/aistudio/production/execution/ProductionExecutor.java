@@ -629,7 +629,9 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
     /** Effect outcome not final: keep the reservation, mark the request for recovery and release the lease. */
     private void park(Lease lease, StepRow step, String code) {
         fenced(lease, locked -> {
-            mapper.waitStep(locked.id(), step.id(), StepStatus.RECOVERY_REQUIRED, code, recheckMicros());
+            // An accepted supplier job is only waiting for its next poll; an unknown outcome waits for the full recheck.
+            mapper.waitStep(locked.id(), step.id(), StepStatus.RECOVERY_REQUIRED, code,
+                    QUEUED_CODE.equals(code) ? QUEUED_RECHECK_MICROS : recheckMicros());
             mapper.moveRequest(locked.id(), ProductionStatus.RUNNING, ProductionStatus.RECOVERY_REQUIRED);
             return mapper.release(locked.id(), lease.owner(), lease.epoch());
         });
@@ -1124,6 +1126,10 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
     private long leaseMicros() {
         return properties.leaseDuration().toNanos() / 1000;
     }
+
+    /** Paid media step whose supplier accepted the job and asked to be polled again shortly (no unknown outcome). */
+    static final String QUEUED_CODE = "MEDIA_SUPPLIER_QUEUED";
+    private static final long QUEUED_RECHECK_MICROS = 3_000_000L;
 
     private long recheckMicros() {
         return properties.recoveryRecheck().toNanos() / 1000;

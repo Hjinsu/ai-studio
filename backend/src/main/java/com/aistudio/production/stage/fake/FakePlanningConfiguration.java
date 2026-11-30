@@ -21,9 +21,14 @@ class FakePlanningConfiguration {
         return PlanningFixtures.bundled();
     }
 
+    /** Fixture documents, plus operator-held verified documents for Worker RESEARCH when a directory is set. */
     @Bean
-    TrustedDocuments trustedDocuments(PlanningFixtures fixtures) {
-        return new FixtureDocuments(fixtures);
+    TrustedDocuments trustedDocuments(PlanningFixtures fixtures,
+            @org.springframework.beans.factory.annotation.Value("${ai-studio.production.research.verified-documents-root:}")
+            String verifiedRoot, tools.jackson.databind.json.JsonMapper json) {
+        TrustedDocuments documents = new FixtureDocuments(fixtures);
+        return verifiedRoot.isBlank() ? documents : com.aistudio.production.stage.LocalTrustedDocuments.compose(documents,
+                com.aistudio.production.stage.LocalTrustedDocuments.load(java.nio.file.Path.of(verifiedRoot), json));
     }
 
     @Bean

@@ -101,7 +101,10 @@ public class WorkerStageAdoption {
         };
         var validation = review.getObject().review(stage, input, result);
         if (validation.blocked()) {
-            throw new IllegalArgumentException(ProductionPlanning.BLOCKED);
+            // The blocking finding codes tell the user what to fix; locations and corrections stay in the review.
+            throw new IllegalArgumentException(ProductionPlanning.BLOCKED + " " + validation.findings().stream()
+                    .filter(f -> f.severity() == ProductionPlanning.Severity.BLOCK).map(ProductionPlanning.Finding::code)
+                    .distinct().sorted().toList());
         }
         planning.applyWorker(owner, identity.jobId(), stage, fixedInput, body, validation);
         return true;

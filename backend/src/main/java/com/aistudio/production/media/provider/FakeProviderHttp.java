@@ -34,7 +34,9 @@ import tools.jackson.databind.json.JsonMapper;
 public final class FakeProviderHttp implements ProviderHttp {
     static final String MEDIA_HOST = "fake.fal.media";
     private static final int TTS_RATE = 24_000;
-    private static final double CHARS_PER_SECOND = 6.0;
+    /** Observed Korean pace (S2 spike, about 6 chars/s); other scripts are read at about 12 chars/s. */
+    private static final double HANGUL_CHARS_PER_SECOND = 6.0;
+    private static final double OTHER_CHARS_PER_SECOND = 12.0;
 
     private record Job(String endpoint, JsonNode body) {}
 
@@ -91,12 +93,17 @@ public final class FakeProviderHttp implements ProviderHttp {
                     return new Reply(404, "text/plain", new byte[0]);
                 }
                 return new Reply(200, name.endsWith(".mp4") ? "video/mp4" : "image/png",
-                        name.endsWith(".mp4") ? Files.readAllBytes(clip) : image(job.body()));
+                        name.endsWith(".mp4") ? Files.readAllBytes(clip(job.body())) : image(job.body()));
             }
         } catch (IOException | RuntimeException e) {
             throw new Indeterminate("Fake supplier could not answer", e);
         }
         return new Reply(404, "application/json", "{}".getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** A directory holds one clip per requested length (`5s.mp4`, `10s.mp4`); a file is used for every length. */
+    private Path clip(JsonNode body) {
+        return Files.isDirectory(clip) ? clip.resolve(body.path("duration").asString("5") + "s.mp4") : clip;
     }
 
     private byte[] result(String id, Job job) {
@@ -123,8 +130,11 @@ public final class FakeProviderHttp implements ProviderHttp {
         int pause = TTS_RATE * 6 / 10;
         List<Short> samples = new ArrayList<>();
         for (int p = 0; p < texts.size(); p++) {
-            int length = (int) (TTS_RATE * Math.max(1.5, texts.get(p).codePointCount(0, texts.get(p).length())
-                    / CHARS_PER_SECOND));
+            String text = texts.get(p);
+            long hangul = text.codePoints().filter(c -> c >= 0xAC00 && c <= 0xD7A3).count();
+            double pace = hangul * 2 > text.codePointCount(0, text.length()) ? HANGUL_CHARS_PER_SECOND
+                    : OTHER_CHARS_PER_SECOND;
+            int length = (int) (TTS_RATE * Math.max(1.5, text.codePointCount(0, text.length()) / pace));
             for (int i = 0; i < length; i++) {
                 double t = (double) i / TTS_RATE;
                 double syllable = 0.55 + 0.45 * Math.sin(2 * Math.PI * 4 * t);

@@ -85,9 +85,12 @@ final class RealPaidItems {
                     return new Result(item.operationId() == null ? Outcome.BLOCKED : Outcome.RECOVERY_REQUIRED,
                             "MEDIA_EFFECT_REJECTED");
                 }
+                case WAITING -> {
+                    // Accepted supplier job: park until its next poll. Only recovery touches the item again.
+                    return new Result(Outcome.RECOVERY_REQUIRED, "MEDIA_SUPPLIER_QUEUED");
+                }
                 default -> {
-                    // WAITING (queued supplier job) and RECOVERY_REQUIRED (unknown outcome) both park the step;
-                    // only recovery may touch the item again.
+                    // Unknown outcome: park for the full recovery recheck; never resend.
                     return new Result(Outcome.RECOVERY_REQUIRED, "MEDIA_EFFECT_PENDING");
                 }
             }

@@ -35,8 +35,8 @@ class ProviderConfiguration {
                     () -> System.getenv(properties.falKeyEnv()), json, Clock.systemUTC());
         }
         Path clip = fakeVideo.isBlank() ? null : Path.of(fakeVideo);
-        if (clip == null || !Files.isRegularFile(clip)) {
-            throw new IllegalStateException("fake-transport requires fake-video-file (a local 720x1280 MP4)");
+        if (clip == null || !(Files.isRegularFile(clip) || Files.isDirectory(clip))) {
+            throw new IllegalStateException("fake-transport requires fake-video-file (a local 720x1280 MP4 or a directory of <seconds>s.mp4)");
         }
         Map<String, String> apps = new LinkedHashMap<>();
         approved.stream().filter(sku -> sku.queueAppPath() != null).forEach(sku -> apps.put(sku.endpoint(), sku.queueAppPath()));
