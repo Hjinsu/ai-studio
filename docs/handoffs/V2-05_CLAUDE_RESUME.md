@@ -90,7 +90,7 @@ $env:AI_STUDIO_TEST_PROTECTED_MEDIA='true'; $env:AI_STUDIO_TEST_MEDIA_SCRATCH='S
 
 ## 7. 다음 작업(순서대로)
 
-1. **CI 확인**: GitHub Actions에서 `v2/05-audio-precheck`의 원격 HEAD로 실행된 CI 결과를 확인한다(push 대상에 브랜치를 추가함). 실패하면 원인을 고친다. 그 밖의 전체 회귀는 반복하지 않는다.
+1. **CI 확인 완료**: `85aab92`(코드 `97f52b7` 포함)에서 run [46468844931](https://github.com/Hjinsu/ai-studio/actions/runs/46468844931)이 7/7 성공했다. 이후 커밋은 이 문서 갱신뿐이다. 다시 실행할 필요는 없고, 원격 HEAD의 CI 성공 여부만 확인한다.
 2. **독립 검수 요청**: Codex 독립 검수 범위는 `f1e33f1..origin/v2/05-audio-precheck`(코드는 `97f52b7`)이고, 보고서는 [V2-05_AUDIO_PRECHECK_REPORT.md](../reports/V2-05_AUDIO_PRECHECK_REPORT.md)다. 결함이 나오면 Claude가 같은 브랜치에서 고친다.
 3. **사용자 입력 대기 항목**(받으면 처리):
    - Gemini 결제 계정, 2026-11-27 TTS 청구액(크레딧 차감 전), 47원의 구성 → [청구 대조 보고서](../reports/V2-05_BILLING_RECONCILIATION.md) 갱신
