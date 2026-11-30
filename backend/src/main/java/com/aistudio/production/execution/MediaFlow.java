@@ -64,15 +64,23 @@ class MediaFlow {
 
     /**
      * Why the narration input cannot be frozen now, or {@code null}. Frozen TTS items are authoritative and are only
-     * recovered; profiles with frozen prompts never depend on the bundled strategy. Only a request created before
-     * prompts were frozen, whose strategy bundle changed, has to wait.
+     * recovered (their supplier operation keeps its own lineage); this check only guards a new narration input. Frozen
+     * prompts are used only when this app supports their snapshot format. A request created before prompts were
+     * frozen waits only when its strategy bundle changed.
      */
     String narrationUnavailable(long requestId) {
         if (!items.items(requestId, ProductionStage.TTS).isEmpty()) {
             return null;
         }
         var profile = workerProfile(requestId);
-        if (profile == null || profile.prompts() != null || profile.contentStrategy() == null) {
+        if (profile == null) {
+            return null;
+        }
+        if (profile.prompts() != null) {
+            return com.aistudio.production.contract.FrozenPrompts.supported(profile.prompts())
+                    ? null : "MEDIA_PROMPTS_UNSUPPORTED";
+        }
+        if (profile.contentStrategy() == null) {
             return null;
         }
         return com.aistudio.production.content.ContentStrategies.find(profile.contentStrategy())

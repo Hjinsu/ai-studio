@@ -36,6 +36,9 @@ public final class RealItemInputs {
     public static String narrationStyle(RealMediaProfile profile, boolean hook) {
         if (profile.prompts() != null) {
             // Styles frozen at request creation; a later deployment never changes them for this request.
+            if (!com.aistudio.production.contract.FrozenPrompts.supported(profile.prompts())) {
+                throw MediaFailure.blocked("MEDIA_PROMPTS_UNSUPPORTED", "Frozen prompt snapshot format is not supported");
+            }
             return hook ? profile.prompts().narrationHookStyle() : profile.prompts().narrationStyle();
         }
         if (profile.contentStrategy() != null) {

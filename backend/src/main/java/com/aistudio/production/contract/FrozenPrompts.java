@@ -29,6 +29,11 @@ public record FrozenPrompts(int schema, String outputSchema, Map<ProductionStage
         }
     }
 
+    /** Whether this app can use the snapshot's bytes. Any other format waits; it is never reinterpreted. */
+    public static boolean supported(FrozenPrompts prompts) {
+        return prompts != null && prompts.schema() == SCHEMA;
+    }
+
     public FrozenPrompts {
         Objects.requireNonNull(outputSchema);
         worker = worker == null ? Map.of() : Map.copyOf(worker);

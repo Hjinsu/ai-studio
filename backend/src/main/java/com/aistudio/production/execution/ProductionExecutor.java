@@ -388,9 +388,11 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
             release(lease);
             return false;
         }
-        if (request.realMedia() && step.stage() == ProductionStage.TTS && !recover) {
-            // A-H03: before the attempt is counted or any input is frozen. A request whose narration style cannot be
-            // reproduced waits (retry due later) without spending attempts; nothing has been reserved or sent.
+        if (request.realMedia() && step.stage() == ProductionStage.TTS && !recoveryOnly) {
+            // A-H03: before the attempt is counted or any input is frozen, on a first run and after an interruption
+            // alike. The check applies only while no TTS item is frozen (MediaFlow.narrationUnavailable), so a
+            // frozen or sent narration is always recovered from its own lineage. A request whose narration style
+            // cannot be reproduced waits (retry due later) without spending attempts; nothing is reserved or sent.
             String problem = media.narrationUnavailable(request.id());
             if (problem != null) {
                 fenced(lease, locked -> mapper.deferStep(locked.id(), step.id(), problem, recheckMicros()));

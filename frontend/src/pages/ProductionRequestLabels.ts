@@ -75,6 +75,8 @@ export const SOURCE_TYPE: Record<string, string> = {
 export const STEP_ERROR: Record<string, string> = {
   MEDIA_PLAN_HOLD: '현재 내레이션 길이와 남은 예산에 맞는 미디어 구성을 찾지 못했습니다.',
   MEDIA_CUE_REVIEW_REQUIRED: '핵심 효과음의 위치를 승인하면 렌더가 재개됩니다.',
+  MEDIA_STRATEGY_CHANGED: '요청 이후 채널 전략 묶음이 바뀌어 내레이션을 시작하지 않고 대기합니다(비용·시도 없음).',
+  MEDIA_PROMPTS_UNSUPPORTED: '이 앱이 지원하지 않는 동결 지시문 형식이라 내레이션을 시작하지 않고 대기합니다(비용·시도 없음).',
   MEDIA_CUE_REVIEW_STALE: '효과음 검수 뒤 영상이나 음원 입력이 바뀌었습니다.',
   DISCOVERY_NO_ELIGIBLE_CANDIDATE: '선정 가능한 후보 없음',
   DISCOVERY_RESPONSE_INVALID: '저장된 발굴 응답 형식 오류',
