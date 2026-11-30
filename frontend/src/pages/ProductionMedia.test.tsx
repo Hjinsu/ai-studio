@@ -78,7 +78,7 @@ describe('Production media preview (V2-04)', () => {
     const files = within(section).getByRole('list', { name: '최종 파일' })
     expect(within(files).getAllByRole('listitem')).toHaveLength(4)
     expect(files).toHaveTextContent('19.8 MB')
-    expect(within(section).getByText(/재생 가능성과\s+기술 계약 충족만 뜻하며/)).toBeInTheDocument()
+    expect(within(section).getByText(/재생 가능성과\s+기술 계약 충족만 뜻합니다/)).toBeInTheDocument()
     // The generic "no video file" FAKE notice is replaced once a final video exists.
     expect(screen.queryByText(/영상 파일 생성 없이/)).not.toBeInTheDocument()
 

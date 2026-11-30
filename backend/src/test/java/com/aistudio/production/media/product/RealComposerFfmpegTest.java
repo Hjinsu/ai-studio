@@ -30,6 +30,8 @@ import com.aistudio.production.contract.DynamicScenePlan.Portrayal;
 import com.aistudio.production.contract.DynamicScenePlan.Priority;
 import com.aistudio.production.contract.DynamicScenePlan.SoundEvent;
 import com.aistudio.production.contract.MediaProcessRunner.Scratch;
+import com.aistudio.production.contract.MediaProcessRunner;
+import com.aistudio.production.media.process.ProtectedRenderFixture;
 
 /**
  * Mixed real-media render with a locally installed FFmpeg: supplier-style clips (one with a hard on-screen event and
@@ -97,8 +99,17 @@ class RealComposerFfmpegTest {
                 + String.join(",", entries) + "]}");
         library = AudioLibrary.load(lib, ProductTestKit.JSON);
         String keepScratch = System.getenv("AI_STUDIO_TEST_MEDIA_SCRATCH");
-        var runner = ProductTestKit.directRunner(ffmpeg, Files.createDirectories(keepScratch != null
-                ? Path.of(keepScratch) : temp.resolve("scratch")));
+        Path scratch = Files.createDirectories(keepScratch != null ? Path.of(keepScratch) : temp.resolve("scratch"));
+        MediaProcessRunner runner;
+        if ("true".equals(System.getenv("AI_STUDIO_TEST_PROTECTED_MEDIA"))) {
+            assertThat(keepScratch).as("AI_STUDIO_TEST_MEDIA_SCRATCH must name a dedicated protected scratch volume")
+                    .isNotBlank();
+            runner = ProtectedRenderFixture.windows(ffmpeg, scratch,
+                    Files.createDirectory(temp.resolve("workspace")), Path.of(System.getenv("AI_STUDIO_TEST_FONT")));
+            assertThat(runner.ready()).as("Windows media process protection").isTrue();
+        } else {
+            runner = ProductTestKit.directRunner(ffmpeg, scratch);
+        }
         tools = MediaTools.open(runner, new Scratch(1, 1, 1), () -> false);
         composer = new RealComposer(tools, ProductTestKit.JSON);
     }

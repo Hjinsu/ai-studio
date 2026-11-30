@@ -21,6 +21,11 @@ Claude 제품 범위의 변경은 Worker CLI 옵션 해석·파일 공개 시점
 
 ### 검증
 
+- `996d7dc` CI에서 Linux 백엔드, 프런트, OpenAPI, Gitleaks는 통과했고 Windows 백엔드 단계가 실패했다. Windows job 상세 로그 API는 403을 반환했다. 이전 로컬 전체 IT 총계는 선택 실행 산출물로 대체되어 다시 확인할 수 없었다.
+- 동적 계획·큐 승인 변경의 격리 테스트는 `PlanningExecutionIT` 50건 중 49건, `DatabaseBootstrapIT` 8건 모두 통과했다. 42초 음성 다음 단계의 예산 초과 HOLD와 재청구 차단, 61초 음성 거부, 승인 소스 해시 불일치, 동일 승인 재전송과 감사 1회 기록을 확인했다. V16은 격리 DB에만 적용했다.
+- Edge API 대역 검증에서 효과음 입력·승인을 라이트 데스크톱, 다크 데스크톱, 다크 모바일 3개 구성으로 확인했다. 앱 전체 E2E와 별도 결과로 집계한다.
+- 보호 실행기 혼합 렌더는 `AI_STUDIO_TEST_PROTECTED_MEDIA=true`에서 준비 검사로 중단됐다. 이 PC의 드라이브는 모두 약 931 GiB이며 실행기는 작업공간과 다른 32 GiB 이하 전용 scratch 볼륨을 요구한다. 현재 권한은 관리자 그룹 deny-only다. V2-04 인수 절차의 16 GiB 테스트 VHDX가 준비되면 `AI_STUDIO_TEST_MEDIA_SCRATCH`에 해당 경로를 지정하고 `:backend:test --tests '*RealComposerFfmpegTest'`를 재실행한다.
+
 - 잔여 통합 기준 `3878310`의 CI 성공을 확인했다. `e6dea80`에서 새 앱 생성 요청을 사용자 Worker 계약으로 인계하고 격리 MariaDB에서 실제 실행기의 TTS 단계까지 검증했다. 42초 PCM fixture를 반환하는 Gemini 모의 전송이 기존 예약·영수증·자산 채택을 한 번 거쳤다. 61초 PCM은 이미지 생성 전에 차단됐다. `PlanningExecutionIT` 49건 중 48건 통과, 조건부 1건 건너뜀. 실제 네트워크 공급자 호출은 없다.
 - `v2-media-2` 요청과 비용 포트가 공통 저장소·보호 실행기 준비 조건을 직접 사용하도록 분리했다. V2-04 전용 fixture 카탈로그와 음성 설정은 기존 경로의 준비 조건이다.
 - 제작 시작 옵션 추가 후 프런트 lint·테스트 107건·빌드가 통과했다. 최신 전체 V2-04 및 V2-05 영상 E2E는 이 체크포인트의 통과 결과에 포함하지 않는다.

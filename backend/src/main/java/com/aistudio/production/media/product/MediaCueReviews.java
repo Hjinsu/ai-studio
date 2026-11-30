@@ -17,7 +17,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class MediaCueReviews {
-    public record Cue(String key, String sceneId, String category, int fromMs, int toMs) {}
+    public record Cue(String key, String sceneId, String category, int fromMs, int toMs, String previewAssetId) {}
     public record Review(String sourceSha256, List<Cue> cues, Map<String, Integer> positions) {}
 
     private final JdbcTemplate jdbc;

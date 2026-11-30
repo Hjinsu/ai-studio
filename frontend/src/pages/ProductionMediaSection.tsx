@@ -24,6 +24,7 @@ const TITLE = '영상·미디어'
 
 const ROLE: Record<MediaRole, string> = {
   NORMALIZED_IMAGE: '장면 이미지',
+  NORMALIZED_VIDEO: '장면 클립',
   PCM_AUDIO: '장면 낭독',
   SRT: '자막(SRT)',
   MP4: '최종 영상',
@@ -118,8 +119,10 @@ export function MediaSection({ request }: { request: ProductionRequestDetail }) 
   return (
     <section aria-label={TITLE} className="grid grid-cols-1 gap-5">
       <InlineNotice tone="warning">
-        FAKE·로컬 제작: 외부 AI 공급자를 호출하지 않고 권리를 확인한 로컬 fixture로 만든 파일입니다. 기술 QC 통과는 재생 가능성과
-        기술 계약 충족만 뜻하며 콘텐츠 품질·사실성·게시 적합성 검토를 대신하지 않습니다.
+        {media.data.mode === 'FAKE'
+          ? 'FAKE·로컬 제작: 권리를 확인한 로컬 fixture의 기술 QC 통과는 재생 가능성과 기술 계약 충족만 뜻합니다.'
+          : '기술 QC는 파일이 재생 가능하고 기술 기준을 충족하는지 확인합니다.'}
+        {' 게시 전에는 콘텐츠 품질과 사실성을 검토하세요.'}
       </InlineNotice>
       <Card
         title="최종 영상"

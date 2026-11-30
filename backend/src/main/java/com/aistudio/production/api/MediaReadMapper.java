@@ -18,7 +18,7 @@ interface MediaReadMapper {
                    a.byte_length, a.sha256, a.relative_path
             FROM production_media_asset a JOIN production_media_item i ON i.id = a.item_id
             WHERE i.production_request_id = #{requestId} AND i.state = 'APPLIED' AND a.state = 'FINAL' AND a.attempt_no = i.attempt_no
-              AND a.role IN ('NORMALIZED_IMAGE', 'PCM_AUDIO', 'SRT', 'MP4', 'QC_REPORT', 'MANIFEST')
+              AND a.role IN ('NORMALIZED_IMAGE', 'NORMALIZED_VIDEO', 'PCM_AUDIO', 'SRT', 'MP4', 'QC_REPORT', 'MANIFEST')
               AND (a.role NOT IN ('MP4', 'QC_REPORT', 'MANIFEST') OR EXISTS (
                   SELECT 1 FROM production_step q
                   WHERE q.production_request_id = i.production_request_id AND q.stage = 'QC'

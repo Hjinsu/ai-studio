@@ -430,8 +430,9 @@ public class RealMediaWork {
             }
             var required = waiting.stream().map(cue -> {
                 var shot = shots.stream().filter(s -> s.sceneId().equals(cue.sceneId())).findFirst().orElseThrow();
+                var preview = videos.get("video:" + cue.sceneId());
                 return new MediaCueReviews.Cue(cue.key(), cue.sceneId(), cue.category().name(), shot.startMs(),
-                        shot.startMs() + shot.durationMs() - 1);
+                        shot.startMs() + shot.durationMs() - 1, preview == null ? null : Long.toString(preview.id()));
             }).toList();
             var hashes = new java.util.TreeMap<String, String>();
             images.forEach((key, asset) -> hashes.put(key, asset.identity().sha256()));

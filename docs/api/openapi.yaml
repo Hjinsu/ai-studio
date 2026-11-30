@@ -1606,7 +1606,7 @@ components:
       type: object
       required: [mode, qc, assets]
       properties:
-        mode: { type: string, enum: [FAKE] }
+        mode: { type: string, enum: [FAKE, V2_MEDIA_2] }
         qc:
           type: object
           required: [status]
@@ -1620,7 +1620,7 @@ components:
             properties:
               id: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
               stage: { type: string, enum: [IMAGE, TTS, SUBTITLE, RENDER, QC] }
-              role: { type: string, enum: [NORMALIZED_IMAGE, PCM_AUDIO, SRT, MP4, QC_REPORT, MANIFEST] }
+              role: { type: string, enum: [NORMALIZED_IMAGE, NORMALIZED_VIDEO, PCM_AUDIO, SRT, MP4, QC_REPORT, MANIFEST] }
               contentType: { type: string }
               byteLength: { type: string, pattern: '^[1-9][0-9]*$' }
               sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
@@ -1647,6 +1647,7 @@ components:
               category: { type: string }
               fromMs: { type: integer }
               toMs: { type: integer }
+              previewAssetId: { type: [string, 'null'], pattern: '^[1-9][0-9]{0,18}$' }
         positions:
           oneOf:
             - $ref: '#/components/schemas/MediaCuePositions'

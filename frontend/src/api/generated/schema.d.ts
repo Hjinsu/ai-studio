@@ -914,7 +914,7 @@ export interface components {
     schemas: {
         ProductionMedia: {
             /** @enum {string} */
-            mode: "FAKE";
+            mode: "FAKE" | "V2_MEDIA_2";
             qc: {
                 status: string;
             };
@@ -923,7 +923,7 @@ export interface components {
                 /** @enum {string} */
                 stage: "IMAGE" | "TTS" | "SUBTITLE" | "RENDER" | "QC";
                 /** @enum {string} */
-                role: "NORMALIZED_IMAGE" | "PCM_AUDIO" | "SRT" | "MP4" | "QC_REPORT" | "MANIFEST";
+                role: "NORMALIZED_IMAGE" | "NORMALIZED_VIDEO" | "PCM_AUDIO" | "SRT" | "MP4" | "QC_REPORT" | "MANIFEST";
                 contentType: string;
                 byteLength: string;
                 sha256: string;
@@ -940,6 +940,7 @@ export interface components {
                 category: string;
                 fromMs: number;
                 toMs: number;
+                previewAssetId?: string | null;
             }[];
             positions: components["schemas"]["MediaCuePositions"] | null;
         };

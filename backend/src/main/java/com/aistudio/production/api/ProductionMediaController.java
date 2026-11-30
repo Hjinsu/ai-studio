@@ -52,7 +52,9 @@ class ProductionMediaController {
     @GetMapping
     Media list(@PathVariable @Pattern(regexp = ApiId.PATTERN) String id) {
         var request = owner(id);
-        return new Media("FAKE", new Qc(media.qcStatus(request.id())),
+        String mode = com.aistudio.production.contract.RealMediaProfile.PIPELINE.equals(request.pipelineVersion())
+                ? "V2_MEDIA_2" : "FAKE";
+        return new Media(mode, new Qc(media.qcStatus(request.id())),
                 request.runId() == null ? List.of() : media.list(request.id()).stream()
                         .filter(asset -> MediaMime.accepts(asset.role(), asset.mimeType()))
                         .map(asset -> new Asset(Long.toString(asset.id()), asset.stage(), asset.role().name(),
