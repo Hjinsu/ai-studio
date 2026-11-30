@@ -994,6 +994,44 @@ export interface components {
         PlanningScenes: {
             visualStyle: string;
             scenes: components["schemas"]["PlanningScene"][];
+            dynamicPlan?: components["schemas"]["DynamicScenePlan"];
+        };
+        DynamicScenePlan: {
+            /** @constant */
+            schemaVersion: 1;
+            scenes: {
+                id: string;
+                segmentIds: string[];
+                estimatedDurationMs: number;
+                media: components["schemas"]["SceneMediaType"];
+                alternatives: components["schemas"]["SceneMediaType"][];
+                subjectMotionRequired: boolean;
+                priority: components["schemas"]["ScenePriority"];
+                soundEvents: components["schemas"]["SceneSoundEvent"][];
+            }[];
+        };
+        /** @enum {string} */
+        SceneMediaType: "IMAGE" | "IMAGE_TO_VIDEO" | "TEXT_TO_VIDEO" | "PROCEDURAL_ANIMATION";
+        /** @enum {string} */
+        ScenePriority: "OPTIONAL" | "NORMAL" | "CRITICAL";
+        SceneSoundEvent: {
+            id: string;
+            /** @enum {string} */
+            category: "BGM" | "FOLEY" | "SFX" | "AMBIENCE" | "COMEDY_SFX" | "TRANSITION_SFX" | "SILENCE";
+            subjectAction: string;
+            mood?: string | null;
+            searchTags: string[];
+            anchor: {
+                /** @enum {string} */
+                type: "SCENE_START" | "SCENE_END" | "SEGMENT" | "TRANSITION" | "SCREEN_EVENT";
+                reference?: string | null;
+            };
+            estimatedOffsetMs: number;
+            durationMs?: number | null;
+            suggestedGainDb?: number | null;
+            priority: components["schemas"]["ScenePriority"];
+            /** @enum {string} */
+            portrayal: "REALISTIC" | "STYLISTIC";
         };
         PlanningScene: {
             id: string;
