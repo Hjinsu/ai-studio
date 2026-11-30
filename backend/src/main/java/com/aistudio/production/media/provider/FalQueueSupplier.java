@@ -200,7 +200,8 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
             throw new IllegalStateException("fal result unavailable");
         }
         // The bill is the fixed approved unit count of the frozen input (MP rounded up, requested seconds).
-        String evidence = "fixed units x %s; console reconciliation pending".formatted(sku.priceVersion());
+        String evidence = (http instanceof FakeProviderHttp ? "FAKE transport; " : "")
+                + "fixed units x %s; console reconciliation pending".formatted(sku.priceVersion());
         if (input instanceof ProviderInputs.Image image) {
             JsonNode first = result.path("images").path(0);
             String mime = first.path("content_type").asString("");
@@ -243,7 +244,7 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         lineage.put("endpoint", sku.endpoint());
         lineage.put("priceVersion", sku.priceVersion());
         lineage.put("providerJobId", id);
-        lineage.put("mode", "REAL");
+        lineage.put("mode", http instanceof FakeProviderHttp ? "FAKE" : "REAL");
         lineage.putAll(extra);
         var payload = new Payload(role, mime, bytes.length, json.writeValueAsString(lineage),
                 json.writeValueAsString(sku.rightsRecord(sha)), () -> new ByteArrayInputStream(bytes));

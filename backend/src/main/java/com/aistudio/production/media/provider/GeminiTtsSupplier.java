@@ -132,7 +132,8 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
                 }
             }
         }
-        String evidence = "usage in=%s out=%s status=%s price=%s; console reconciliation pending".formatted(
+        String evidence = (http instanceof FakeProviderHttp ? "FAKE transport; " : "")
+                + "usage in=%s out=%s status=%s price=%s; console reconciliation pending".formatted(
                 usage.path("total_input_tokens").asString("?"), usage.path("total_output_tokens").asString("?"),
                 status, sku.priceVersion());
         if (!"completed".equals(status) || audio.size() != 1) {
@@ -165,7 +166,7 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
         lineage.put("parts", input.parts().stream().map(ProviderInputs.Part::segmentId).toList());
         lineage.put("inputTokens", usage.path("total_input_tokens").asLong(-1));
         lineage.put("outputTokens", usage.path("total_output_tokens").asLong(-1));
-        lineage.put("mode", "REAL");
+        lineage.put("mode", http instanceof FakeProviderHttp ? "FAKE" : "REAL");
         var payload = new Payload(Role.SOURCE_AUDIO, "audio/wav", wav.length, json.writeValueAsString(lineage),
                 json.writeValueAsString(sku.rightsRecord(fileSha)), () -> new ByteArrayInputStream(wav));
         return new ProviderResult(new ExecutionProof(requestId, "audio-" + fileSha.substring(0, 32), amount,
