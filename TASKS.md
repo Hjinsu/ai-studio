@@ -21,8 +21,8 @@
 | V2-05-DESIGN | Codex | DONE · 사용자 승인 | 승인 기준 ac193284d127d78154777879c5e77da5266dafd2. [최종 상세 설계](docs/v2/V2-05_FINAL_DESIGN.md) |
 | V2-05-SPIKE | Claude Code / Codex | IMPLEMENTED | S2~S4 14회 실행, Nano 3회 보류. S1 구독 Worker 일회성 완료. 실제 청구 대조와 사용자 최종 영상 인수 남음. [검증 근거](docs/v2/V2-05_FINAL_DESIGN.md#기준과-적용-범위) |
 | V2-05-COMMON | Codex | IMPLEMENTED | v2/05-common. 계약·V15 구현 및 Worker 계획 채택 회귀 추가. [공통 계획](docs/v2/V2-05_FINAL_COMMON_PLAN.md) |
-| V2-05-ADAPTER / V2-05-PRODUCT | Claude Code | IN_PROGRESS | 제품·어댑터 구현 인계 `e6e4465`. 앱 통합과 인수 대기. [제품 보고서](docs/reports/V2-05_PRODUCT_REPORT.md) |
-| V2-05-INTEGRATION / REVIEW | Codex | IN_PROGRESS | `v2/05-product`, 사용자 수용 기준 `996d7dc`. 동적 계획·Cue 검수·렌더/QC 연결. 보호 실행기의 Fake 전체 영상 생성과 별도 세션 독립 검수 대기. [통합 보고서](docs/reports/V2-05_INTEGRATION_REPORT.md) |
+| V2-05-ADAPTER / V2-05-PRODUCT | Claude Code | IMPLEMENTED | 제품·어댑터 `e6e4465`, 통합 인계 후 앱 Fake E2E 통과. [제품 보고서](docs/reports/V2-05_PRODUCT_REPORT.md) |
+| V2-05-INTEGRATION / REVIEW | Codex → Claude Code(2026-11-30 인계) / 검수 Codex | IMPLEMENTED · 독립 검수 대기 | 보호 실행기 혼합 렌더와 실제 앱 Fake E2E(요청→MP4, 효과음 HOLD·승인, 복구) 통과. 실제 공급자 인수·별도 세션 독립 검수 남음. [통합 보고서](docs/reports/V2-05_INTEGRATION_REPORT.md) |
 
 [품질·수익화 요구사항](docs/v2/05_CONTENT_QUALITY_AND_MONETIZATION.md)은 V2-02~08의 단계별 인수 기준에 적용한다. V2-01은 검수·재생성까지 동일 제작 요청 비용 경계를 제공한다. FFmpeg·FFprobe 준비는 V2-04에 포함한다.
 

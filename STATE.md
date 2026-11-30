@@ -16,6 +16,15 @@
 ## 인수인계 기록
 작업 ID / 상태 / 변경 파일 / 테스트 명령 및 실제 결과 / 미해결 문제 / 다음 작업 / 필요 환경변수. 커밋 해시는 생성된 경우만 기록.
 
+### V2-05-INTEGRATION — Claude 인계 · IMPLEMENTED (2026-11-30 KST)
+
+- Codex 사용량 제한으로 사용자가 잔여 통합을 Claude에 인계(이번 인계에 한해 공통 코드 수정 권한). 착수 기준 `72304349`, 미커밋 변경 없음, Codex 커밋 보존. [통합 보고서 Claude 인계 절](docs/reports/V2-05_INTEGRATION_REPORT.md#claude-인계-통합-2026-11-30-kst)
+- 사용자가 V2-04 절차로 16 GiB VHDX `S:`를 준비. 보호 실행기 혼합 렌더 4/4 통과. 보호 조건 변경 없음.
+- 실제 앱 Fake 공급자 E2E 통과: 제작 요청 → Worker CLI 5단계 → TTS → 이미지·I2V → 효과음 HOLD → UI 승인 → 렌더 재개 → QC → SUCCEEDED. MP4 1080×1920 CFR30 H.264/AAC 52.4초, −16.0 LUFS, 자막 OFF, 비용 733원 ≤ 3,000원, 중복 발송·UNKNOWN 0. 접수 job 직후 JVM 강제 종료 시 재발송 없이 UNKNOWN 격리.
+- 수정 결함: Worker RESEARCH 검증 문서 저장소 부재, 공급자 큐 대기 5분 정지, v2-media-2 QC 화면 크래시. 추가: Fake 전송(기본 OFF), 거부 사유 코드, E2E 스크립트·작성 도구.
+- 테스트: 단위 376(실패 0, 건너뜀 4), 통합 297(실패 0, 건너뜀 1), V2-04 렌더 회귀 2/2·`ProductMediaIT` 20/20, 프런트 107, Gitleaks·diff 통과. 신규 migration 없음.
+- 미검증: 실제 유료 공급자·청구 대조, 한국어 실제 낭독, 사용자 영상 인수, 별도 세션 독립 검수, Linux 보호 경로. 다음: Codex 독립 검수(`72304349..HEAD`).
+
 ### V2-05-INTEGRATION / REVIEW — IN_PROGRESS (2026-11-30 KST)
 
 - 수용 기준 `996d7dc`의 CI는 Linux·프런트·OpenAPI·Gitleaks 통과, Windows 백엔드 단계 실패다. 로컬 단위 산출물 374건 중 373건 통과, 조건부 1건 건너뜀을 확인했다. 이전 전체 통합 산출물은 선택 실행 보고서로 대체되어 총계 확인 불가다.

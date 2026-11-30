@@ -1,6 +1,6 @@
 # V2-05-PRODUCT · V2-05-ADAPTER 제품 구현 보고서
 
-**IN_PROGRESS (구현 단위 완료, 공통 연결 대기)** · 담당 Claude Code · 브랜치 `v2/05-product` · 공통 기준 `5f859a8a3a3b23319a79041f71e2a3ce57bee0ed`
+**IMPLEMENTED** (2026-11-30 통합 인계 후 앱 Fake E2E 통과 — [통합 보고서](V2-05_INTEGRATION_REPORT.md#claude-인계-통합-2026-11-30-kst)) · 담당 Claude Code · 브랜치 `v2/05-product` · 공통 기준 `5f859a8a3a3b23319a79041f71e2a3ce57bee0ed`
 
 공통 파일(STATE·TASKS·DECISIONS·OpenAPI·migration·빌드 설정·lockfile)은 수정하지 않았다. 이 보고서가 Claude 작업의 진행 기록·인수인계·공통 변경 요청이다. 통합 담당 Codex가 공통 파일에 반영한다.
 

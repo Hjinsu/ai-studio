@@ -262,3 +262,9 @@ V10의 `ck_pd_response`는 DISCOVER 응답 존재와 유료 provider_operation �
 ### V2-05 장면 연출 제품 인계 범위 (2026-11-29 KST)
 
 캐릭터 행동·표정·시선·물체 상호작용과 장면별 카메라·편집·효과는 기존 씬 연출 필드로 표현한다. 동적 미디어와 실제 동작 기준 음향 큐는 `DynamicScenePlan`을 재사용한다. 이 범위를 제품 인수 기준에 명시했다. [Claude 인수인계](docs/v2/V2-05_FINAL_CLAUDE_HANDOFF.md#장면-연출과-음향의-제품-구현-범위)
+
+### V2-05 통합 인계 중 결정 (2026-11-30 KST, Claude · 사용자 인계 권한 범위)
+
+- **Worker RESEARCH 근거 저장소**: 승인 설계의 "서버가 보유한 검증 문서(TrustedDocuments)"를 운영자 관리 디렉터리(`ai-studio.production.research.verified-documents-root`, 문서별 url·title·publisher·text·verifiedBy·verifiedAt)로 구현했다. Worker는 쓸 수 없고 텍스트 SHA-256으로만 인용한다. 기존 검수 규칙(RETRIEVED/VERIFIED는 비-fixture 문서, `.invalid` 금지, 인용 일치)은 그대로다. 문서 수집·검증 절차의 운영 정책은 후속 검토 대상이다.
+- **공급자 큐 대기 재확인**: 접수된 비동기 job은 `MEDIA_SUPPLIER_QUEUED`로 3초 후 같은 job을 조회한다. 불명 결과는 기존 5분 재확인과 재발송 금지를 유지한다.
+- **Fake 공급자 전송**: 로컬 E2E 전용, 명시 설정 시에만 활성, 네트워크·실제 키 미사용, 결과·증거에 FAKE 표시. 운영 설정에 넣지 않는다.

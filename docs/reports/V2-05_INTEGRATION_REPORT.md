@@ -42,3 +42,54 @@ Claude 제품 범위의 변경은 Worker CLI 옵션 해석·파일 공개 시점
 - 현재 `v2-media-2`는 출시 차단 상태다. 기존 보호 실행기와 Fake FLUX·Wan을 사용하는 앱 전체 E2E에서 효과음 보류·승인·재개, 비용과 장애 복구, 최종 MP4를 확인해야 한다. 현재 IT의 효과음 검수는 DB에 보류 상태를 만들고 승인 API를 검증하는 범위다.
 - 실제 공급자 청구 대조·최대 청구 입증 및 IFNOVA 최초 영상 사용자 인수는 미검증이다. 이번 통합에서 실제 유료 API와 업로드는 실행하지 않았다.
 - 최신 통합 SHA의 Linux CI, UI 라이트·다크·모바일, 별도 세션 독립 검수는 남았다. 구조화 연출 필드와 창작 옵션의 구조화 입력은 후속 검토 대상으로 기록했다.
+
+## Claude 인계 통합 (2026-11-30 KST)
+
+Codex 사용량 제한으로 사용자가 잔여 통합을 Claude에 인계하고, 이번 인계에 한해 공통 코드 수정 권한을 부여했다. 착수 시 `v2/05-product` 로컬·원격 `72304349`, 미커밋 변경 없음, 해당 SHA CI 성공을 확인했다. Codex 커밋은 모두 보존했다.
+
+### 보호 실행기 scratch
+
+사용자가 관리자 PowerShell에서 V2-04 공식 절차로 16 GiB 확장형 VHDX(`C:\aistudio\scratch.vhdx`, NTFS `AISCRATCH`, `S:`)를 만들고 `S:\s`를 준비했다. 기존 물리 디스크·파티션은 변경하지 않았다. 보호 실행기의 32 GiB 상한, 여유 공간 예약, 작업공간 분리, Job Object 검사는 그대로다. 재부팅 후에는 diskpart `select vdisk file="C:\aistudio\scratch.vhdx"` / `attach vdisk`로 다시 연결한다.
+
+### 변경한 공통·제품 코드와 사유
+
+| 커밋 | 변경 | 사유 |
+|---|---|---|
+| `bbaf099` | `FakeProviderHttp`, `ProviderConfiguration`(`providers.fake-transport`, `fake-video-file`), 어댑터 계보·증거의 FAKE 표시 | 앱 전체 E2E를 실제 네트워크 없이 기존 어댑터·원장·복구 경로 그대로 실행. 소켓을 열지 않고 실제 키를 읽지 않는다. 기본 OFF |
+| `4c4fde6` | `LocalTrustedDocuments` + `FakePlanningConfiguration`(`ai-studio.production.research.verified-documents-root`) | **결함**: Worker RESEARCH는 서버가 보유한 비-fixture 검증 문서만 근거로 인정하는데, 앱에는 fixture 문서만 있어 실제 앱에서 Worker RESEARCH가 항상 차단됐다. 운영자가 관리하는 디렉터리의 문서만 로드하며 Worker는 쓸 수 없다. 검수 규칙은 변경 없음 |
+| `4c4fde6` | `WorkerStageAdoption` 거부 메시지에 차단 코드 포함 | 사용자가 무엇을 고칠지 알 수 없었다. 위치·수정 제안은 기존 검수 기록에 유지 |
+| `4c4fde6` | `ProductionExecutor.park`·`RealPaidItems`: 접수된 공급자 job(`MEDIA_SUPPLIER_QUEUED`)은 3초 후 재확인 | **결함**: fal 큐 접수(WAITING)도 불명 결과와 같은 5분 재확인으로 멈춰 영상 한 편이 장면 수 × 5분 걸렸다. 불명 결과(`MEDIA_EFFECT_PENDING`)의 5분 재확인·재발송 금지는 그대로 |
+| `4c4fde6` | `ProductionMediaSection` 실제 미디어 QC 보고서 표시 | **결함**: v2-media-2 완료 요청의 상세 화면이 V2-04 QC 형식만 가정해 크래시했다 |
+| `4c4fde6` | Fake 전송 길이별 클립·언어별 낭독 속도, `live-real-media.mjs`, `E2eWorkerAuthorTool` | E2E 도구. 작성 도구는 사용자(Claude 초안·Codex 검수) 역할을 Fake 계획 fixture로 대신한다(`AI_STUDIO_E2E_MODE` 없으면 건너뜀) |
+
+### 실제 앱 E2E (Fake 공급자, 보호 실행기)
+
+- 구성: bootJar 실제 앱, 격리 MariaDB 11.8.2(127.0.0.1:3317, DB `ai_studio`, 임시 데이터 폴더), Vite 프록시, Edge. Workspace는 C:, scratch `S:\s\app`(보호 실행기·Job Object), FFmpeg 9.1, 권리 확인 합성 음원 라이브러리, 검증 문서 디렉터리, Fake 전송. 모든 설정·산출물은 Git 밖. 실제 유료 호출 0.
+- 요청 8(영어 채널, 창작 프로필 `SLAPSTICK_AND_DRY/PASTEL_3D_COMEDY` 등): UI 로그인 → API 설정 → `v2-media-2` 생성 → `worker run` 실제 명령으로 DISCOVER 채택·SELECT·RESEARCH·SCRIPT·SCENES 채택 → 실행기 TTS(Fake Gemini, 52.4초 실측) → IMAGE(FLUX 4건, Wan I2V 10초 1건) → SUBTITLE OFF → RENDER **HOLD**(정지 장면의 CRITICAL 효과음) → **UI에서 위치 승인** → RENDER 재개(2회차) → METADATA → QC → **SUCCEEDED**.
+- 결과 MP4: H.264 1080×1920 30/1 CFR, AAC 48 kHz 2ch, 52.4초, 디코딩 −16.0 LUFS, 피크 −6.7 dBFS, 자막 자산 0, 다운로드 SHA-256 `c715a3b05fe0d2fedeedc6c79cd28b90e5e4f22eb210d95e00c1b7a45e5cbfe9`가 자산 목록과 일치. 브라우저 재생·30초 seek·1080×1920 확인, 다크 모바일 가로 넘침 0px, 라이트·다크·모바일 스크린샷 보존.
+- 원장: 공급자 operation 6건(TTS 1, 이미지 4, I2V 1) 모두 1회 발송·SETTLED, provider job 중복 0, UNKNOWN 0, 인정 비용 733.3326원 ≤ 한도 3,000원, 예약 잔액 0.
+- 창작 설정 반영: SCRIPT·SCENES 요청 파일 `worker-instructions-2`에 창작 프로필 포함, 이미지·스프라이트·I2V 동결 프롬프트에 `PASTEL_3D_COMEDY` 포함.
+- 장애 복구: 요청 9에서 fal 이미지 job이 DISPATCHED·job 기록된 순간 앱 JVM을 강제 종료하고 재시작했다. 복구는 같은 job만 조회했고(Fake 공급자는 재시작으로 job을 잊어 404) operation 17을 UNKNOWN으로 격리했다. 새 operation·재발송 0, 예약 유지, IMAGE는 복구 대기. 실제 fal은 job을 보존하므로 이 경우 정상 조회·정산된다(통합 IT `verifyRealSupplierLifecycle`).
+- 중간 실행에서 드러나 고친 결함: RESEARCH 근거 저장소 부재, 큐 대기 5분 정지, QC 화면 크래시(위 표). 실행 중 검증 규칙이 올바르게 막은 경우(Fake 문서 `.invalid` URL, 영어 대본을 한국어 채널로, 10초 요청에 5초 클립)는 E2E 도구만 고쳤다.
+
+### 테스트 (최신 코드 기준)
+
+| 명령 | 결과 |
+|---|---|
+| `:backend:test`(FFmpeg 지정) | 376건, 실패 0, 건너뜀 4(Linux 전용 1, 외부 fixture 2, E2E 도구 1) |
+| `:backend:test --tests '*RealComposerFfmpegTest'` + `AI_STUDIO_TEST_PROTECTED_MEDIA=true`, `S:\s\v205` | **보호 실행기 혼합 렌더 4/4 통과** |
+| `:backend:test --tests '*ProductPipelineFfmpegTest' :backend:integrationTest :backend:bootJar`(격리 3317, FFmpeg·V2-04 fixture·font) | V2-04 렌더 회귀 2/2, 통합 **297건 실패 0, 건너뜀 1**(조건부 live edge), V2-04 `ProductMediaIT` 20/20, bootJar 성공 |
+| 프런트 `lint`·`typecheck`·`vitest` | 통과·통과·107/107 |
+| V2-04 외부 자산 `EXTERNAL_ASSETS_SHA256.txt` | 입력 29/29 일치(산출물 10개는 `output/`) |
+| `git diff --cached --check`, `gitleaks protect --staged` | 커밋마다 통과 |
+
+### 미검증·출시 차단 유지
+
+- 실제 Gemini·fal 호출, 실제 청구 대조, 최대 청구 근거: 미수행(금지 범위). 운영 SKU는 근거 등록 전 발송 차단.
+- 한국어 낭독: Fake 계획 fixture가 영어뿐이라 E2E는 영어 채널로 수행했다. 한국어는 실제 Worker 대본과 실제 TTS로 사용자 인수 때 확인한다.
+- 실제 IFNOVA 영상의 연출·재미·청취 품질 사용자 인수, 별도 세션 Codex 독립 검수.
+- Linux 보호 실행기 경로는 기존대로 fail-closed, 이번 PC에서 미검증.
+
+### 다음 재개 위치
+
+Codex 독립 검수(범위 `72304349..HEAD`): 위 표의 공통 변경, 특히 큐 대기 재확인이 불명 결과 경로를 우회하지 않는지, `LocalTrustedDocuments`가 Worker 쓰기 경로와 분리되는지, Fake 전송이 설정 없이 활성화될 수 없는지. 이후 사용자 승인 범위에서 실제 공급자 소액 인수.
