@@ -239,6 +239,7 @@ class PlanningExecutionIT {
 
     @Autowired WorkerStageAdoption workerAdoption;
     @Autowired RealMediaEffectPort realEffects;
+    @Autowired MediaAssets storedAssets;
 
     @Test
     void userWorkerLeasePublishesAndAdoptsDiscovery(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root)
@@ -456,6 +457,12 @@ class PlanningExecutionIT {
         assertThat(result.receipt().outcome()).isEqualTo(ProductionCostPort.Outcome.RESULT_ADOPTED);
         assertThat(realEffects.recoverReal(item, supplier).receipt()).isEqualTo(result.receipt());
         mediaEffects.apply(item, result.receipt().operationId());
+        var row = executionMapper.read(request);
+        var context = new MediaStageWork.Context(owner, row.channelId(), row.contentId(), row.runId(),
+                port.scenesInput(request).snapshot().revisionId(), 1, ProductionStage.IMAGE,
+                "{}", "", List.of(), () -> false, false);
+        assertThat(storedAssets.inputs(context, ProductionStage.IMAGE, Role.NORMALIZED_IMAGE))
+                .extracting(MediaAssets.Stored::targetKey).containsExactly("image:first");
 
         var unknownItem = new MediaEffectPort.Item(owner, second);
         assertThat(realEffects.executeReal(unknownItem, quote, supplier).disposition())

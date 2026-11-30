@@ -164,6 +164,7 @@ public class LocalMediaAssets implements MediaAssets {
     }
 
     private static Stored stored(LocalAssetMapper.Asset asset) {
-        return new Stored(asset.id(), asset.role(), asset.mimeType(), new FileIdentity(asset.byteLength(), asset.sha256()));
+        return new Stored(asset.id(), asset.role(), asset.mimeType(),
+                new FileIdentity(asset.byteLength(), asset.sha256()), asset.targetKey());
     }
 }

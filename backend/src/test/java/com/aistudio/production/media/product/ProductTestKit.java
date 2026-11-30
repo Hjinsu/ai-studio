@@ -240,6 +240,9 @@ final class ProductTestKit {
 
             @Override
             public Result run(Command command, BooleanSupplier cancelled) throws IOException, InterruptedException {
+                if ((command.purpose() == Purpose.PROBE) != (command.tool() == Tool.FFPROBE)) {
+                    throw new IOException("Tool does not match the media operation");
+                }
                 List<String> args = new ArrayList<>();
                 args.add(binaries.resolve(command.tool() == Tool.FFMPEG ? "ffmpeg.exe" : "ffprobe.exe").toString());
                 if (command.tool() == Tool.FFMPEG) {

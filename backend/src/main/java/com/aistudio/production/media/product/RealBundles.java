@@ -153,7 +153,10 @@ final class RealBundles implements ProductionMediaSupplier {
         JsonNode videoStream = null;
         for (JsonNode s : probe.path("streams")) {
             if ("video".equals(s.path("codec_type").asString(""))) {
-                videoStream = videoStream == null ? s : null;
+                if (videoStream != null) {
+                    throw MediaFailure.blocked("MEDIA_VIDEO_INVALID", "Supplier result contains multiple video streams");
+                }
+                videoStream = s;
             }
         }
         double duration = probe.path("format").path("duration").asDouble(-1);

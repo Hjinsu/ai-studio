@@ -42,7 +42,7 @@ final class RealComposer {
     MotionProbe.Result probe(String alias, byte[] media) {
         tools.write(alias, media);
         String out = alias.replace('.', '-') + "-ydif.txt";
-        tools.ffmpeg(Purpose.PROBE, MotionProbe.arguments(alias, out));
+        tools.ffmpeg(Purpose.DECODE_QC, MotionProbe.arguments(alias, out));
         return MotionProbe.parse(new String(tools.read(out, 8L * 1024 * 1024), StandardCharsets.UTF_8));
     }
 

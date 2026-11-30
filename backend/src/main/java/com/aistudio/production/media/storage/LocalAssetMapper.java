@@ -14,7 +14,7 @@ interface LocalAssetMapper {
     record Lease(long channelId, long contentId, long runId, long epoch, int stepAttempts, boolean current,
             boolean cancelled) {}
     record Asset(long id, long itemId, int attemptNo, Role role, String mimeType, String relativePath,
-            long byteLength, String sha256, String state) {}
+            long byteLength, String sha256, String state, String targetKey) {}
 
     @Select("""
             SELECT r.channel_id, r.content_id, r.run_id, r.lease_epoch AS epoch, s.attempts AS step_attempts,
@@ -22,14 +22,15 @@ interface LocalAssetMapper {
                        AND r.lease_until > UTC_TIMESTAMP(6) AND s.status = 'RUNNING') AS current,
                    r.cancel_requested_at IS NOT NULL AS cancelled
             FROM production_request r JOIN production_step s ON s.production_request_id = r.id
-            WHERE r.id = #{requestId} AND s.id = #{stepId} AND r.pipeline_version = 'v2-media-1'
+            WHERE r.id = #{requestId} AND s.id = #{stepId} AND r.pipeline_version IN ('v2-media-1', 'v2-media-2')
               AND r.run_id IS NOT NULL
             FOR UPDATE
             """)
     Lease lock(long requestId, long stepId, String owner, long epoch);
 
     @Select("""
-            SELECT a.id, a.item_id, a.attempt_no, a.role, a.mime_type, a.relative_path, a.byte_length, a.sha256, a.state
+            SELECT a.id, a.item_id, a.attempt_no, a.role, a.mime_type, a.relative_path, a.byte_length, a.sha256, a.state,
+                   i.target_key
             FROM production_media_asset a JOIN production_media_item i ON i.id = a.item_id
             WHERE i.production_request_id = #{requestId} AND i.kind = #{stage} AND a.role = #{role}
               AND i.state = 'APPLIED' AND a.attempt_no = i.attempt_no
@@ -39,7 +40,8 @@ interface LocalAssetMapper {
     List<Asset> inputs(long requestId, String stage, Role role, boolean allowCandidate);
 
     @Select("""
-            SELECT a.id, a.item_id, a.attempt_no, a.role, a.mime_type, a.relative_path, a.byte_length, a.sha256, a.state
+            SELECT a.id, a.item_id, a.attempt_no, a.role, a.mime_type, a.relative_path, a.byte_length, a.sha256, a.state,
+                   i.target_key
             FROM production_media_asset a JOIN production_media_item i ON i.id = a.item_id
             WHERE i.production_request_id = #{requestId} AND a.id = #{assetId}
               AND i.state = 'APPLIED' AND a.attempt_no = i.attempt_no

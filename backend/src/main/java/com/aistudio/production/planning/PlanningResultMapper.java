@@ -60,8 +60,10 @@ public interface PlanningResultMapper {
             LEFT JOIN production_worker_exchange w ON w.id = r.worker_exchange_id AND w.production_request_id = r.request_id
                 AND w.production_step_id = r.step_id
             JOIN production_step s ON s.id = r.step_id AND s.production_request_id = r.request_id
-            WHERE r.request_id = #{requestId} AND o.status = 'SETTLED'
-                AND o.receipt_outcome = 'RESULT_ADOPTED' AND o.applied_at IS NOT NULL
+            WHERE r.request_id = #{requestId}
+                AND ((o.status = 'SETTLED' AND o.receipt_outcome = 'RESULT_ADOPTED' AND o.applied_at IS NOT NULL)
+                     OR (s.result_ref = CONCAT('worker:', w.id) AND w.applied_at IS NOT NULL
+                         AND w.result_sha256 = r.body_hash))
                 AND s.status IN ('SUCCEEDED', 'FAILED') AND r.validation_json IS NOT NULL
             ORDER BY s.id, r.operation_id
             """)
