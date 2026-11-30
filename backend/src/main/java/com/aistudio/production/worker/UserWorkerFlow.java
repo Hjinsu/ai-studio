@@ -93,11 +93,18 @@ public class UserWorkerFlow {
                     && stage != ProductionStage.SCENES) {
                 return new Outcome(Status.NOT_A_WORKER_STAGE, stage, null, stage.name());
             }
+            WorkerInstructions.Instruction instruction;
+            try {
+                // Before issuing: a request never receives prompt text other than the strategy frozen at creation.
+                instruction = WorkerInstructions.forSession(session);
+            } catch (WorkerInstructions.StrategyChanged changed) {
+                return new Outcome(Status.REJECTED, stage, null, changed.getMessage());
+            }
             String fixed = fixedInput(session);
             var request = exchanges.issue(session.owner(), stage, fixed);
             var identity = request.identity();
             String name = WorkerEnvelopes.name(identity);
-            files.publish(Kind.REQUEST, identity, WorkerEnvelopes.request(request, WorkerInstructions.forSession(session), json));
+            files.publish(Kind.REQUEST, identity, WorkerEnvelopes.request(request, instruction, json));
             log.info("Worker request {} published requestScript/{}", requestId, name);
             Instant deadline = clock.get().plus(wait);
             while (true) {

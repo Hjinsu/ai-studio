@@ -169,6 +169,21 @@ class UserWorkerFlowTest {
     }
 
     @Test
+    void aChangedContentStrategyIsRefusedBeforeAnythingIsIssued() {
+        var stale = new com.aistudio.production.contract.RealMediaProfile(1, 7, "en-US", "Puck", "CINEMATIC_COMEDY",
+                false, "price-1", com.aistudio.production.contract.RealMediaProfile.ExecutionMode.USER_FILE_WORKER,
+                List.of("x"), null, "ifnova", "0".repeat(64));
+        var session = new WorkerPorts.Session(OWNER, ProductionStage.SCRIPT, 5, "3000", stale);
+        var outcome = flow(Optional.of(session), owner -> false, d -> {}).run(9, "h", Duration.ofMinutes(1),
+                Duration.ofSeconds(5));
+        assertThat(outcome.status()).isEqualTo(UserWorkerFlow.Status.REJECTED);
+        assertThat(outcome.detail()).isEqualTo("WORKER_STRATEGY_CHANGED");
+        verify(exchanges, never()).issue(any(), any(), any());
+        assertThat(store).isEmpty();
+        assertThat(closed).hasValue(1);
+    }
+
+    @Test
     void selectRunsTheExistingServerSelectionAndUnavailableLeaseChangesNothing() {
         AtomicInteger selected = new AtomicInteger();
         var outcome = flow(Optional.of(session(ProductionStage.SELECT)), owner -> selected.incrementAndGet() > 0,

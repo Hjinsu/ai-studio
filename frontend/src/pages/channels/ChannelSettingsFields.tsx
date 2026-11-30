@@ -1,5 +1,5 @@
 import { FormField, FormSection, Input, Select, Textarea } from '../../ui/Form'
-import { AUDIO_STYLES, minutes, realMediaOf, withRealMedia, type RealMediaOptions, type SettingsDraft } from './settings'
+import { AUDIO_STYLES, CONTENT_STRATEGIES, minutes, realMediaOf, withRealMedia, type RealMediaOptions, type SettingsDraft } from './settings'
 
 /**
  * 채널 설정 입력(관련 설정별 그룹 + 의미 설명). 채널 생성과 새 설정 버전에서 같이 쓴다(ADR-034, 039).
@@ -105,6 +105,17 @@ export function ChannelSettingsFields({
                 {!AUDIO_STYLES.some((style) => style.value === realMedia.audioStyle) && (
                   <option value={realMedia.audioStyle}>{realMedia.audioStyle}</option>
                 )}
+              </Select>
+            </FormField>
+            <FormField label="콘텐츠 전략" hint="채널에 고정할 제작 전략입니다. 소재 발굴부터 검수까지 AI 작업 지시에 자동으로 포함되며, 제작 요청을 만들 때의 전략 버전이 그 요청에 고정됩니다.">
+              <Select value={realMedia.contentStrategy ?? ''}
+                onChange={(e) => setRealMedia({ ...realMedia, contentStrategy: e.target.value === '' ? null : e.target.value })}>
+                <option value="">사용 안 함(기본 지시)</option>
+                {CONTENT_STRATEGIES.map((strategy) => (
+                  <option key={strategy.value} value={strategy.value}>
+                    {strategy.label}
+                  </option>
+                ))}
               </Select>
             </FormField>
           </>

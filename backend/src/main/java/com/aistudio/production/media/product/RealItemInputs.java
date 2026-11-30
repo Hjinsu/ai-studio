@@ -34,15 +34,31 @@ public final class RealItemInputs {
     private RealItemInputs() {}
 
     public static String narrationStyle(RealMediaProfile profile, boolean hook) {
+        if (profile.contentStrategy() != null) {
+            // Fixed channel narration style (frozen with the strategy pack); the hook cue is the only addition.
+            var pack = com.aistudio.production.content.ContentStrategies.require(profile.contentStrategy());
+            if (!pack.sha256().equals(profile.contentStrategySha256())) {
+                throw MediaFailure.blocked("MEDIA_STRATEGY_CHANGED", "Content strategy differs from the frozen pack");
+            }
+            String style = pack.narrationStyle();
+            return hook ? style + " Open the first line as a natural, curious hook." : style;
+        }
+        boolean korean = profile.language().toLowerCase(java.util.Locale.ROOT).startsWith("ko");
+        String language = korean ? "Korean" : "conversational " + languageName(profile.language());
         String base = switch (profile.audioStyle()) {
-            case "CINEMATIC_COMEDY" -> "Deadpan, dry Korean science-comedy narrator. Natural conversational pace, "
-                    + "clear pronunciation of numbers and units, subtle comic timing";
-            default -> "Clear, natural Korean narration with light comic timing";
+            case "CINEMATIC_COMEDY" -> "Deadpan, dry " + (korean ? "Korean " : "") + "science-comedy narrator in natural "
+                    + language + ". Natural conversational pace, clear pronunciation of numbers and units, subtle comic timing";
+            default -> "Clear, natural " + language + " narration with light comic timing";
         };
         var creative = profile.creativeProfile();
         String direction = base + ". Delivery tone: " + creative.narrationTone()
                 + ". Humor: " + creative.humorStyle() + " at " + creative.humorIntensity() + " out of 5.";
         return hook ? direction + " Open with an urgent, curious hook." : direction;
+    }
+
+    private static String languageName(String tag) {
+        String name = java.util.Locale.forLanguageTag(tag).getDisplayLanguage(java.util.Locale.ENGLISH);
+        return name.isBlank() ? tag : name;
     }
 
     /** One whole-script narration item (H03). Pause tags in the reviewed text are kept as spoken directions. */
