@@ -62,6 +62,17 @@ class MediaFlow {
         availability.finishStage(requestId);
     }
 
+    RealMediaProfile workerProfile(long requestId) {
+        var profile = profiles.find(requestId);
+        if (profile == null) {
+            return null;
+        }
+        if (!PlanningJson.matches(profile.json(), profile.hash())) {
+            throw new IllegalStateException("Invalid Worker media profile");
+        }
+        return json.readValue(profile.json(), RealMediaProfile.class);
+    }
+
     MediaStageWork.Result recoverCosts(MediaStageWork.Context context) {
         if (context.stage() != ProductionStage.IMAGE && context.stage() != ProductionStage.TTS) {
             return new MediaStageWork.Result(context.cancelled().getAsBoolean()

@@ -1,19 +1,32 @@
 package com.aistudio.production.media.product;
 
 import java.util.List;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Value;
 
+import com.aistudio.budget.ExchangeRateService;
 import com.aistudio.production.contract.MediaEffectPort;
+import com.aistudio.production.contract.MediaProcessRunner.Scratch;
 import com.aistudio.production.contract.MediaStageWork;
 import com.aistudio.production.contract.MediaStore.Role;
+import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.contract.ProductionPlanning;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.contract.RealMediaEffectPort;
 import com.aistudio.production.contract.RealMediaProfile;
 import com.aistudio.production.media.provider.MediaSuppliers;
 import com.aistudio.production.media.provider.ProviderInputs;
+import com.aistudio.production.media.provider.ApprovedSku;
+import com.aistudio.production.media.provider.ProviderBlocked;
+import com.aistudio.production.cost.ProductionCostService;
+import com.aistudio.production.media.storage.LocalMediaAssets;
+import com.aistudio.production.media.storage.MediaWorkMapper;
+import com.aistudio.production.planning.PlanningResultMapper;
+import com.aistudio.shared.api.ApiException;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -21,24 +34,40 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class RealMediaWork {
     private static final String NARRATION_SKU = "gemini-3.8-flash-tts";
-    private static final List<String> SKUS = List.of(NARRATION_SKU, "fal-ai/flux/schnell",
-            "wan/v2.6/image-to-video/flash");
+    private static final String IMAGE_SKU = "fal-ai/flux/schnell";
+    private static final String VIDEO_SKU = "wan/v2.6/image-to-video/flash";
 
     private final RealPaidItems paid;
     private final MediaSuppliers suppliers;
     private final StageSupport support;
     private final JsonMapper json;
+    private final PlanningResultMapper planning;
+    private final MediaWorkMapper items;
+    private final LocalMediaAssets assets;
+    private final ProductionCostService cost;
+    private final ExchangeRateService rates;
+    private final String audioRoot;
+    private final MediaCueReviews reviews;
 
     RealMediaWork(RealMediaEffectPort real, MediaEffectPort effects, MediaSuppliers suppliers,
-            StageSupport support, JsonMapper json) {
+            StageSupport support, JsonMapper json, PlanningResultMapper planning, MediaWorkMapper items,
+            LocalMediaAssets assets, ProductionCostService cost, ExchangeRateService rates, MediaCueReviews reviews,
+            @Value("${ai-studio.production.media.audio-library-root:}") String audioRoot) {
         this.paid = new RealPaidItems(real, effects, suppliers, json);
         this.suppliers = suppliers;
         this.support = support;
         this.json = json;
+        this.planning = planning;
+        this.items = items;
+        this.assets = assets;
+        this.cost = cost;
+        this.rates = rates;
+        this.audioRoot = audioRoot;
+        this.reviews = reviews;
     }
 
     public List<String> approvedSkus() {
-        return SKUS;
+        return List.of(NARRATION_SKU, IMAGE_SKU, VIDEO_SKU);
     }
 
     public String priceVersion() {
@@ -54,8 +83,26 @@ public class RealMediaWork {
     }
 
     public MediaStageWork.Result run(MediaStageWork.Context context) {
+        if (context.stage() == ProductionStage.IMAGE) {
+            try {
+                return images(context);
+            } catch (ProviderBlocked blocked) {
+                return blocked(blocked.code());
+            } catch (MediaFailure failure) {
+                return blocked(failure.code());
+            } catch (ApiException failure) {
+                return blocked("MEDIA_PLAN_PREREQUISITE");
+            }
+        }
         if (context.stage() != ProductionStage.TTS) {
-            return new MediaStageWork.Result(MediaStageWork.Outcome.BLOCKED, "REAL_MEDIA_STAGE_UNAVAILABLE");
+            try {
+                return local(context);
+            } catch (MediaFailure failure) {
+                return new MediaStageWork.Result(failure.kind() == MediaFailure.Kind.RETRY
+                        ? MediaStageWork.Outcome.RETRY : MediaStageWork.Outcome.BLOCKED, failure.code());
+            } catch (java.io.IOException failure) {
+                return new MediaStageWork.Result(MediaStageWork.Outcome.RETRY, "MEDIA_PUBLISH_FAILED");
+            }
         }
         if (context.items().size() != 1) {
             return new MediaStageWork.Result(MediaStageWork.Outcome.BLOCKED, "PROVIDER_SKU_UNAPPROVED");
@@ -83,5 +130,384 @@ public class RealMediaWork {
         } catch (MediaFailure failure) {
             return new MediaStageWork.Result(MediaStageWork.Outcome.BLOCKED, failure.code());
         }
+    }
+
+    record FrozenPlan(String scenesHash, String alignmentHash, MediaPlanner.Plan selection) {}
+
+    private MediaStageWork.Result images(MediaStageWork.Context context) {
+        long requestId = context.owner().requestId();
+        var profile = json.readValue(context.profileJson(), RealMediaProfile.class);
+        if (profile.subtitlesEnabled()) {
+            return blocked("MEDIA_REAL_SUBTITLE_UNSUPPORTED");
+        }
+        var result = planning.accepted(requestId, ProductionStage.SCENES);
+        if (result == null || !PlanningJson.matches(result.bodyJson(), result.bodyHash())
+                || json.readValue(result.validationJson(), ProductionPlanning.Validation.class).blocked()) {
+            return blocked("MEDIA_PLANNING_MISMATCH");
+        }
+        var scenes = json.readValue(result.bodyJson(), ProductionPlanning.Scenes.class);
+        if (scenes.dynamicPlan() == null || scenes.scenes().isEmpty()) {
+            return blocked("MEDIA_PLAN_INCOMPLETE");
+        }
+        var alignment = support.inputs(context, ProductionStage.TTS, Role.ALIGNMENT, 1).getFirst();
+        var directions = new LinkedHashMap<String, Direction>();
+        var byId = new LinkedHashMap<String, ProductionPlanning.Scene>();
+        for (var scene : scenes.scenes()) {
+            directions.put(scene.id(), Direction.parse(scene.direction(), scene.transition()));
+            byId.put(scene.id(), scene);
+        }
+        var storedPlan = items.items(requestId, ProductionStage.RENDER);
+        FrozenPlan plan;
+        if (storedPlan.isEmpty()) {
+            var image = sku(profile, IMAGE_SKU);
+            var measured = measuredScenes(scenes, directions,
+                    json.readValue(support.read(context, alignment), ScriptAlignment.class));
+            var first = scenes.scenes().getFirst();
+            var imageInput = RealItemInputs.image(requestId, profile.creativeProfile().visualStyle(),
+                    first, directions.get(first.id()), image);
+            var imageMaximum = maxKrw(imageInput);
+            var videoPrices = new LinkedHashMap<Integer, java.math.BigDecimal>();
+            if (profile.approvedSkus().contains(VIDEO_SKU) && suppliers.sku("fal", VIDEO_SKU).isPresent()) {
+                try {
+                    var video = sku(profile, VIDEO_SKU);
+                    for (int seconds = 2; seconds <= 10; seconds++) {
+                        // Quote only. The start-frame hash is resolved from an adopted image before the video item exists.
+                        var quoteInput = new ProviderInputs.Video(ProviderInputs.SCHEMA, video.namespace(), video.sku(),
+                                video.priceVersion(), first.id(), "Price check", "", "0".repeat(64), seconds, "720p");
+                        videoPrices.put(seconds, maxKrw(new RealItemInputs.Item("quote", PlanningJson.encode(quoteInput))));
+                    }
+                } catch (ProviderBlocked e) {
+                    videoPrices.clear();
+                }
+            }
+            var selection = MediaPlanner.plan(measured, new MediaPlanner.Prices(imageMaximum, videoPrices, false),
+                    cost.remainingMediaKrw(context.owner()));
+            plan = new FrozenPlan(result.bodyHash(), alignment.identity().sha256(), selection);
+            var inputs = new ArrayList<LocalMediaAssets.Input>();
+            String encoded = support.encodeText(plan);
+            inputs.add(new LocalMediaAssets.Input(ProductionStage.RENDER, "video", 1,
+                    new PlanningJson.Encoded(encoded, com.aistudio.content.command.CanonicalJson.sha256Hex(encoded))));
+            if (selection.status() == MediaPlanner.Status.READY) {
+                for (var stage : List.of(ProductionStage.SUBTITLE, ProductionStage.METADATA, ProductionStage.QC)) {
+                    inputs.add(new LocalMediaAssets.Input(stage, "video", 1,
+                            PlanningJson.encode(Map.of("planSha256",
+                                    com.aistudio.content.command.CanonicalJson.sha256Hex(encoded)))));
+                }
+                append(inputs, RealItemInputs.images(requestId, profile.creativeProfile().visualStyle(),
+                        scenes.scenes(), directions, selection, image), 1);
+            }
+            assets.freezeInputs(context, inputs);
+        } else {
+            var row = storedPlan.getFirst();
+            if (storedPlan.size() != 1 || !PlanningJson.matches(row.inputJson(), row.inputSha256())) {
+                return blocked("MEDIA_PLAN_INTEGRITY");
+            }
+            plan = json.readValue(row.inputJson(), FrozenPlan.class);
+        }
+        if (!plan.scenesHash().equals(result.bodyHash()) || !plan.alignmentHash().equals(alignment.identity().sha256())) {
+            return blocked("MEDIA_PLAN_INTEGRITY");
+        }
+        if (plan.selection().status() == MediaPlanner.Status.HOLD) {
+            return new MediaStageWork.Result(MediaStageWork.Outcome.HOLD, "MEDIA_PLAN_HOLD");
+        }
+        if (context.items().stream().noneMatch(item -> item.operationId() != null)) {
+            audioLibrary();
+        }
+        var current = effectItems(requestId);
+        int imageCount = plan.selection().choices().stream().mapToInt(MediaPlanner.Choice::images).sum();
+        var stills = paid.run(context.owner(), current.subList(0, imageCount), sha -> null,
+                item -> new RealPaidItems.Shaping(List.of(), 0, null), context.cancelled());
+        if (stills.outcome() != MediaStageWork.Outcome.APPLIED || context.cancelled().getAsBoolean()) {
+            return stills;
+        }
+        return clips(context, plan, byId, directions, profile, imageCount);
+    }
+
+    private MediaStageWork.Result clips(MediaStageWork.Context context, FrozenPlan plan,
+            Map<String, ProductionPlanning.Scene> scenes, Map<String, Direction> directions,
+            RealMediaProfile profile, int size) {
+        var choices = plan.selection().choices().stream().filter(choice -> choice.videoSeconds() > 0).toList();
+        if (choices.isEmpty()) {
+            return new MediaStageWork.Result(MediaStageWork.Outcome.APPLIED, null);
+        }
+        var stills = new LinkedHashMap<String, com.aistudio.production.contract.MediaAssets.Stored>();
+        var frames = new LinkedHashMap<String, com.aistudio.production.contract.MediaAssets.Stored>();
+        for (var image : assets.inputs(context, ProductionStage.IMAGE, Role.NORMALIZED_IMAGE)) {
+            stills.put(image.targetKey(), image);
+            frames.put(image.identity().sha256(), image);
+        }
+        long request = context.owner().requestId();
+        var current = effectItems(request);
+        if (current.size() == size) {
+            var additions = new ArrayList<LocalMediaAssets.Input>();
+            var video = sku(profile, VIDEO_SKU);
+            var inputs = choices.stream().map(choice -> {
+                var frame = stills.get("image:" + choice.sceneId());
+                if (frame == null) {
+                    throw MediaFailure.blocked("MEDIA_INPUT_INCOMPLETE", "Clip start frame is missing");
+                }
+                try (var ignored = support.open(context, frame)) {
+                    return RealItemInputs.video(scenes.get(choice.sceneId()), directions.get(choice.sceneId()), choice,
+                            frame.identity().sha256(), video, profile.creativeProfile().visualStyle());
+                } catch (java.io.IOException e) {
+                    throw MediaFailure.blocked("MEDIA_INPUT_INTEGRITY", "Clip start frame could not be verified");
+                }
+            }).toList();
+            append(additions, inputs, size + 1);
+            assets.freezeInputs(context, additions);
+            current = effectItems(request);
+        }
+        return paid.run(context.owner(), current.subList(size, current.size()), sha -> {
+            var frame = frames.get(sha);
+            if (frame == null) {
+                throw new java.io.IOException("Frozen start frame unavailable");
+            }
+            return support.read(context, frame);
+        }, item -> {
+            var input = json.readValue(item.inputJson(), ProviderInputs.Video.class);
+            return new RealPaidItems.Shaping(List.of(), input.durationSeconds() * 1000,
+                    () -> MediaTools.open(support.runner(), new Scratch(request, item.id(), context.attemptNo()),
+                            context.cancelled()));
+        }, context.cancelled());
+    }
+
+    private List<MediaStageWork.Item> effectItems(long request) {
+        return items.items(request, ProductionStage.IMAGE).stream().map(item -> {
+            if (!PlanningJson.matches(item.inputJson(), item.inputSha256())) {
+                throw MediaFailure.blocked("MEDIA_INPUT_INTEGRITY", "Frozen image input changed");
+            }
+            return new MediaStageWork.Item(item.id(), item.ordinal(), item.inputJson(), item.inputSha256(),
+                    item.state(), item.operationId());
+        }).toList();
+    }
+
+    private static void append(List<LocalMediaAssets.Input> out, List<RealItemInputs.Item> inputs, int ordinal) {
+        for (var input : inputs) {
+            out.add(new LocalMediaAssets.Input(ProductionStage.IMAGE, input.targetKey(), ordinal++, input.input()));
+        }
+    }
+
+    private ApprovedSku sku(RealMediaProfile profile, String id) {
+        return suppliers.sku("fal", id).filter(candidate -> profile.approvedSkus().contains(id)
+                && profile.priceVersion().equals(candidate.priceVersion()) && id.equals(candidate.endpoint()))
+                .orElseThrow(() -> new ProviderBlocked("PROVIDER_SKU_UNAPPROVED", "Missing approved media SKU"));
+    }
+
+    private java.math.BigDecimal maxKrw(RealItemInputs.Item input) {
+        var quote = suppliers.quote(input.input().json(), sha -> null);
+        return rates.productionMaximumKrw(quote.currency(), quote.maximumAmount());
+    }
+
+    private static List<MediaPlanner.SceneInput> measuredScenes(ProductionPlanning.Scenes scenes,
+            Map<String, Direction> directions, ScriptAlignment alignment) {
+        var ranges = alignment.millis();
+        var intents = scenes.dynamicPlan().scenes();
+        if (intents.size() != scenes.scenes().size()) {
+            throw MediaFailure.blocked("MEDIA_ALIGNMENT_INVALID", "Scene count differs from reviewed plan");
+        }
+        var measured = new ArrayList<MediaPlanner.SceneInput>();
+        int previous = 0;
+        for (int i = 0; i < intents.size(); i++) {
+            var intent = intents.get(i);
+            var scene = scenes.scenes().get(i);
+            if (!scene.id().equals(intent.id()) || !scene.segmentIds().equals(intent.segmentIds())) {
+                throw MediaFailure.blocked("MEDIA_ALIGNMENT_INVALID", "Scene differs from reviewed plan");
+            }
+            int start = previous;
+            for (String segment : scene.segmentIds()) {
+                int[] range = ranges.get(segment);
+                if (range == null || range[0] != previous || range[1] <= previous) {
+                    throw MediaFailure.blocked("MEDIA_ALIGNMENT_INVALID", "Narration intervals are not contiguous");
+                }
+                previous = range[1];
+            }
+            measured.add(new MediaPlanner.SceneInput(intent, directions.get(intent.id()), previous - start));
+        }
+        if (previous != alignment.durationMs()) {
+            throw MediaFailure.blocked("MEDIA_ALIGNMENT_INVALID", "Scene coverage differs from narration");
+        }
+        return measured;
+    }
+
+    private static MediaStageWork.Result blocked(String code) {
+        return new MediaStageWork.Result(MediaStageWork.Outcome.BLOCKED, code);
+    }
+
+    private MediaStageWork.Result local(MediaStageWork.Context context) throws java.io.IOException {
+        if (context.items().size() != 1) {
+            return blocked("MEDIA_INPUT_INCOMPLETE");
+        }
+        var item = context.items().getFirst();
+        if ("APPLIED".equals(item.state())) {
+            return new MediaStageWork.Result(MediaStageWork.Outcome.APPLIED, null);
+        }
+        var profile = json.readValue(context.profileJson(), RealMediaProfile.class);
+        if (profile.subtitlesEnabled()) {
+            return blocked("MEDIA_REAL_SUBTITLE_UNSUPPORTED");
+        }
+        var row = items.items(context.owner().requestId(), ProductionStage.RENDER).getFirst();
+        if (!PlanningJson.matches(row.inputJson(), row.inputSha256())) {
+            return blocked("MEDIA_PLAN_INTEGRITY");
+        }
+        var plan = json.readValue(row.inputJson(), FrozenPlan.class);
+        if (context.stage() != ProductionStage.RENDER
+                && !row.inputSha256().equals(json.readTree(item.inputJson()).path("planSha256").asString())) {
+            return blocked("MEDIA_PLAN_INTEGRITY");
+        }
+        var base = Map.of("schemaVersion", 1, "planSha256", row.inputSha256(),
+                "profileSha256", context.profileHash(), "subtitles", "OFF");
+        switch (context.stage()) {
+            case SUBTITLE -> assets.publish(context, List.of());
+            case METADATA -> assets.publish(context, List.of(payload(Role.MEDIA_METADATA, support.encode(base), base)));
+            case RENDER, QC -> {
+                return renderOrVerify(context, plan, base, profile);
+            }
+            default -> {
+                return blocked("REAL_MEDIA_STAGE_UNAVAILABLE");
+            }
+        }
+        return new MediaStageWork.Result(MediaStageWork.Outcome.APPLIED, null);
+    }
+
+    private MediaStageWork.Result renderOrVerify(MediaStageWork.Context context, FrozenPlan plan, Map<String, ?> base,
+            RealMediaProfile profile)
+            throws java.io.IOException {
+        var accepted = planning.accepted(context.owner().requestId(), ProductionStage.SCENES);
+        if (accepted == null || !plan.scenesHash().equals(accepted.bodyHash())
+                || !PlanningJson.matches(accepted.bodyJson(), accepted.bodyHash())) {
+            return blocked("MEDIA_PLAN_INTEGRITY");
+        }
+        var scenes = json.readValue(accepted.bodyJson(), ProductionPlanning.Scenes.class);
+        var timing = support.inputs(context, ProductionStage.TTS, Role.ALIGNMENT, 1).getFirst();
+        if (!plan.alignmentHash().equals(timing.identity().sha256())) {
+            return blocked("MEDIA_PLAN_INTEGRITY");
+        }
+        var alignment = json.readValue(support.read(context, timing), ScriptAlignment.class);
+        var directions = scenes.scenes().stream().map(scene -> Direction.parse(scene.direction(), scene.transition())).toList();
+        var shots = Shots.timeline(plan.selection().choices(), directions);
+        var images = indexed(context, Role.NORMALIZED_IMAGE);
+        var videos = indexed(context, Role.NORMALIZED_VIDEO);
+        var tools = MediaTools.open(support.runner(), new Scratch(context.owner().requestId(),
+                context.items().getFirst().id(), context.attemptNo()), context.cancelled());
+        var composer = new RealComposer(tools, json);
+        var shotMedia = new ArrayList<RealComposer.ShotMedia>();
+        var sceneAudio = new ArrayList<CueSheet.SceneAudio>();
+        var evidence = new ArrayList<RealQc.SceneEvidence>();
+        var ranges = alignment.millis();
+        for (int i = 0; i < shots.size(); i++) {
+            var shot = shots.get(i);
+            var intent = scenes.dynamicPlan().scenes().get(i);
+            var image = images.get("image:" + shot.sceneId());
+            var sprite = images.get("sprite:" + shot.sceneId());
+            var video = videos.get("video:" + shot.sceneId());
+            byte[] clip = video == null ? null : support.read(context, video);
+            var probe = clip == null ? null : composer.probe("motion" + i + ".mp4", clip);
+            if (probe != null) {
+                shot = shot.withHit(probe.peakMs());
+            }
+            shotMedia.add(new RealComposer.ShotMedia(shot, support.read(context, image),
+                    sprite == null ? null : support.read(context, sprite), clip));
+            var sceneRanges = new LinkedHashMap<String, int[]>();
+            intent.segmentIds().forEach(segment -> sceneRanges.put(segment, ranges.get(segment)));
+            var sounds = intent.soundEvents().stream().map(event -> {
+                String preferredMood = event.category() == com.aistudio.production.contract.DynamicScenePlan.Category.BGM
+                        ? profile.creativeProfile().musicStyle() : profile.audioStyle();
+                String mood = preferredMood.replace('_', ' ') + " " + java.util.Objects.toString(event.mood(), "");
+                return new com.aistudio.production.contract.DynamicScenePlan.SoundEvent(event.id(), event.category(),
+                        event.subjectAction(), mood, event.searchTags(), event.anchor(), event.estimatedOffsetMs(),
+                        event.durationMs(), event.suggestedGainDb(), event.priority(), event.portrayal());
+            }).toList();
+            sceneAudio.add(new CueSheet.SceneAudio(shot, sounds, sceneRanges, probe,
+                    (video != null ? video : sprite != null ? sprite : image).identity().sha256()));
+            evidence.add(new RealQc.SceneEvidence(shot.sceneId(), intent.subjectMotionRequired(), shot.kind(), probe));
+        }
+        var library = audioLibrary();
+        var cues = CueSheet.resolve(sceneAudio, Map.of(), library.library(), java.util.Set.of());
+        if (cues.awaitingReview()) {
+            var waiting = cues.cues().stream().filter(cue -> cue.status() == CueSheet.Status.NEEDS_REVIEW).toList();
+            if (waiting.stream().anyMatch(cue -> cue.basis() == CueSheet.Basis.NO_SOUND)) {
+                return blocked("MEDIA_AUDIO_UNAVAILABLE");
+            }
+            var required = waiting.stream().map(cue -> {
+                var shot = shots.stream().filter(s -> s.sceneId().equals(cue.sceneId())).findFirst().orElseThrow();
+                return new MediaCueReviews.Cue(cue.key(), cue.sceneId(), cue.category().name(), shot.startMs(),
+                        shot.startMs() + shot.durationMs() - 1);
+            }).toList();
+            var hashes = new java.util.TreeMap<String, String>();
+            images.forEach((key, asset) -> hashes.put(key, asset.identity().sha256()));
+            videos.forEach((key, asset) -> hashes.put(key, asset.identity().sha256()));
+            String hash = PlanningJson.encode(Map.of("plan", base.get("planSha256"), "cues", cues.sha256(),
+                    "library", library.librarySha256(), "assets", hashes)).hash();
+            var review = context.stage() == ProductionStage.RENDER
+                    ? reviews.pending(context.owner(), hash, required) : reviews.read(context.owner().requestId());
+            if (review == null || !hash.equals(review.sourceSha256())) {
+                return blocked("MEDIA_CUE_REVIEW_STALE");
+            }
+            if (review.positions() == null) {
+                return new MediaStageWork.Result(MediaStageWork.Outcome.HOLD, "MEDIA_CUE_REVIEW_REQUIRED");
+            }
+            cues = CueSheet.resolve(sceneAudio, review.positions(), library.library(), java.util.Set.of());
+            if (cues.awaitingReview()) {
+                return blocked("MEDIA_AUDIO_UNAVAILABLE");
+            }
+        }
+        if (context.stage() == ProductionStage.RENDER) {
+            var pcm = support.inputs(context, ProductionStage.TTS, Role.PCM_AUDIO, 1).getFirst();
+            var output = composer.compose(shotMedia, support.read(context, pcm), cues, library);
+            var lineage = new LinkedHashMap<String, Object>(base);
+            lineage.put("mix", output.report());
+            lineage.put("cueSheetSha256", cues.sha256());
+            lineage.put("audioLibrarySha256", library.librarySha256());
+            assets.publish(context, List.of(payload(Role.MP4, output.mp4(), lineage)));
+        } else {
+            var video = support.inputs(context, ProductionStage.RENDER, Role.MP4, 1).getFirst();
+            var lineage = json.readTree(assets.lineage(context, video));
+            if (!base.get("planSha256").equals(lineage.path("planSha256").asString())
+                    || !cues.sha256().equals(lineage.path("cueSheetSha256").asString())
+                    || !library.librarySha256().equals(lineage.path("audioLibrarySha256").asString())) {
+                return blocked("MEDIA_RENDER_INPUT_CHANGED");
+            }
+            tools.copy(RealComposer.OUTPUT, support.open(context, video));
+            var qc = RealQc.check(tools, composer, RealComposer.OUTPUT, alignment.durationMs(), evidence, cues);
+            if (!qc.pass()) {
+                return blocked("MEDIA_QC_FAILED");
+            }
+            var manifest = new LinkedHashMap<String, Object>(base);
+            manifest.put("mp4Sha256", video.identity().sha256());
+            manifest.put("cueSheetSha256", cues.sha256());
+            manifest.put("audioLibrarySha256", library.librarySha256());
+            manifest.put("assets", java.util.stream.Stream.concat(images.values().stream(), videos.values().stream())
+                    .map(asset -> Map.of("target", asset.targetKey(), "sha256", asset.identity().sha256(),
+                            "role", asset.role().name())).toList());
+            var usedSounds = cues.placed().stream().map(CueSheet.Cue::soundId)
+                    .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+            manifest.put("sounds", library.library().sounds().stream().filter(sound -> usedSounds.contains(sound.id()))
+                    .map(sound -> Map.of("id", sound.id(), "sha256", sound.sha256(), "rights", sound.rights(),
+                            "source", sound.sourceUrl(), "attribution", sound.attribution())).toList());
+            assets.publish(context, List.of(payload(Role.QC_REPORT, support.encode(qc), base),
+                    payload(Role.MANIFEST, support.encode(manifest), base)));
+        }
+        return new MediaStageWork.Result(MediaStageWork.Outcome.APPLIED, null);
+    }
+
+    private Map<String, com.aistudio.production.contract.MediaAssets.Stored> indexed(
+            MediaStageWork.Context context, Role role) {
+        var result = new LinkedHashMap<String, com.aistudio.production.contract.MediaAssets.Stored>();
+        assets.inputs(context, ProductionStage.IMAGE, role).forEach(asset -> result.put(asset.targetKey(), asset));
+        return result;
+    }
+
+    private MediaEffectPort.Payload payload(Role role, byte[] bytes, Map<String, ?> lineage) {
+        String rights = support.encodeText(FixtureCatalog.rightsRecord(
+                FixtureCatalog.derived(java.time.Instant.now().toString()), "", List.of()));
+        return new MediaEffectPort.Payload(role, role == Role.MP4 ? "video/mp4" : "application/json",
+                bytes.length, support.encodeText(lineage), rights, () -> new java.io.ByteArrayInputStream(bytes));
+    }
+
+    private AudioLibrary.Loaded audioLibrary() {
+        if (audioRoot.isBlank()) {
+            throw MediaFailure.blocked("MEDIA_AUDIO_UNAVAILABLE", "No rights-verified audio library configured");
+        }
+        return AudioLibrary.load(java.nio.file.Path.of(audioRoot), json);
     }
 }

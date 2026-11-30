@@ -1062,6 +1062,20 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
                 ? ProductionMediaBudget.requestLimit(effective) : effective;
     }
 
+    /** Planning estimate only. Reservation and dispatch repeat the live ledger checks. */
+    public BigDecimal remainingMediaKrw(StepOwner owner) {
+        return transactions.execute(() -> {
+            control.shared();
+            var request = requireRequest(owner.requestId());
+            requireStep(owner);
+            var limit = limit(request);
+            if (limit == null || request.cancelled() || request.spendingBlocked()) {
+                return BigDecimal.ZERO;
+            }
+            return limit.subtract(mapper.committedKrw(request.id())).max(BigDecimal.ZERO);
+        });
+    }
+
     private static Evidence normalize(Operation operation, String key, Evidence evidence) {
         if (key == null || key.isBlank() || key.length() > 128 || evidence == null || evidence.outcome() == null
                 || evidence.amount() == null || evidence.amount().signum() < 0

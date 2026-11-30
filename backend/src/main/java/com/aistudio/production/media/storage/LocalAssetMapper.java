@@ -14,7 +14,7 @@ interface LocalAssetMapper {
     record Lease(long channelId, long contentId, long runId, long epoch, int stepAttempts, boolean current,
             boolean cancelled) {}
     record Asset(long id, long itemId, int attemptNo, Role role, String mimeType, String relativePath,
-            long byteLength, String sha256, String state, String targetKey) {}
+            long byteLength, String sha256, String state, String targetKey, String lineageJson) {}
 
     @Select("""
             SELECT r.channel_id, r.content_id, r.run_id, r.lease_epoch AS epoch, s.attempts AS step_attempts,
@@ -30,7 +30,7 @@ interface LocalAssetMapper {
 
     @Select("""
             SELECT a.id, a.item_id, a.attempt_no, a.role, a.mime_type, a.relative_path, a.byte_length, a.sha256, a.state,
-                   i.target_key
+                   i.target_key, a.lineage_json
             FROM production_media_asset a JOIN production_media_item i ON i.id = a.item_id
             WHERE i.production_request_id = #{requestId} AND i.kind = #{stage} AND a.role = #{role}
               AND i.state = 'APPLIED' AND a.attempt_no = i.attempt_no
@@ -41,7 +41,7 @@ interface LocalAssetMapper {
 
     @Select("""
             SELECT a.id, a.item_id, a.attempt_no, a.role, a.mime_type, a.relative_path, a.byte_length, a.sha256, a.state,
-                   i.target_key
+                   i.target_key, a.lineage_json
             FROM production_media_asset a JOIN production_media_item i ON i.id = a.item_id
             WHERE i.production_request_id = #{requestId} AND a.id = #{assetId}
               AND i.state = 'APPLIED' AND a.attempt_no = i.attempt_no

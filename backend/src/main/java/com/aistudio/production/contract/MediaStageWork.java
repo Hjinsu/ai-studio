@@ -6,7 +6,7 @@ import java.util.function.BooleanSupplier;
 import com.aistudio.production.contract.ProductionCostPort.StepOwner;
 
 public interface MediaStageWork {
-    enum Outcome { APPLIED, RETRY, BLOCKED, RECOVERY_REQUIRED }
+    enum Outcome { APPLIED, RETRY, BLOCKED, RECOVERY_REQUIRED, HOLD }
 
     record Item(long id, int ordinal, String inputJson, String inputHash, String state, Long operationId) {}
 

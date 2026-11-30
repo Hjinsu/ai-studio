@@ -18,6 +18,9 @@
 
 ### V2-05-INTEGRATION / REVIEW — IN_PROGRESS (2026-11-30 KST)
 
+- 수용 기준 `996d7dc`의 CI는 Linux·프런트·OpenAPI·Gitleaks 통과, Windows 백엔드 단계 실패다. 로컬 단위 산출물 374건 중 373건 통과, 조건부 1건 건너뜀을 확인했다. 이전 전체 통합 산출물은 선택 실행 보고서로 대체되어 총계 확인 불가다.
+- 실측 동적 계획·IMAGE/I2V 실행, 자막 OFF와 혼합 렌더/QC, 효과음 검수/승인 및 채널 창작 프로필 사용을 연결했다. V16을 격리 MariaDB에서 적용했다. 상태는 IN_PROGRESS. 다음 검증은 Fake FLUX·Wan·음원 fixture를 앱의 보호 실행기까지 연결해 최종 MP4를 생성하는 것이다.
+
 - 사용자 수용 기준 `3878310`에서 잔여 통합을 재개했다. 명시적 `v2-media-2` API 생성·프로필 동결·선행 단계 claim 제한과 비용 경계 안의 TTS 실행을 연결했다. 설정 `ai-studio.production.media.real-pipeline-enabled`는 기본 false다. 다음 구현은 PCM과 원장 잔액 기반 장면 선택의 동결 및 I2V 앞 프레임·효과음 검수·렌더 연결이다. 신규 migration 없음.
 - 격리 MariaDB에서 Worker 계획 인계 및 Gemini 모의 42초 TTS 비용·자산 채택을 확인했다. 프런트 제작 시작 UI의 변경 후 lint·107개 테스트·빌드가 통과했다. 보호 혼합 렌더와 최종 MP4를 포함하는 앱 전체 E2E는 미실행이다.
 

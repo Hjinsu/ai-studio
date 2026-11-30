@@ -97,6 +97,9 @@ interface ExecutionMapper {
                             WHERE s.production_request_id = r.id AND s.status = 'SUCCEEDED'
                               AND s.stage IN ('DISCOVER', 'SELECT', 'RESEARCH', 'SCRIPT', 'SCENES')) = 5))
               AND r.status IN ('QUEUED', 'RUNNING', 'RECOVERY_REQUIRED')
+              AND (r.cancel_requested_at IS NOT NULL OR NOT EXISTS (
+                  SELECT 1 FROM production_step h WHERE h.production_request_id = r.id
+                    AND h.status = 'RETRY_WAIT' AND h.last_error_code IN ('MEDIA_PLAN_HOLD', 'MEDIA_CUE_REVIEW_REQUIRED')))
               AND (r.lease_owner IS NULL OR r.lease_until <= UTC_TIMESTAMP(6))
               AND ((r.cancel_requested_at IS NOT NULL AND r.status <> 'RECOVERY_REQUIRED')
                    OR NOT EXISTS (SELECT 1 FROM production_step s
@@ -167,6 +170,13 @@ interface ExecutionMapper {
             ORDER BY id
             """)
     List<StepRow> steps(long requestId);
+
+    @Update("""
+            UPDATE production_step
+            SET status = 'RETRY_WAIT', last_error_code = #{code}, retry_at = NULL
+            WHERE production_request_id = #{requestId} AND id = #{stepId} AND status = 'RUNNING'
+            """)
+    int holdMedia(long requestId, long stepId, String code);
 
     @Select("SELECT limit_krw FROM production_request WHERE id = #{requestId}")
     BigDecimal requestLimit(long requestId);

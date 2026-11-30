@@ -82,10 +82,16 @@ public final class RealItemInputs {
     /** Image-to-video clip from the scene's verified start frame. */
     public static Item video(ProductionPlanning.Scene scene, Direction direction, MediaPlanner.Choice choice,
             String startFrameSha256, ApprovedSku sku) {
+        return video(scene, direction, choice, startFrameSha256, sku, "");
+    }
+
+    static Item video(ProductionPlanning.Scene scene, Direction direction, MediaPlanner.Choice choice,
+            String startFrameSha256, ApprovedSku sku, String visualStyle) {
         if (choice.videoSeconds() < 2) {
             throw new IllegalArgumentException("Choice has no supplier clip");
         }
-        String prompt = "Locked composition, the subject itself moves: " + direction.videoPrompt();
+        String prompt = "Locked composition, the subject itself moves: " + direction.videoPrompt()
+                + (visualStyle.isBlank() ? "" : ". Visual style: " + visualStyle);
         var input = new ProviderInputs.Video(ProviderInputs.SCHEMA, sku.namespace(), sku.sku(), sku.priceVersion(),
                 scene.id(), clip(prompt, 2000), NEGATIVE_VIDEO, startFrameSha256, choice.videoSeconds(), "720p");
         return new Item("video:" + scene.id(), PlanningJson.encode(input));

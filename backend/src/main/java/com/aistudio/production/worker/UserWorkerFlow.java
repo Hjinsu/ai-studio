@@ -97,7 +97,7 @@ public class UserWorkerFlow {
             var request = exchanges.issue(session.owner(), stage, fixed);
             var identity = request.identity();
             String name = WorkerEnvelopes.name(identity);
-            files.publish(Kind.REQUEST, identity, WorkerEnvelopes.request(request, WorkerInstructions.forStage(stage), json));
+            files.publish(Kind.REQUEST, identity, WorkerEnvelopes.request(request, WorkerInstructions.forSession(session), json));
             log.info("Worker request {} published requestScript/{}", requestId, name);
             Instant deadline = clock.get().plus(wait);
             while (true) {

@@ -37,4 +37,6 @@ GRANT UPDATE (state, finalized_at) ON @DB@.production_media_asset TO '@APP_USER@
 GRANT SELECT, INSERT ON @DB@.production_worker_exchange TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (draft_sha256, result_sha256, applied_at) ON @DB@.production_worker_exchange TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT, INSERT ON @DB@.production_provider_job TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_media_cue_review TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (positions_json) ON @DB@.production_media_cue_review TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (next_poll_at) ON @DB@.production_provider_job TO '@APP_USER@'@'@APP_HOST@';

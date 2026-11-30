@@ -14,7 +14,12 @@ public final class WorkerPorts {
     private WorkerPorts() {}
 
     /** A held request lease whose current user-run step (DISCOVER, SELECT, RESEARCH, SCRIPT or SCENES) is started. */
-    public record Session(StepOwner owner, ProductionStage stage, long channelId, String limitKrw) {}
+    public record Session(StepOwner owner, ProductionStage stage, long channelId, String limitKrw,
+            com.aistudio.production.contract.RealMediaProfile profile) {
+        public Session(StepOwner owner, ProductionStage stage, long channelId, String limitKrw) {
+            this(owner, stage, channelId, limitKrw, null);
+        }
+    }
 
     public interface Sessions {
         /**

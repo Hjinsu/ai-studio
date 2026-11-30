@@ -1361,6 +1361,50 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/production-requests/{id}/cue-review:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    get:
+      operationId: getProductionCueReview
+      summary: Read motion cue review
+      tags: [Production]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Cue positions and their source hash
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MediaCueReview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      operationId: approveProductionCueReview
+      summary: Approve motion cue positions
+      tags: [Production]
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourceSha256, positions]
+              properties:
+                sourceSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+                positions: { $ref: '#/components/schemas/MediaCuePositions' }
+      responses:
+        '200':
+          description: Approved positions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MediaCueReview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/production-requests/{id}/planning:
     parameters:
       - $ref: '#/components/parameters/ProductionRequestId'
@@ -1580,6 +1624,33 @@ components:
               contentType: { type: string }
               byteLength: { type: string, pattern: '^[1-9][0-9]*$' }
               sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+
+    MediaCuePositions:
+      type: object
+      minProperties: 1
+      maxProperties: 400
+      additionalProperties: { type: integer, minimum: 0, maximum: 60000 }
+
+    MediaCueReview:
+      type: object
+      required: [sourceSha256, cues, positions]
+      properties:
+        sourceSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        cues:
+          type: array
+          items:
+            type: object
+            required: [key, sceneId, category, fromMs, toMs]
+            properties:
+              key: { type: string }
+              sceneId: { type: string }
+              category: { type: string }
+              fromMs: { type: integer }
+              toMs: { type: integer }
+        positions:
+          oneOf:
+            - $ref: '#/components/schemas/MediaCuePositions'
+            - type: 'null'
 
     ProductionPlanning:
       type: object

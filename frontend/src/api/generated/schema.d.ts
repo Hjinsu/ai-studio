@@ -850,6 +850,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/production-requests/{id}/cue-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Read motion cue review */
+        get: operations["getProductionCueReview"];
+        put?: never;
+        /** Approve motion cue positions */
+        post: operations["approveProductionCueReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/production-requests/{id}/planning": {
         parameters: {
             query?: never;
@@ -908,6 +928,20 @@ export interface components {
                 byteLength: string;
                 sha256: string;
             }[];
+        };
+        MediaCuePositions: {
+            [key: string]: number;
+        };
+        MediaCueReview: {
+            sourceSha256: string;
+            cues: {
+                key: string;
+                sceneId: string;
+                category: string;
+                fromMs: number;
+                toMs: number;
+            }[];
+            positions: components["schemas"]["MediaCuePositions"] | null;
         };
         ProductionPlanning: {
             /** @enum {string} */
@@ -3461,6 +3495,64 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getProductionCueReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cue positions and their source hash */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaCueReview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    approveProductionCueReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sourceSha256: string;
+                    positions: components["schemas"]["MediaCuePositions"];
+                };
+            };
+        };
+        responses: {
+            /** @description Approved positions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaCueReview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     getProductionPlanning: {

@@ -38,6 +38,11 @@ export const DEFAULT_CANDIDATES = 8
 export const createProductionRequest = (idempotencyKey: string, body: CreateProductionRequest) =>
   request<ProductionRequestSummary>('POST', PATH, { body, headers: { 'Idempotency-Key': idempotencyKey } })
 export const getProductionRequest = (id: string) => request<ProductionRequestDetail>('GET', `${PATH}/${id}`)
+export type MediaCueReview = Schemas['MediaCueReview']
+type CueApproval = operations['approveProductionCueReview']['requestBody']['content']['application/json']
+export const getCueReview = (id: string) => request<MediaCueReview>('GET', `${PATH}/${id}/cue-review`)
+export const approveCueReview = (id: string, body: CueApproval) =>
+  request<MediaCueReview>('POST', `${PATH}/${id}/cue-review`, { body })
 export const cancelProductionRequest = (id: string) => request<ProductionRequestDetail>('POST', `${PATH}/${id}/cancel`)
 export const getProductionDiscovery = (id: string) => request<ProductionDiscovery>('GET', `${PATH}/${id}/discovery`)
 /** 적용된 조사·대본·장면 본문과 검수 지적(V2-03). 과거 요청과 미실행 단계는 결과가 비어 있다. */

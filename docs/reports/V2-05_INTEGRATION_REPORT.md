@@ -7,14 +7,14 @@
 | 요청 | 진행 상태 |
 |---|---|
 | CR-01 | 명시적 `pipelineVersion: "v2-media-2"`를 제작 시작 UI와 API에서 선택할 수 있다. 생성 시 프로필과 3,000원 상한을 동결한다. `ai-studio.production.media.real-pipeline-enabled` 기본값은 false다. 기존 실행기는 프로필과 선행 5단계 성공이 있는 요청을 미디어 단계에 전달한다. |
-| CR-02 | 부분 반영. Gemini Puck 낭독 item을 먼저 동결하고 기존 비용 포트로 실행한다. 저장된 PCM과 정렬 결과를 재검증하며 40~60초 범위 이탈 시 다음 단계 전에 중단한다. 원장 잔액 기반 장면 선택, HOLD 및 I2V 시작 프레임 확정은 남았다. |
-| CR-03 | 일부 반영. 검증된 자산 조회에 item의 target key를 추가했고 `v2-media-2`에서 같은 소유권·시도·lease 검증을 적용한다. 동작 검출의 FFmpeg 작업 유형과 여러 비디오 스트림 거부를 수정했다. `RealPaidItems`, `RealComposer`, `RealQc` 및 자막 OFF 결과의 단계 연결은 남았다. |
+| CR-02 | 실측 TTS 장면 구간과 원장에 남은 예산으로 기존 `MediaPlanner`를 실행한다. 선택과 소스 해시를 RENDER 입력으로 동결하고 예산에 맞는 선택이 없으면 공급자 호출 전에 HOLD한다. I2V 입력은 이미지가 채택되고 파일·해시가 확인된 후 동결한다. |
+| CR-03 | 기존 `RealPaidItems`, `RealComposer`, `RealQc`를 IMAGE·RENDER·QC에 연결했다. 자막 OFF 결과를 저장하며, 보호 렌더를 검증하려면 `ai-studio.production.media.audio-library-root`에 권리 확인 음원 카탈로그를 지정한다. 앱에서 Fake 이미지/I2V부터 최종 MP4까지는 미검증이다. |
 | CR-04 | 특정 요청의 Worker lease·단계 시작·heartbeat·해제를 연결했다. 공통 budget_control 잠금, lease 상한, epoch를 공유한다. |
 | CR-05 | 기존 `WorkerExchangeFiles`를 파일 포트로 연결했다. `ai-studio.production.worker.exchange-root`에 사용자와 서버가 접근하는 기존 ACL 제한 디렉터리를 지정한다. |
 | CR-06 | 공통 풀에서 사용자 Worker CLI를 자동 실행 제외 대상으로 인식한다. |
-| CR-07 | 요청 상세에 Worker 단계·대기 사유를 추가했고, 계획 조회가 Worker Exchange 계보를 반환한다. 오디오 큐·사용자 위치·감사 및 동적 계획 HOLD는 남았다. |
+| CR-07 | 위치 판단이 어려운 핵심 큐에서 RENDER를 HOLD한다. 위치 승인은 요청 소유권과 소스 해시·구간을 확인한 뒤 감사 이벤트와 함께 저장하고 렌더만 재개한다. 앱에서 동작 검출부터 승인과 실제 재렌더까지의 통합 검증은 남았다. |
 | CR-08 | 기존 `Direction` enum 태그와 Worker 채택 스키마를 유지한다. 구조화 연출 필드 도입은 버전·채택 해시 변경이 필요하며 별도 설계 검토 항목에 둔다. |
-| CR-09 | 채널 창작 프로필을 요청에 동결하고 Gemini 낭독에 말투와 유머 스타일·강도를 전달한다. Worker 장면 지시, 이미지·동영상 프롬프트 및 BGM·효과음 선택에 적용하는 흐름은 남았다. |
+| CR-09 | 동결된 창작 프로필을 SCRIPT·SCENES Worker 지시문, 이미지·동영상 프롬프트, BGM 및 효과음 후보 선택에 사용한다. 실제 영상 연출 결과는 사용자 인수 전이다. |
 | CR-10 | 기존 CI workflow의 push 브랜치에 제품 브랜치를 추가했다. `5cb5d20`에 첫 제품 브랜치 실행이 시작됐다. [CI 실행](https://github.com/Hjinsu/ai-studio/actions/runs/46372109438) |
 
 Claude 제품 범위의 변경은 Worker CLI 옵션 해석·파일 공개 시점 알림·SELECT 결과 표시, 채널 옵션 보존, 보호 실행기 계약 및 정상화 입력 검증 수정이다. Worker 명령은 문서에 표시한 공백 구분과 기존 등호 구분을 모두 읽는다. 파일이 공개될 때 사용자에게 이름을 표시한다. 실제 SELECT 완료 상태로 종료 결과를 계산한다. 동작 검출은 FFmpeg 디코딩 작업으로 요청한다. I2V 정상화는 첫 번째 이후의 비디오 스트림을 거부한다.
@@ -34,6 +34,6 @@ Claude 제품 범위의 변경은 Worker CLI 옵션 해석·파일 공개 시점
 
 ### 출시 차단 및 후속 검토
 
-- 현재 앱에서 `v2-media-2` 영상 제작은 출시 차단 상태다. CR-01~03, 오디오 큐 확인, Fake 앱 전체 실행 및 보호 렌더 검증이 필요하다.
+- 현재 `v2-media-2`는 출시 차단 상태다. 기존 보호 실행기와 Fake FLUX·Wan을 사용하는 앱 전체 E2E에서 효과음 보류·승인·재개, 비용과 장애 복구, 최종 MP4를 확인해야 한다. 현재 IT의 효과음 검수는 DB에 보류 상태를 만들고 승인 API를 검증하는 범위다.
 - 실제 공급자 청구 대조·최대 청구 입증 및 IFNOVA 최초 영상 사용자 인수는 미검증이다. 이번 통합에서 실제 유료 API와 업로드는 실행하지 않았다.
 - 최신 통합 SHA의 Linux CI, UI 라이트·다크·모바일, 별도 세션 독립 검수는 남았다. 구조화 연출 필드와 창작 옵션의 구조화 입력은 후속 검토 대상으로 기록했다.

@@ -299,6 +299,40 @@ class PlanningExecutionIT {
                 .andExpect(jsonPath("$.worker.reason").value(reason));
     }
 
+    @Test
+    void cueApprovalIsBoundToThePendingHashAndAuditedOnce() throws Exception {
+        long request = create("SHORTS", ",\"pipelineVersion\":\"v2-media-2\"");
+        String hash = "a".repeat(64);
+        jdbc.update("UPDATE production_request SET status = 'RUNNING' WHERE id = ?", request);
+        jdbc.update("""
+                UPDATE production_step SET status = 'RETRY_WAIT', last_error_code = 'MEDIA_CUE_REVIEW_REQUIRED'
+                WHERE production_request_id = ? AND stage = 'RENDER'
+                """, request);
+        jdbc.update("""
+                INSERT INTO production_media_cue_review(production_request_id, source_sha256, pending_json)
+                VALUES (?, ?, ?)
+                """, request, hash, """
+                [{"key":"s1/hit","sceneId":"s1","category":"FOLEY","fromMs":100,"toMs":1000}]
+                """);
+        var url = PATH + "/" + request + "/cue-review";
+        mvc.perform(get(url).with(ApiTestSupport.as(admin))).andExpect(status().isOk())
+                .andExpect(ApiTestSupport.matchesContract()).andExpect(jsonPath("$.cues[0].key").value("s1/hit"));
+        String body = "{\"sourceSha256\":\"%s\",\"positions\":{\"s1/hit\":500}}".formatted(hash);
+        mvc.perform(post(url).with(ApiTestSupport.as(admin)).contentType(MediaType.APPLICATION_JSON)
+                .content(body.replace(hash, "b".repeat(64)))).andExpect(status().isConflict());
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(url).with(ApiTestSupport.as(admin)).contentType(MediaType.APPLICATION_JSON)
+                    .content(body)).andExpect(status().isOk()).andExpect(ApiTestSupport.matchesContract())
+                    .andExpect(jsonPath("$.positions['s1/hit']").value(500));
+        }
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_event WHERE action = 'MEDIA_CUE_APPROVE' AND entity_id = ?
+                """, Integer.class, Long.toString(request))).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT last_error_code FROM production_step WHERE production_request_id = ? AND stage = 'RENDER'
+                """, String.class, request)).isNull();
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(ints = {0, 42, 61})
     void reviewedWorkerPlanningHandsOffToNarration(int narrationSeconds) throws Exception {
@@ -424,6 +458,12 @@ class PlanningExecutionIT {
                         SELECT last_error_code FROM production_step
                         WHERE production_request_id = ? AND stage = 'TTS'
                         """, String.class, request)).isEqualTo("MEDIA_NARRATION_DURATION");
+            } else {
+                assertThat(jdbc.queryForObject("""
+                        SELECT last_error_code FROM production_step
+                        WHERE production_request_id = ? AND stage = 'IMAGE'
+                        """, String.class, request)).isEqualTo("MEDIA_PLAN_HOLD");
+                assertThat(executor.runOnce("held-plan-must-not-retry")).isFalse();
             }
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
                     Integer.class, request)).isEqualTo(1);
@@ -562,6 +602,10 @@ class PlanningExecutionIT {
                             ApprovedSku.Unit.OUTPUT_TOKEN_PER_MILLION, BigDecimal.TEN),
                     clock.instant().plus(java.time.Duration.ofDays(1)), true, true,
                     new ApprovedSku.Rights("test only", "fixture", "test", clock.instant(), ""), null);
+            var image = new ApprovedSku(true, "fal", "fal-ai/flux/schnell",
+                    ProductionMediaSupplier.Output.IMAGE, "fal-ai/flux/schnell", "test-price", "KRW",
+                    Map.of(ApprovedSku.Unit.MEGAPIXEL, new BigDecimal("3001")), sku.validUntil(),
+                    true, true, sku.rights(), "fal-ai/flux/schnell");
             ProviderHttp transport = call -> {
                 if (!"POST".equals(call.method()) || !"generativelanguage.googleapis.com".equals(call.uri().getHost())) {
                     throw new AssertionError("Unexpected fixture media call");
@@ -578,7 +622,8 @@ class PlanningExecutionIT {
                 return new ProviderHttp.Reply(200, "application/json", json.writeValueAsBytes(Map.of(
                         "status", "completed", "steps", List.of(Map.of("content", List.of(audio))))));
             };
-            return new MediaSuppliers(List.of(sku), transport, () -> "x".repeat(24), () -> "", json, clock);
+            return new MediaSuppliers(List.of(sku, image), transport, () -> "x".repeat(24),
+                    () -> "xxxx:xxxx", json, clock);
         }
 
         @Bean

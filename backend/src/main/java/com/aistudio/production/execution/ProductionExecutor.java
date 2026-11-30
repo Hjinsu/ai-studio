@@ -222,7 +222,8 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
                 throw new IllegalStateException("Worker step cannot start");
             }
             return Optional.of(new WorkerPorts.Session(lease.get().stepOwner(step.id()), step.stage(),
-                    request.channelId(), mapper.requestLimit(requestId).toPlainString()));
+                    request.channelId(), mapper.requestLimit(requestId).toPlainString(),
+                    media == null ? null : media.workerProfile(requestId)));
         });
         session.ifPresent(opened -> {
             Lease lease = workerLease(opened);
@@ -427,6 +428,13 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
                 mapper.succeedStep(locked.id(), step.id(), "media:" + step.id());
             } else if (outcome == MediaStageWork.Outcome.RETRY && attempt < ExecutionProperties.MAX_ATTEMPTS) {
                 mapper.waitStep(locked.id(), step.id(), StepStatus.RETRY_WAIT, code, recheckMicros());
+            } else if (outcome == MediaStageWork.Outcome.HOLD) {
+                if (mapper.holdMedia(locked.id(), step.id(), code) != 1) {
+                    throw new IllegalStateException("Cannot hold current media stage");
+                }
+                resumeRequest(locked);
+                mapper.release(locked.id(), lease.owner(), lease.epoch());
+                return true;
             } else {
                 mapper.endStep(locked.id(), step.id(), StepStatus.FAILED, code);
             }
@@ -436,7 +444,7 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
         if (!applied) {
             park(lease, step, "MEDIA_APPLY_PENDING");
         }
-        return applied;
+        return applied && outcome != MediaStageWork.Outcome.HOLD;
     }
 
     private java.util.function.BooleanSupplier mediaCancellation(Lease lease) {

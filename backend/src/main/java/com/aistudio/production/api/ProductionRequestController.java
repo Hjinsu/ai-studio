@@ -25,6 +25,7 @@ import com.aistudio.production.contract.ProductionDiscovery.EvaluatedCandidate;
 import com.aistudio.production.contract.ProductionDiscovery.Mode;
 import com.aistudio.production.contract.ProductionStatus;
 import com.aistudio.production.contract.ProductionStage;
+import com.aistudio.production.media.product.MediaCueReviews;
 import com.aistudio.security.CurrentActor;
 import com.aistudio.shared.api.ApiId;
 import com.aistudio.shared.api.PageResponse;
@@ -64,9 +65,31 @@ class ProductionRequestController {
     record Planning(String executionMode, List<PlanningResult> results) {}
 
     private final ProductionRequestService service;
+    private final MediaCueReviews cueReviews;
 
-    ProductionRequestController(ProductionRequestService service) {
+    ProductionRequestController(ProductionRequestService service, MediaCueReviews cueReviews) {
         this.service = service;
+        this.cueReviews = cueReviews;
+    }
+
+    record CueApproval(@NotNull @Pattern(regexp = "[0-9a-f]{64}") String sourceSha256,
+            @NotNull @jakarta.validation.constraints.Size(min = 1, max = 400)
+            java.util.Map<String, @NotNull @Min(0) @Max(60_000) Integer> positions) {}
+
+    @GetMapping("/{id}/cue-review")
+    MediaCueReviews.Review cueReview(@PathVariable @Pattern(regexp = ApiId.PATTERN) String id) {
+        var review = cueReviews.get(ApiId.parse("id", id), CurrentActor.principal().id());
+        if (review == null) {
+            throw new com.aistudio.shared.api.ApiException(com.aistudio.shared.api.ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        return review;
+    }
+
+    @PostMapping("/{id}/cue-review")
+    MediaCueReviews.Review approveCues(@PathVariable @Pattern(regexp = ApiId.PATTERN) String id,
+            @Valid @RequestBody CueApproval body) {
+        return cueReviews.approve(ApiId.parse("id", id), CurrentActor.principal().id(), body.sourceSha256(),
+                body.positions());
     }
 
     @GetMapping

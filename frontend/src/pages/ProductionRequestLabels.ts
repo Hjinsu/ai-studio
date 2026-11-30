@@ -73,6 +73,9 @@ export const SOURCE_TYPE: Record<string, string> = {
 
 /** 단계 마지막 오류 코드(`lastErrorCode`). 모르는 코드는 원문을 보여준다. */
 export const STEP_ERROR: Record<string, string> = {
+  MEDIA_PLAN_HOLD: '현재 내레이션 길이와 남은 예산에 맞는 미디어 구성을 찾지 못했습니다.',
+  MEDIA_CUE_REVIEW_REQUIRED: '핵심 효과음의 위치를 승인하면 렌더가 재개됩니다.',
+  MEDIA_CUE_REVIEW_STALE: '효과음 검수 뒤 영상이나 음원 입력이 바뀌었습니다.',
   DISCOVERY_NO_ELIGIBLE_CANDIDATE: '선정 가능한 후보 없음',
   DISCOVERY_RESPONSE_INVALID: '저장된 발굴 응답 형식 오류',
   DISCOVERY_RESPONSE_UNAVAILABLE: '발굴 응답 확인 대기',
