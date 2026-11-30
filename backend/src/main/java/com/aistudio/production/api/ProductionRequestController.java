@@ -24,6 +24,7 @@ import com.aistudio.content.command.IdempotentCommands;
 import com.aistudio.production.contract.ProductionDiscovery.EvaluatedCandidate;
 import com.aistudio.production.contract.ProductionDiscovery.Mode;
 import com.aistudio.production.contract.ProductionStatus;
+import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.security.CurrentActor;
 import com.aistudio.shared.api.ApiId;
 import com.aistudio.shared.api.PageResponse;
@@ -50,9 +51,13 @@ class ProductionRequestController {
 
     record Detail(String id, String channelId, String contentType, ProductionStatus status,
             String contentId, String runId, Instant cancelRequestedAt, String limitKrw, String reservedKrw,
-            String recognizedKrw, List<ProductionRequestMapper.Step> steps) {}
+            String recognizedKrw, List<ProductionRequestMapper.Step> steps, WorkerStatus worker) {}
 
-    record PlanningResult(String operationId, com.aistudio.production.contract.ProductionStage stage,
+    enum WorkerReason { WAITING_FOR_USER, WAITING_FOR_SELECTION, LEASE_ACTIVE, RETRY_WAIT, ATTEMPTS_EXHAUSTED }
+
+    record WorkerStatus(ProductionStage stage, WorkerReason reason) {}
+
+    record PlanningResult(String operationId, String workerExchangeId, ProductionStage stage,
             String bodyHash, Object body, com.aistudio.production.contract.ProductionPlanning.Validation validation) {}
 
     record Planning(String executionMode, List<PlanningResult> results) {}

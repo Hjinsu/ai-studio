@@ -182,7 +182,9 @@ export function realMediaOf(providerOptions: string): RealMediaOptions | undefin
 /** 실제 미디어 옵션을 고급 JSON의 realMedia 키에만 써 넣는다(다른 키는 보존). */
 export function withRealMedia(providerOptions: string, options: RealMediaOptions): string {
   const parsed = parseObject(providerOptions) ?? {}
-  return JSON.stringify({ ...parsed, realMedia: { subtitlesEnabled: options.subtitlesEnabled, audioStyle: options.audioStyle } }, null, 2)
+  const existing = parsed.realMedia
+  const media = existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {}
+  return JSON.stringify({ ...parsed, realMedia: { ...media, ...options } }, null, 2)
 }
 
 export function realMediaLabel(settings: ChannelConfigSettings): string {

@@ -13,9 +13,10 @@ import java.util.Arrays;
 import java.util.Objects;
 
 import com.aistudio.production.contract.WorkerExchange.Identity;
+import com.aistudio.production.worker.WorkerPorts;
 
 /** File transport rooted in an existing, server-controlled and ACL-restricted directory. */
-final class WorkerExchangeFiles {
+final class WorkerExchangeFiles implements WorkerPorts.Files {
     private static final int MAX_BYTES = 1024 * 1024;
 
     enum Kind {
@@ -33,6 +34,16 @@ final class WorkerExchangeFiles {
     WorkerExchangeFiles(Path root) throws IOException {
         this.root = root.toAbsolutePath().normalize();
         verifyDirectory(this.root);
+    }
+
+    @Override
+    public void publish(WorkerPorts.Kind kind, Identity identity, String json) throws IOException {
+        publish(Kind.valueOf(kind.name()), identity, json);
+    }
+
+    @Override
+    public String read(WorkerPorts.Kind kind, Identity identity) throws IOException {
+        return read(Kind.valueOf(kind.name()), identity);
     }
 
     void publish(Kind kind, Identity identity, String json) throws IOException {

@@ -1,6 +1,10 @@
 package com.aistudio.production.execution;
 
+import java.io.IOException;
+import java.nio.file.Path;
+
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -52,7 +56,18 @@ class ProductionExecutionConfiguration {
     @Bean
     ProductionWorkerPool productionWorkerPool(ProductionExecutor executor, ExecutionProperties properties,
             Environment environment) {
-        boolean cli = environment.getProperty("ai-studio.cli.admin", Boolean.class, false);
+        boolean cli = environment.getProperty("ai-studio.cli.admin", Boolean.class, false)
+                || environment.getProperty("ai-studio.cli.worker", Boolean.class, false);
         return new ProductionWorkerPool(executor, properties, properties.autoStart() && !cli);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "ai-studio.production.worker.exchange-root")
+    WorkerExchangeFiles workerExchangeFiles(@Value("${ai-studio.production.worker.exchange-root}") String root)
+            throws IOException {
+        if (root.isBlank()) {
+            throw new IllegalArgumentException("Worker exchange root must name an existing directory");
+        }
+        return new WorkerExchangeFiles(Path.of(root));
     }
 }

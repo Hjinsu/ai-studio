@@ -30,6 +30,10 @@ import com.aistudio.production.discovery.persistence.ProductionDiscoveryMapper;
 import com.aistudio.production.discovery.persistence.ProductionDiscoveryMapper.Batch;
 import com.aistudio.content.command.CanonicalJson;
 import com.aistudio.production.contract.ProductionStatus;
+import com.aistudio.production.contract.StepStatus;
+import com.aistudio.production.api.ProductionRequestController.WorkerReason;
+import com.aistudio.production.api.ProductionRequestController.WorkerStatus;
+import com.aistudio.production.execution.ExecutionProperties;
 import com.aistudio.shared.api.ApiException;
 import com.aistudio.shared.api.ErrorCode;
 import com.aistudio.shared.api.PageResponse;
@@ -72,7 +76,8 @@ class ProductionRequestService {
 
     @Transactional(readOnly = true)
     public ProductionRequestController.Planning planning(long actorId, long id) {
-        requireOwner(mapper.byId(id), actorId);
+        var request = mapper.byId(id);
+        requireOwner(request, actorId);
         var results = planningResults.applied(id).stream().map(result -> {
             if (!PlanningJson.matches(result.bodyJson(), result.bodyHash())) {
                 throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "Planning result integrity check failed.");
@@ -83,11 +88,14 @@ class ProductionRequestService {
                 case SCENES -> json.readValue(result.bodyJson(), ProductionPlanning.Scenes.class);
                 default -> throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION);
             };
-            return new ProductionRequestController.PlanningResult(Long.toString(result.operationId()),
+            return new ProductionRequestController.PlanningResult(
+                    result.operationId() == null ? null : result.operationId().toString(),
+                    result.workerExchangeId() == null ? null : result.workerExchangeId().toString(),
                     result.stage(), result.bodyHash(), body,
                     json.readValue(result.validationJson(), ProductionPlanning.Validation.class));
         }).toList();
-        return new ProductionRequestController.Planning("FAKE", results);
+        return new ProductionRequestController.Planning(
+                RealMediaProfile.PIPELINE.equals(request.pipelineVersion()) ? "USER_FILE_WORKER" : "FAKE", results);
     }
 
     Created create(long actorId, long channelId, String type, String key, Mode selectionMode, Integer candidateCount,
@@ -243,10 +251,39 @@ class ProductionRequestService {
 
     private ProductionRequestController.Detail detail(ProductionRequestMapper.Request request) {
         var usage = mapper.usage(request.id());
+        var steps = mapper.steps(request.id());
         return new ProductionRequestController.Detail(Long.toString(request.id()), Long.toString(request.channelId()),
                 request.contentType(), request.status(), idString(request.contentId()), idString(request.runId()),
                 request.cancelRequestedAt(), request.limitKrw().toPlainString(), usage.reservedKrw().toPlainString(),
-                usage.recognizedKrw().toPlainString(), mapper.steps(request.id()));
+                usage.recognizedKrw().toPlainString(), steps, workerStatus(request, steps));
+    }
+
+    private WorkerStatus workerStatus(ProductionRequestMapper.Request request, List<ProductionRequestMapper.Step> steps) {
+        if (!RealMediaProfile.PIPELINE.equals(request.pipelineVersion()) || request.cancelRequestedAt() != null
+                || (request.status() != ProductionStatus.RUNNING && request.status() != ProductionStatus.QUEUED)) {
+            return null;
+        }
+        var first = steps.stream().filter(step -> step.status() != StepStatus.SUCCEEDED).findFirst().orElse(null);
+        if (first == null || !switch (first.stage()) {
+            case DISCOVER, SELECT, RESEARCH, SCRIPT, SCENES -> true;
+            default -> false;
+        }) {
+            return null;
+        }
+        WorkerReason reason = WorkerReason.WAITING_FOR_USER;
+        if (request.leaseValid()) {
+            reason = WorkerReason.LEASE_ACTIVE;
+        } else if (first.attempts() >= ExecutionProperties.MAX_ATTEMPTS) {
+            reason = WorkerReason.ATTEMPTS_EXHAUSTED;
+        } else if (first.stage() == ProductionStage.SELECT
+                && discoveryView(request, requireBatch(request.id())).awaitingSelection()) {
+            reason = WorkerReason.WAITING_FOR_SELECTION;
+        } else if (first.status() == StepStatus.RETRY_WAIT) {
+            reason = WorkerReason.RETRY_WAIT;
+        } else if (first.status() != StepStatus.PENDING && first.status() != StepStatus.RUNNING) {
+            return null;
+        }
+        return new WorkerStatus(first.stage(), reason);
     }
 
     private static String idString(Long id) {

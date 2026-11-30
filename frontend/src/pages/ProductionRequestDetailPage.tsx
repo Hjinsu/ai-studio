@@ -50,6 +50,14 @@ import {
 /** 진행 중인 요청은 주기적으로 다시 조회한다(완료·실패·취소 후 중지). */
 const POLL_MS = 5_000
 
+const WORKER_REASON = {
+  WAITING_FOR_USER: '사용자가 Worker 명령을 실행할 때까지 기다립니다.',
+  WAITING_FOR_SELECTION: '이 요청의 소재를 선택하면 다음 단계로 진행할 수 있습니다.',
+  LEASE_ACTIVE: 'Worker가 이 단계를 처리 중입니다.',
+  RETRY_WAIT: 'Worker 단계가 재시도 대기 중입니다.',
+  ATTEMPTS_EXHAUSTED: 'Worker 시도 횟수가 한도에 도달했습니다.',
+}
+
 /**
  * 제작 요청 상세(V2-02~04): 진행 단계·비용, 소재 후보와 평가 근거, 선정 결과, 조사·대본·장면(읽기 전용), 영상·미디어 미리보기. 직접 선택 모드에서 대기 중이면 적격 후보를
  * 고를 수 있다. 저장된 결과만 보여주며 화면을 다시 열어도 같은 대기 상태를 이어서 확인할 수 있다.
@@ -116,6 +124,11 @@ export function ProductionRequestDetailPage() {
               </section>
               <DiscoverySection request={request} onChanged={refresh} />
               <PlanningSection request={request} />
+              {request.worker && (
+                <InlineNotice tone="warning">
+                  {text(STAGE, request.worker.stage)} · {WORKER_REASON[request.worker.reason]}
+                </InlineNotice>
+              )}
               <MediaSection request={request} />
               <Card title="진행 단계" description="고정된 11단계를 순서대로 실행합니다.">
                 <DataTable<ProductionStep>

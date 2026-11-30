@@ -85,8 +85,9 @@ public class UserWorkerFlow {
         try {
             ProductionStage stage = session.stage();
             if (stage == ProductionStage.SELECT) {
-                selection.select(session.owner());
-                return new Outcome(Status.SELECTED, stage, null, null);
+                return selection.select(session.owner())
+                        ? new Outcome(Status.SELECTED, stage, null, null)
+                        : new Outcome(Status.REJECTED, stage, null, "WORKER_SELECT_INCOMPLETE");
             }
             if (stage != ProductionStage.DISCOVER && stage != ProductionStage.RESEARCH && stage != ProductionStage.SCRIPT
                     && stage != ProductionStage.SCENES) {
@@ -97,6 +98,7 @@ public class UserWorkerFlow {
             var identity = request.identity();
             String name = WorkerEnvelopes.name(identity);
             files.publish(Kind.REQUEST, identity, WorkerEnvelopes.request(request, WorkerInstructions.forStage(stage), json));
+            log.info("Worker request {} published requestScript/{}", requestId, name);
             Instant deadline = clock.get().plus(wait);
             while (true) {
                 String draftFile;

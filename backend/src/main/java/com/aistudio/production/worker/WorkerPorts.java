@@ -8,8 +8,7 @@ import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.contract.WorkerExchange.Identity;
 
 /**
- * Narrow common ports the user-run Worker flow needs from the execution layer (owned by the common contract).
- * Until an implementation is wired, the Worker commands refuse with a stable code and change nothing.
+ * Common execution and file transport ports for the user-run Worker flow.
  */
 public final class WorkerPorts {
     private WorkerPorts() {}

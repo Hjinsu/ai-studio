@@ -7,7 +7,7 @@ import com.aistudio.channel.ChannelMediaOptions;
 /** Request-frozen settings for the real media profile. The fixture profile remains separately decoded. */
 public record RealMediaProfile(int version, long channelConfigId, String language, String voiceId,
         String audioStyle, boolean subtitlesEnabled, String priceVersion, ExecutionMode executionMode,
-        List<String> approvedSkus) {
+        List<String> approvedSkus, ChannelMediaOptions.CreativeProfile creativeProfile) {
     public static final String PIPELINE = "v2-media-2";
     public enum ExecutionMode { USER_FILE_WORKER, EXPLICIT_LLM_API }
 
@@ -18,6 +18,7 @@ public record RealMediaProfile(int version, long channelConfigId, String languag
 
     public RealMediaProfile {
         approvedSkus = List.copyOf(approvedSkus);
+        creativeProfile = creativeProfile == null ? ChannelMediaOptions.CreativeProfile.DEFAULTS : creativeProfile;
         if (version != 1 || channelConfigId <= 0 || language == null || language.isBlank()
                 || voiceId == null || voiceId.isBlank() || audioStyle == null || audioStyle.isBlank()
                 || priceVersion == null || priceVersion.isBlank() || executionMode == null) {
@@ -25,10 +26,16 @@ public record RealMediaProfile(int version, long channelConfigId, String languag
         }
     }
 
+    public RealMediaProfile(int version, long channelConfigId, String language, String voiceId, String audioStyle,
+            boolean subtitlesEnabled, String priceVersion, ExecutionMode executionMode, List<String> approvedSkus) {
+        this(version, channelConfigId, language, voiceId, audioStyle, subtitlesEnabled, priceVersion, executionMode,
+                approvedSkus, ChannelMediaOptions.CreativeProfile.DEFAULTS);
+    }
+
     public static RealMediaProfile fromChannel(long configId, String language, String voiceId,
             String priceVersion, ExecutionMode mode, List<String> approvedSkus, ChannelMediaOptions options) {
         return new RealMediaProfile(1, configId, language, voiceId, options.audioStyle(), options.subtitlesEnabled(),
-                priceVersion, mode, approvedSkus);
+                priceVersion, mode, approvedSkus, options.creativeProfile());
     }
 
     public static List<ProductionStage> order(String pipeline) {

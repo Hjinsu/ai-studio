@@ -16,6 +16,13 @@
 ## 인수인계 기록
 작업 ID / 상태 / 변경 파일 / 테스트 명령 및 실제 결과 / 미해결 문제 / 다음 작업 / 필요 환경변수. 커밋 해시는 생성된 경우만 기록.
 
+### V2-05-INTEGRATION / REVIEW — IN_PROGRESS (2026-11-30 KST)
+
+- Codex. 작업 브랜치 `v2/05-product`, 제품 인계 `e6e4465`, 공통 `5f859a8`, 스파이크 `d4d42e1`. 체크포인트 `5cb5d20`으로 제품 브랜치 CI를 켰다. [CR별 통합 보고서](docs/reports/V2-05_INTEGRATION_REPORT.md)
+- 요청별 Worker lease, 파일 교환, CLI 실행 경계, Worker 상태 및 계획 계보 API/OpenAPI/화면을 연결했다. 채널 창작 설정을 스냅샷에 넣는 형식을 마련했다.
+- V2-04 외부 자산 SHA-256 39/39. 제품 기준선에 FFmpeg·fixture·font를 지정한 `:backend:test` 374건 중 373건 통과, Linux 1건 건너뜀. 프런트 106건 및 lint·타입 검사·빌드 통과. Worker 통합 변경은 `:backend:compileTestJava :backend:bootJar` 통과. 격리 MariaDB IT는 결과 확인 중이다. 신규 migration 없음.
+- 다음 작업은 CR-01~03의 명시적 요청 생성·실행기 및 TTS→실측 계획→이미지→클립·렌더/QC를 기존 원장에 연결하는 것이다. CR-07의 PTS 큐 검수·HOLD, Fake 앱 전체 경로, CI, 별도 세션 독립 검수 및 실제 영상 사용자 인수는 남았다.
+
 ### V2-05-DESIGN — 상세 설계 (2026-11-27 KST, PROPOSED)
 
 - 담당 Codex. 브랜치 `v2/05-design`, 설계 착수 기준 `9ca44233b402c6a26e5708c4182453b97d3f2045`. `origin/v2/integration` `e51e64971a9e16251b38f86e23f7c778e7eb11eb`과 V2-04 DONE, 최종 B01·B02 수정의 조상 포함 관계를 확인했다.

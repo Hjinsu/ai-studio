@@ -911,11 +911,14 @@ export interface components {
         };
         ProductionPlanning: {
             /** @enum {string} */
-            executionMode: "FAKE";
+            executionMode: "FAKE" | "USER_FILE_WORKER";
             results: components["schemas"]["PlanningResult"][];
         };
         PlanningResult: {
-            operationId: string;
+            /** @description Provider Operation ID for provider-backed results. */
+            operationId: string | null;
+            /** @description Worker Exchange ID for adopted file results. */
+            workerExchangeId?: string | null;
             /** @enum {string} */
             stage: "RESEARCH" | "SCRIPT" | "SCENES";
             bodyHash: string;
@@ -1097,6 +1100,12 @@ export interface components {
             reservedKrw: string;
             /** @description 인식 비용 합계 KRW */
             recognizedKrw: string;
+            worker?: {
+                /** @enum {string} */
+                stage: "DISCOVER" | "SELECT" | "RESEARCH" | "SCRIPT" | "SCENES";
+                /** @enum {string} */
+                reason: "WAITING_FOR_USER" | "WAITING_FOR_SELECTION" | "LEASE_ACTIVE" | "RETRY_WAIT" | "ATTEMPTS_EXHAUSTED";
+            } | null;
             steps: {
                 /** @enum {string} */
                 stage: "DISCOVER" | "SELECT" | "RESEARCH" | "SCRIPT" | "SCENES" | "IMAGE" | "TTS" | "SUBTITLE" | "RENDER" | "METADATA" | "QC";

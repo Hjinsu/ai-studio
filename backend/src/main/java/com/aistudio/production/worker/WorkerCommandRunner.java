@@ -64,8 +64,8 @@ public class WorkerCommandRunner implements ApplicationRunner, ExitCodeGenerator
         long request;
         long minutes;
         try {
-            request = Long.parseLong(single(args, "request"));
-            minutes = args.containsOption("wait-minutes") ? Long.parseLong(single(args, "wait-minutes")) : 30;
+            request = Long.parseLong(option(raw, "request", null));
+            minutes = Long.parseLong(option(raw, "wait-minutes", "30"));
         } catch (RuntimeException e) {
             out.println("invalid --request or --wait-minutes");
             exitCode = 2;
@@ -99,12 +99,19 @@ public class WorkerCommandRunner implements ApplicationRunner, ExitCodeGenerator
         };
     }
 
-    private static String single(ApplicationArguments args, String name) {
-        var values = args.getOptionValues(name);
-        if (values == null || values.size() != 1) {
-            throw new IllegalArgumentException(name);
+    private static String option(List<String> args, String name, String fallback) {
+        String flag = "--" + name;
+        String value = null;
+        for (int i = 2; i < args.size(); i++) {
+            String arg = args.get(i);
+            if (arg.equals(flag) || arg.startsWith(flag + "=")) {
+                if (value != null) {
+                    throw new IllegalArgumentException(name);
+                }
+                value = arg.equals(flag) ? args.get(++i) : arg.substring(flag.length() + 1);
+            }
         }
-        return values.getFirst();
+        return value == null ? fallback : value;
     }
 
     @Override

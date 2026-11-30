@@ -104,6 +104,8 @@ import com.aistudio.production.contract.ProductionPlanning.SourceStatus;
 import com.aistudio.production.contract.ProductionSelectionPort;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.contract.WorkerExchange;
+import com.aistudio.production.worker.WorkerEnvelopes;
+import com.aistudio.production.worker.WorkerPorts.Kind;
 import com.aistudio.production.contract.ProductionMediaSupplier;
 import com.aistudio.production.contract.RealMediaEffectPort;
 import com.aistudio.production.discovery.DiscoveryFixtures;
@@ -237,6 +239,56 @@ class PlanningExecutionIT {
 
     @Autowired WorkerStageAdoption workerAdoption;
     @Autowired RealMediaEffectPort realEffects;
+
+    @Test
+    void userWorkerLeasePublishesAndAdoptsDiscovery(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root)
+            throws Exception {
+        discover(VENUS);
+        long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\"");
+        jdbc.update("UPDATE production_request SET pipeline_version = 'v2-media-2' WHERE id = ?", request);
+        assertWorkerReason(request, "WAITING_FOR_USER");
+        var first = executor.open(request, "first-user-worker").orElseThrow();
+        assertWorkerReason(request, "LEASE_ACTIVE");
+        assertThat(executor.open(request, "competing-user-worker")).isEmpty();
+        assertThat(executor.runOnce("automatic-worker")).isFalse();
+        executor.close(first);
+        var second = executor.open(request, "second-user-worker").orElseThrow();
+        try {
+            assertThat(second.stage()).isEqualTo(ProductionStage.DISCOVER);
+            assertThat(second.owner().leaseEpoch()).isGreaterThan(first.owner().leaseEpoch());
+            var input = discoveryPort.input(request);
+            var fixed = PlanningJson.encode(new com.aistudio.production.contract.WorkerDiscoveryRequest(
+                    input, second.channelId(), "Science", second.limitKrw(), 1, List.of(), List.of("visualPotential")));
+            var issued = workerExchange.issue(second.owner(), second.stage(), fixed.json());
+            var files = new WorkerExchangeFiles(root);
+            files.publish(Kind.REQUEST, issued.identity(), PlanningJson.encode(issued).json());
+            assertThat(files.read(Kind.REQUEST, issued.identity())).isEqualTo(PlanningJson.encode(issued).json());
+            var response = PlanningJson.encode(discovery.responses.apply(input));
+            files.publish(Kind.DRAFT, issued.identity(),
+                    WorkerEnvelopes.writeDraft(issued.identity(), response.json(), json));
+            files.publish(Kind.RESULT, issued.identity(), WorkerEnvelopes.writeReview(
+                    issued.identity(), response.hash(), response.json(), json));
+            var draft = WorkerEnvelopes.draft(files.read(Kind.DRAFT, issued.identity()), json);
+            var review = WorkerEnvelopes.review(files.read(Kind.RESULT, issued.identity()), json);
+            assertThat(workerAdoption.adopt(second.owner(), fixed.json(), draft, review)).isTrue();
+        } finally {
+            executor.close(second);
+        }
+        var select = executor.open(request, "select-user-worker").orElseThrow();
+        try {
+            assertThat(select.stage()).isEqualTo(ProductionStage.SELECT);
+            assertThat(executor.selectWorker(select.owner())).isTrue();
+        } finally {
+            executor.close(select);
+        }
+    }
+
+    private void assertWorkerReason(long id, String reason) throws Exception {
+        mvc.perform(get(PATH + "/" + id).with(ApiTestSupport.as(admin)))
+                .andExpect(status().isOk()).andExpect(ApiTestSupport.matchesContract())
+                .andExpect(jsonPath("$.worker.reason").value(reason));
+    }
+
     @Test
     void reviewedWorkerDiscoveryUsesExistingSelectWithoutCreatingCostEvidence() throws Exception {
         discover(VENUS);
@@ -332,6 +384,12 @@ class PlanningExecutionIT {
                 new Scenes(scenePlan.visualStyle(), scenes, new DynamicScenePlan(1, intents)));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_stage_result WHERE request_id = ?"
                 + " AND worker_exchange_id IS NOT NULL AND operation_id IS NULL", Integer.class, request)).isEqualTo(3);
+        var view = planning(request);
+        assertThat(view.path("executionMode").asString()).isEqualTo("USER_FILE_WORKER");
+        assertThat(view.path("results")).hasSize(3).allSatisfy(row -> {
+            assertThat(row.path("operationId").isNull()).isTrue();
+            assertThat(row.path("workerExchangeId").asString()).matches("[1-9][0-9]*");
+        });
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
                 Integer.class, request)).isZero();
         verifyRealSupplierLifecycle(request);

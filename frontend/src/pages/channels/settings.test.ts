@@ -14,6 +14,14 @@ describe('real media channel options', () => {
     expect(realMediaOf(json)).toEqual({ subtitlesEnabled: true, audioStyle: 'CALM_EXPLAINER' })
   })
 
+  it('preserves creative settings when toggling subtitles', () => {
+    const json = withRealMedia('{"realMedia":{"humorIntensity":4,"visualStyle":"HAND_DRAWN"}}',
+      { subtitlesEnabled: true, audioStyle: 'CINEMATIC_COMEDY' })
+    expect(JSON.parse(json).realMedia).toEqual({
+      humorIntensity: 4, visualStyle: 'HAND_DRAWN', subtitlesEnabled: true, audioStyle: 'CINEMATIC_COMEDY',
+    })
+  })
+
   it('disables structured editing while the advanced JSON is invalid', () => {
     expect(realMediaOf('{broken')).toBeUndefined()
     expect(realMediaOf('[1,2]')).toBeUndefined()

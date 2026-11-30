@@ -1586,7 +1586,7 @@ components:
       properties:
         executionMode:
           type: string
-          enum: [FAKE]
+          enum: [FAKE, USER_FILE_WORKER]
         results:
           type: array
           items:
@@ -1597,7 +1597,11 @@ components:
       required: [operationId, stage, bodyHash, body, validation]
       properties:
         operationId:
-          type: string
+          type: [string, 'null']
+          description: Provider Operation ID for provider-backed results.
+        workerExchangeId:
+          type: [string, 'null']
+          description: Worker Exchange ID for adopted file results.
         stage:
           type: string
           enum: [RESEARCH, SCRIPT, SCENES]
@@ -1939,6 +1943,12 @@ components:
         limitKrw: { type: string, description: 제작 요청 상한 KRW }
         reservedKrw: { type: string, description: 남은 예약액 KRW }
         recognizedKrw: { type: string, description: 인식 비용 합계 KRW }
+        worker:
+          type: [object, 'null']
+          required: [stage, reason]
+          properties:
+            stage: { type: string, enum: [DISCOVER, SELECT, RESEARCH, SCRIPT, SCENES] }
+            reason: { type: string, enum: [WAITING_FOR_USER, WAITING_FOR_SELECTION, LEASE_ACTIVE, RETRY_WAIT, ATTEMPTS_EXHAUSTED] }
         steps:
           type: array
           items:

@@ -2,6 +2,7 @@ package com.aistudio.production.execution;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -42,11 +43,13 @@ import com.aistudio.production.contract.ProductionCostPort.StepOwner;
 import com.aistudio.production.contract.ProductionSelectionPort;
 import com.aistudio.production.contract.ProductionStatus;
 import com.aistudio.production.contract.StepStatus;
+import com.aistudio.production.contract.RealMediaProfile;
 import com.aistudio.production.execution.ExecutionMapper.RequestRow;
 import com.aistudio.production.execution.ExecutionMapper.StepRow;
 import com.aistudio.shared.api.ApiException;
 import com.aistudio.shared.db.BudgetControlLock;
 import com.aistudio.shared.db.LockRetryingTransactions;
+import com.aistudio.production.worker.WorkerPorts;
 
 /**
  * Fixed 11-stage executor for one production request at a time per worker (V2-01).
@@ -63,7 +66,7 @@ import com.aistudio.shared.db.LockRetryingTransactions;
  * <li>The request and its V6 run only finish when the cost port reports nothing unresolved or unapplied.</li>
  * </ul>
  */
-public class ProductionExecutor implements AutoCloseable {
+public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
     record Lease(long requestId, String owner, long epoch) {
         StepOwner stepOwner(long stepId) {
             return new StepOwner(requestId, stepId, owner, epoch);
@@ -82,6 +85,7 @@ public class ProductionExecutor implements AutoCloseable {
     private final StageWork work;
     private final ExecutionProperties properties;
     private final ScheduledExecutorService heartbeats;
+    private final ConcurrentHashMap<Lease, ScheduledFuture<?>> workerHeartbeats = new ConcurrentHashMap<>();
     private final DiscoveryFlow discovery;
     private final PlanningFlow planning;
     private final MediaFlow media;
@@ -155,22 +159,97 @@ public class ProductionExecutor implements AutoCloseable {
     }
 
     Optional<Lease> claim(String owner) {
-        if (owner == null || owner.isBlank() || owner.length() > 128) {
-            throw new IllegalArgumentException("Invalid lease owner");
-        }
+        validateOwner(owner);
         boolean mediaReady = media != null && media.ready();
         return transactions.execute(() -> {
             control.exclusive();
             if (mapper.countValidLeases() >= properties.maxLeases()) {
                 return Optional.<Lease>empty();
             }
-            Long id = mapper.nextClaimable(discovery != null, planning != null,
-                    mediaReady, media != null);
-            if (id == null || mapper.claim(id, owner, leaseMicros()) != 1) {
-                return Optional.<Lease>empty();
-            }
-            return Optional.of(new Lease(id, owner, mapper.read(id).leaseEpoch()));
+            return claimLocked(mapper.nextClaimable(discovery != null, planning != null, mediaReady, media != null),
+                    owner);
         });
+    }
+
+    private static void validateOwner(String owner) {
+        if (owner == null || owner.isBlank() || owner.length() > 128) {
+            throw new IllegalArgumentException("Invalid lease owner");
+        }
+    }
+
+    private Optional<Lease> claimLocked(Long id, String owner) {
+        if (id == null || mapper.claim(id, owner, leaseMicros()) != 1) {
+            return Optional.empty();
+        }
+        return Optional.of(new Lease(id, owner, mapper.read(id).leaseEpoch()));
+    }
+
+    @Override
+    public Optional<WorkerPorts.Session> open(long requestId, String holder) {
+        validateOwner(holder);
+        if (discovery == null || planning == null) {
+            return Optional.empty();
+        }
+        Optional<WorkerPorts.Session> session = transactions.execute(() -> {
+            control.exclusive();
+            if (mapper.countValidLeases() >= properties.maxLeases()) {
+                return Optional.empty();
+            }
+            RequestRow request = mapper.lock(requestId);
+            if (request == null || !RealMediaProfile.PIPELINE.equals(request.pipelineVersion())
+                    || request.cancelRequested() || request.leaseValid()
+                    || (request.status() != ProductionStatus.QUEUED && request.status() != ProductionStatus.RUNNING)) {
+                return Optional.empty();
+            }
+            StepRow step = mapper.steps(requestId).stream()
+                    .filter(row -> row.status() != StepStatus.SUCCEEDED).findFirst().orElse(null);
+            if (step == null || !step.retryDue() || step.attempts() >= ExecutionProperties.MAX_ATTEMPTS
+                    || (step.status() != StepStatus.PENDING && step.status() != StepStatus.RUNNING
+                            && step.status() != StepStatus.RETRY_WAIT)) {
+                return Optional.empty();
+            }
+            boolean select = step.stage() == ProductionStage.SELECT;
+            if (select ? mapper.awaitingManualChoice(requestId) : !workerExchangeStage(step.stage())) {
+                return Optional.empty();
+            }
+            var lease = claimLocked(requestId, holder);
+            if (lease.isEmpty()) {
+                return Optional.empty();
+            }
+            // SELECT counts its attempt inside the selection transaction; file jobs need a new attempt per epoch.
+            if (!select && mapper.startStep(requestId, step.id(), 1) != 1) {
+                throw new IllegalStateException("Worker step cannot start");
+            }
+            return Optional.of(new WorkerPorts.Session(lease.get().stepOwner(step.id()), step.stage(),
+                    request.channelId(), mapper.requestLimit(requestId).toPlainString()));
+        });
+        session.ifPresent(opened -> {
+            Lease lease = workerLease(opened);
+            workerHeartbeats.put(lease, scheduleHeartbeat(lease));
+        });
+        return session;
+    }
+
+    private static boolean workerExchangeStage(ProductionStage stage) {
+        return switch (stage) {
+            case DISCOVER, RESEARCH, SCRIPT, SCENES -> true;
+            default -> false;
+        };
+    }
+
+    @Override
+    public void close(WorkerPorts.Session session) {
+        Lease lease = workerLease(session);
+        ScheduledFuture<?> beat = workerHeartbeats.remove(lease);
+        if (beat != null) {
+            beat.cancel(false);
+        }
+        release(lease);
+    }
+
+    private static Lease workerLease(WorkerPorts.Session session) {
+        StepOwner owner = session.owner();
+        return new Lease(owner.requestId(), owner.leaseOwner(), owner.leaseEpoch());
     }
 
     void drive(Lease lease) {
@@ -656,13 +735,15 @@ public class ProductionExecutor implements AutoCloseable {
     public boolean selectWorker(ProductionCostPort.StepOwner owner) {
         var lease = new Lease(owner.requestId(), owner.leaseOwner(), owner.leaseEpoch());
         var request = transactions.execute(() -> mapper.lock(owner.requestId()));
-        if (request == null || !com.aistudio.production.contract.RealMediaProfile.PIPELINE.equals(request.pipelineVersion())) {
+        if (request == null || !RealMediaProfile.PIPELINE.equals(request.pipelineVersion())) {
             throw new IllegalArgumentException("Expected a Worker production request");
         }
         var step = mapper.steps(owner.requestId()).stream()
                 .filter(row -> row.id() == owner.stepId() && row.stage() == ProductionStage.SELECT)
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("Expected owned SELECT step"));
-        return runDiscoverySelect(lease, request, step);
+        runDiscoverySelect(lease, request, step);
+        return mapper.steps(owner.requestId()).stream()
+                .anyMatch(row -> row.id() == owner.stepId() && row.status() == StepStatus.SUCCEEDED);
     }
 
     enum SelectOutcome { LINKED, WAITING, FAILED, CANCELLED }
@@ -988,9 +1069,18 @@ public class ProductionExecutor implements AutoCloseable {
 
     /** Renews the lease periodically while work runs outside a transaction. */
     private <T> T withHeartbeat(Lease lease, Supplier<T> task) {
+        ScheduledFuture<?> beat = scheduleHeartbeat(lease);
+        try {
+            return task.get();
+        } finally {
+            beat.cancel(false);
+        }
+    }
+
+    private ScheduledFuture<?> scheduleHeartbeat(Lease lease) {
         AtomicBoolean lost = new AtomicBoolean();
         long period = Math.max(200, properties.leaseDuration().toMillis() / 3);
-        ScheduledFuture<?> beat = heartbeats.scheduleAtFixedRate(() -> {
+        return heartbeats.scheduleAtFixedRate(() -> {
             try {
                 if (!lost.get() && heartbeat(lease) != 1) {
                     lost.set(true);
@@ -1001,11 +1091,6 @@ public class ProductionExecutor implements AutoCloseable {
                 log.warn("Production request {} heartbeat failed", lease.requestId(), e);
             }
         }, period, period, TimeUnit.MILLISECONDS);
-        try {
-            return task.get();
-        } finally {
-            beat.cancel(false);
-        }
     }
 
     int heartbeat(Lease lease) {

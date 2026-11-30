@@ -1,5 +1,6 @@
 package com.aistudio.production.execution;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import org.apache.ibatis.annotations.Mapper;
@@ -155,6 +156,9 @@ interface ExecutionMapper {
             ORDER BY id
             """)
     List<StepRow> steps(long requestId);
+
+    @Select("SELECT limit_krw FROM production_request WHERE id = #{requestId}")
+    BigDecimal requestLimit(long requestId);
 
     @Update("""
             UPDATE production_step
