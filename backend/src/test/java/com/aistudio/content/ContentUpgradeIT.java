@@ -171,7 +171,7 @@ class ContentUpgradeIT {
         Flyway.configure().dataSource(DB.dataSource()).locations("classpath:db/migration").cleanDisabled(true).load()
                 .migrate();
         List<String> v9History = history();
-        assertThat(v9History).hasSize(14).startsWith(historyAfter.toArray(String[]::new));
+        assertThat(v9History).hasSize(15).startsWith(historyAfter.toArray(String[]::new));
         assertThat(v9History.get(6)).startsWith("9:");
         assertThat(v9History.get(7)).startsWith("10:");
         assertThat(v9History.get(8)).startsWith("11:");
@@ -179,6 +179,7 @@ class ContentUpgradeIT {
         assertThat(v9History.get(10)).startsWith("13:");
         assertThat(v9History.get(11)).startsWith("14:");
         assertThat(v9History.get(12)).startsWith("15:");
+        assertThat(v9History.get(13)).startsWith("16:");
         assertThat(v9History.getLast()).startsWith("17:");
         assertThat(checksums()).isEqualTo(beforeV9);
         assertThat(contents.get(view.content().id()).currentRevision()).isEqualTo(view.currentRevision());

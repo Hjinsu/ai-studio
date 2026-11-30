@@ -53,7 +53,7 @@ class DatabaseUpgradeIT {
                 request);
         var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
                 .cleanDisabled(true).load();
-        assertThat(latest.migrate().migrationsExecuted).isEqualTo(5);
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(6);
         assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("17");
         assertThat(jdbc.queryForMap("SELECT * FROM production_request WHERE id = ?", request)).isEqualTo(requestBefore);
         assertThat(jdbc.queryForList("SELECT * FROM production_step WHERE production_request_id = ?", request))
