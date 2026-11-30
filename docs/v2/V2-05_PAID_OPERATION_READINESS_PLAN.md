@@ -9,6 +9,7 @@
   - 승인 SKU의 `maximumChargeVerified`·`billingReconciled` 미설정(앱이 `PROVIDER_MAX_CHARGE_UNVERIFIED`·`PROVIDER_BILLING_UNRECONCILED`로 발송 거부)
   - 운영 DB 변경, 무인 Worker, 업로드 없음
 - 기존 증거와 공식 자료를 우선 쓰고 새 유료 실험은 계획하지 않는다. 추가 지출이 필요한 경우는 §10에 따로 표시한다.
+- 준비 자료: [청구 대조·환율 검토·첫 영상 작업 순서](V2-05_PAID_READINESS_PREP.md), [음원 라이브러리 가이드](../guides/AUDIO_LIBRARY_GUIDE.md)
 
 ## 1. 기존 Spike 호출 내역
 
@@ -68,7 +69,7 @@
 
 | SKU | 최대액 공식(원통화) | 근거 | 남은 공백 |
 |---|---|---|---|
-| Gemini TTS | (입력 상한 × 입력 단가 + `max_output_tokens` 1,700 × 출력 단가) / 1M. 입력 상한 = 요청 UTF-8 바이트 + 256(토큰 수 ≤ 바이트 수) | `max_output_tokens`를 항상 지정한다. CAPTEST에서 상한 도달 시 `incomplete`와 청구 ≤ 상한을 1회 관측했다 | **공식 문서에 "청구 ≤ max_output_tokens" 보장 문구가 없다.** R1 청구 대조로 관측 근거를 보강하고, 위험 수용 여부를 사용자가 결정한다 |
+| Gemini TTS | (입력 상한 × 입력 단가 + `max_output_tokens` 1,700 × 출력 단가) / 1M. 입력 상한 = 요청 UTF-8 바이트 + 256(토큰 수 ≤ 바이트 수) | `max_output_tokens`를 항상 지정한다. CAPTEST에서 상한 도달 시 `incomplete`와 청구 ≤ 상한을 1회 관측했다 | **공식 문서에 "청구 ≤ max_output_tokens" 보장 문구가 없다.** R1 청구 대조로 관측 근거를 보강한다. **사용자 결정(2026-12-01): 위험 미승인** → `maximumChargeVerified=false` 유지([준비 자료 §3](V2-05_PAID_READINESS_PREP.md)) |
 | FLUX schnell | $0.003 × ceil(가로×세로/1,000,000) | 공식 페이지의 올림 규칙 | 4xx 과금 여부 미명시(예약 최대액으로 정산) |
 | Wan I2V flash | $0.05 × 요청 초(5 또는 10) | 공식 초 단가, Spike 2회 | 실제 청구가 요청 초 기준인지 R1에서 확인 |
 

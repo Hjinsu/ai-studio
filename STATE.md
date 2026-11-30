@@ -15,6 +15,22 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05-PAID-READINESS · 준비 자료 PREPARED (2026-12-01 KST)
+
+- Claude Code. 문서와 Git 밖 대조 도구만 만들었다.
+- **하지 않은 것**: 제품 코드 변경, 유료 API 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker, 업로드, V2-06 착수
+- **문서**:
+  - [준비 자료](docs/v2/V2-05_PAID_READINESS_PREP.md): Spike 14회 호출별 대조표, 청구 자료 입력 형식, 환율 규칙 검토, 첫 영상 사용자 작업 12단계
+  - [음원 라이브러리 가이드](docs/guides/AUDIO_LIBRARY_GUIDE.md)
+  - [사전 검증 계획](docs/v2/V2-05_PAID_OPERATION_READINESS_PLAN.md): TTS 위험 미승인 반영
+- **대조 도구**: `C:\Users\rlead\AI-Studio-V2-05-Spike\reconcile\` 폴더(Git 밖)
+  - `reconcile.mjs`, `ledger-calls.csv`, 입력 템플릿 2종
+  - 원장 합계 14회, $1.043869, 1,937원을 재현했다.
+  - 가상 입력으로 초과 청구, 누락, 카드 실효 환율 판정을 확인했다.
+- **사용자 결정**: 공식 최대 청구 근거가 없는 Gemini TTS의 위험은 미승인이다. TTS SKU의 `maximumChargeVerified=false`를 유지하므로 실제 영상 제작은 시작되지 않는다.
+- **환율 검토**: 예약과 정산이 같은 등록 환율을 쓰므로, 등록 환율 ≥ 실효 환율(부가세·수수료·결제 시점 변동 포함)이면 3,000원 상한이 보호된다. 코드가 하한을 강제하지 않으므로 운영 규칙(산식 + 2인 대조)으로 보완한다. 코드 보강은 BACKLOG다.
+- **다음**: 사용자의 청구 자료(fal Usage, Gemini Billing, 카드 명세) 제공 → `node reconcile/reconcile.mjs console.csv card.csv` → `docs/reports/V2-05_BILLING_RECONCILIATION.md` 작성. 자료 제공 전에는 추가 유료 실험이 없다.
+
 ### V2-05 / V2-05A · APPROVED · 개발 종료 (2026-12-01 KST)
 
 - **승인 범위**: Fake 기반 구현을 사용자가 최종 승인했다.
