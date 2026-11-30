@@ -15,6 +15,15 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05-PAID-READINESS · Spike 청구 대조(부분)·음원 사전 검증 제안 (2026-12-01 KST)
+
+- [청구 대조 보고서](docs/reports/V2-05_BILLING_RECONCILIATION.md)
+  - fal: 사용자 CSV를 모델별 일자 합계로 대조했다. FLUX와 T2V는 일치, Wan I2V는 2.5초·$0.125로 원장보다 낮다. 합계 $0.634 ≤ 원장 $1.009이고 초과 청구는 없다. 선불 크레딧 $20이며 원화 실효 환율은 미확인이다.
+  - Gemini: 토큰 670/3,837이 원장과 일치한다. 청구액, 귀속, 요청 2회 추가분은 미확인이다.
+- 최대 예약 기준은 완화하지 않았다. TTS `maximumChargeVerified=false`와 세금·수수료 포함 환율 규칙을 유지한다.
+- [음원 사전 검증 제안](docs/v2/V2-05_AUDIO_PRECHECK_PROPOSAL.md)은 PROPOSED이며 제품 코드는 바꾸지 않았다. TTS·IMAGE 발송 전에 라이브러리, 필수 음원, 태그, 무결성, 권리를 검사하고 실패하면 `deferStep`으로 대기하게 하는 안이다. 코드 반영 전에는 SCENES 검수 시 수동으로 대조한다.
+- 하지 않은 것: 유료 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker, 업로드, V2-06 착수. 원본 청구 자료(키 식별자, 계정 이메일 포함)는 Git 밖에 둔다.
+
 ### V2-05-PAID-READINESS · 준비 자료 PREPARED (2026-12-01 KST)
 
 - Claude Code. 문서와 Git 밖 대조 도구만 만들었다.
