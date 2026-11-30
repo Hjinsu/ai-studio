@@ -23,6 +23,8 @@
 | V2-05-COMMON | Codex | IMPLEMENTED | v2/05-common. 계약·V15 구현 및 Worker 계획 채택 회귀 추가. [공통 계획](docs/v2/V2-05_FINAL_COMMON_PLAN.md) |
 | V2-05-ADAPTER / V2-05-PRODUCT | Claude Code | IMPLEMENTED | 제품·어댑터 `e6e4465`, 통합 인계 후 앱 Fake E2E 통과. [제품 보고서](docs/reports/V2-05_PRODUCT_REPORT.md) |
 | V2-05-INTEGRATION / REVIEW | Codex → Claude Code(2026-11-30 인계) / 검수 Codex | IMPLEMENTED · 독립 검수 대기 | 보호 실행기 혼합 렌더와 실제 앱 Fake E2E(요청→MP4, 효과음 HOLD·승인, 복구) 통과. 실제 공급자 인수·별도 세션 독립 검수 남음. [통합 보고서](docs/reports/V2-05_INTEGRATION_REPORT.md) |
+| V2-05-FINAL | Codex | IMPLEMENTED · 독립 최종 확인 및 사용자 승인 대기 | 통합 코드와 전체 회귀, 실제 앱 영어 Fake 요청 1의 사용자 Worker부터 JVM 재기동·최종 MP4까지 확인. [최종 통합 보고서](docs/reports/V2-05_FINAL_INTEGRATION_REPORT.md) |
+
 | V2-05A | Claude Code | IMPLEMENTED · 독립 검수 대기 | IFNOVA 고정 콘텐츠 전략(en-US). `v2/05-content-strategy`. [구현 보고서](docs/reports/V2-05A_CONTENT_STRATEGY_REPORT.md) |
 | V2-05A-FIX | Claude Code | IMPLEMENTED · 재검수 대기 | 검수 A-H01~A-H03·A-M01·A-M02·A-L01 수정. `v2/05a-fix`. [수정 보고서](docs/reports/V2-05A_FIX_REPORT.md) |
 
