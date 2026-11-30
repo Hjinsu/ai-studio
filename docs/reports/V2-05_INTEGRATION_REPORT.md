@@ -24,7 +24,9 @@ Claude 제품 범위의 변경은 Worker CLI 옵션 해석·파일 공개 시점
 - 회사 PC의 기존 V2-04 외부 인수 자산을 공식 인수 절차로 확인했다. `EXTERNAL_ASSETS_SHA256.txt` 39/39 일치. 입력 자산 29개는 인수 자산 루트에서, 산출물 10개는 같은 루트의 `output/`에서 대조했다.
 - 제품 기준선에서 FFmpeg·fixture·font 환경을 지정한 `:backend:test`는 374건, 실패 0, Linux 전용 1건 건너뜀. V2-04 `ProductPipelineFfmpegTest` 2건과 V2-05 `RealComposerFfmpegTest` 4건이 포함됐다. 기존 프런트 lint·타입 검사·106개 테스트·Vite 빌드도 통과했다.
 - 격리 MariaDB 11.8.2를 임시 데이터 디렉터리 및 loopback 3319에서 시작했다. FFmpeg·fixture·font를 지정한 `:backend:integrationTest :backend:bootJar`는 293건 중 292건 통과, 조건부 live edge 1건 건너뜀. 기존 V2-04 `ProductMediaIT` 20건 모두 통과. 이 실행은 최신 Worker 상태와 파일 왕복 테스트 추가 이전의 빌드로 진행됐다. 신규 migration 없음.
-- 첫 제품 브랜치 CI `5cb5d20`은 성공했다. 이후 Worker 통합 커밋의 CI는 별도로 집계한다.
+- 최신 코드에서 `RealComposerFfmpegTest`, `RealBundlesTest`, `UserWorkerFlowTest` 12건 통과. 수정 후 격리 3325에서 `:backend:integrationTest --tests '*PlanningExecutionIT' :backend:bootJar` 47건 중 46건 통과, 조건부 live edge 1건 건너뜀. Worker 경쟁 lease, 파일 왕복·채택, Worker 상태 응답, 계획 조회와 자산 target key를 확인했다.
+- 변경 프런트 lint·타입 검사·테스트 107건·빌드 통과. 최신 OpenAPI lint는 기존 경고 2개와 함께 통과했고 생성 타입 일치 및 Git diff 검사와 Gitleaks를 확인했다.
+- 제품 브랜치 첫 CI `5cb5d20` 성공. `1767464` Linux IT 실패 뒤 Worker 결과 조회 조건 및 동적 장면 OpenAPI 스키마를 보완했다. 코드 검증 기준 `c2633ca`의 원격 결과는 [제품 브랜치 CI](https://github.com/Hjinsu/ai-studio/actions/runs/46373707928)에서 확인한다.
 
 ### 출시 차단 및 후속 검토
 
