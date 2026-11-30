@@ -54,8 +54,8 @@ class MediaFlow {
         this.real = real;
     }
 
-    boolean ready() {
-        return availability.ready();
+    boolean ready(boolean realMedia) {
+        return realMedia ? availability.protectedReady() : availability.ready();
     }
 
     void finishStage(long requestId) {

@@ -126,7 +126,7 @@ class ProductionRequestService {
         String hash = fingerprint(actorId + ":" + channelId + ":" + type
                 + (isDefault ? "" : ":discovery:" + mode.name() + ":" + count)
                 + (real ? ":media:" + RealMediaProfile.PIPELINE : mediaEnabled ? ":media:" + MediaProfile.PIPELINE : ""));
-        boolean mediaReady = real ? realPipelineEnabled && media.ready() : !mediaEnabled || media.ready();
+        boolean mediaReady = real ? realPipelineEnabled && media.protectedReady() : !mediaEnabled || media.ready();
         try {
             return transactions.execute(() -> {
                 ProductionRequestMapper.Request previous = mapper.byKey(key);

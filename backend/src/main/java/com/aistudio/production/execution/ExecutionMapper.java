@@ -90,7 +90,7 @@ interface ExecutionMapper {
                                        AND s.stage = 'SELECT' AND s.status = 'PENDING')
                            AND NOT EXISTS (SELECT 1 FROM production_step s WHERE s.production_request_id = r.id
                                            AND s.status IN ('RUNNING', 'RECOVERY_REQUIRED'))))
-                   OR (#{discovery} AND #{planning} AND #{mediaReady} AND r.pipeline_version = 'v2-media-2'
+                   OR (#{discovery} AND #{planning} AND #{realMediaReady} AND r.pipeline_version = 'v2-media-2'
                        AND EXISTS (SELECT 1 FROM production_media_item p
                                    WHERE p.production_request_id = r.id AND p.kind = 'PROFILE')
                        AND (SELECT COUNT(DISTINCT s.stage) FROM production_step s
@@ -106,7 +106,8 @@ interface ExecutionMapper {
             FOR UPDATE
             """)
     Long nextClaimable(@Param("discovery") boolean discovery, @Param("planning") boolean planning,
-            @Param("mediaReady") boolean mediaReady, @Param("mediaRecovery") boolean mediaRecovery);
+            @Param("mediaReady") boolean mediaReady, @Param("realMediaReady") boolean realMediaReady,
+            @Param("mediaRecovery") boolean mediaRecovery);
 
     /** The wait condition of {@link #nextClaimable}: MANUAL, evaluated, and neither chosen nor selected yet. */
     @Select("""

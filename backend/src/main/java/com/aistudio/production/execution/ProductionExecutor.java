@@ -160,14 +160,15 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
 
     Optional<Lease> claim(String owner) {
         validateOwner(owner);
-        boolean mediaReady = media != null && media.ready();
+        boolean mediaReady = media != null && media.ready(false);
+        boolean realMediaReady = mediaReady || (media != null && media.ready(true));
         return transactions.execute(() -> {
             control.exclusive();
             if (mapper.countValidLeases() >= properties.maxLeases()) {
                 return Optional.<Lease>empty();
             }
-            return claimLocked(mapper.nextClaimable(discovery != null, planning != null, mediaReady, media != null),
-                    owner);
+            return claimLocked(mapper.nextClaimable(discovery != null, planning != null, mediaReady, realMediaReady,
+                    media != null), owner);
         });
     }
 
@@ -369,7 +370,7 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
             park(lease, step, "MEDIA_UNAVAILABLE");
             return false;
         }
-        boolean recoveryOnly = !media.ready() || request.cancelRequested();
+        boolean recoveryOnly = !media.ready(request.realMedia()) || request.cancelRequested();
         // B02: an interrupted local step resumes from its stored result only with media available; until then it
         // waits unchanged instead of spending its last attempt on a recovery-only pass.
         boolean storedResult = recover && step.status() == StepStatus.RUNNING && !MediaFlow.paidStage(step.stage());

@@ -565,7 +565,7 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
     @Override
     public EffectResult executeReal(MediaEffectPort.Item item, ProductionMediaSupplier.Quote quote,
             ProductionMediaSupplier supplier) {
-        if (!realDispatchEnabled || !mediaAvailability.ready()) {
+        if (!realDispatchEnabled || !mediaAvailability.protectedReady()) {
             return recover(item);
         }
         if (quote == null || !quote.validUntil().isAfter(Instant.now()) || quote.maximumAmount().signum() <= 0) {
