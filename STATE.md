@@ -15,6 +15,20 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05-AUDIO-PRECHECK · IMPLEMENTED · 독립 검수 대기 (2026-12-01 KST)
+
+- Claude Code. 브랜치 `v2/05-audio-precheck`(별도 worktree), 기준 `v2/05-final` `f1e33f1`.
+- 문서: [구현 보고서](docs/reports/V2-05_AUDIO_PRECHECK_REPORT.md), **[재개 인수인계](docs/handoffs/V2-05_CLAUDE_RESUME.md)**
+- **변경 내용**: 승인된 최소 수정안. 첫 유료 TTS와 IMAGE 발송 전에 다음을 RENDER와 같은 선택 계약으로 검사한다.
+  - 음원 라이브러리 스키마
+  - 상업 이용·게시·편집 권리
+  - CRITICAL 음원의 존재와 태그 일치
+  - 파일 해시
+- **실패 시**: `deferStep`으로 대기한다. 시도·예약·발송은 0이다. 라이브러리를 보완하면 같은 요청이 재개된다.
+- **유지한 것**: 기존 접수 작업의 조회·정산, RENDER 검증, TTS 프롬프트 사전 검증
+- **추가하지 않은 것**: 새 테이블, migration, OpenAPI. 라이브러리 스키마도 바꾸지 않았다.
+- **다음**: CI 확인 → Codex 독립 검수 → 사용자 승인 후 `v2/05-final` 병합 여부 결정. 테스트 결과는 보고서 §4에 있다.
+
 ### V2-05-PAID-READINESS · Spike 청구 대조(부분)·음원 사전 검증 제안 (2026-12-01 KST)
 
 - [청구 대조 보고서](docs/reports/V2-05_BILLING_RECONCILIATION.md)
