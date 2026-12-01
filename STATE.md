@@ -15,6 +15,17 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05-PAID-POLICY · Claude 최종 독립 검수 · PP-R01~R03 CLOSED · 최종 승인 가능(사용자 승인 대기) (2026-12-01 KST)
+
+- 대상 `v2/05-paid-policy-fix` `cb2837b`(CI 46562969240, 7/7). [독립 검수](docs/reviews/V2-05_PAID_POLICY_FINAL_CLAUDE_REVIEW.md)
+- PP-R01·R02·R03 CLOSED, Wan 길이 계약 충족(5초 이하 → 5초, 5초 초과 10초 이하 → 10초, 정지는 명시 연출만). 출시 차단 결함은 없다.
+- 표적 재실행(격리 MariaDB 3431, 보호 FFmpeg):
+  - 단위 56: `PaidOperationPolicyTest` 18, `SupplierContractTest` 19, `MediaPlannerTest` 7, `RealComposerFfmpegTest` 6, `RealPaidItemsTest` 6
+  - `PlanningExecutionIT` 표적 16
+- migration 변경 0건(`827dfac`·`c58585f`·`v2/05-final` 대비). 기존 APPROVED 기록과 운영 준비 문서를 보존했다.
+- 통합 후보: `review/v2-05-paid-policy-final`. `cb2837b` 위에 검수 문서·STATE·CI 대상만 추가했다. APPROVED 전환은 사용자 최종 승인 후다.
+- 하지 않은 것: 제품 코드 수정, 운영 DB, 유료 호출, 공급자 활성화, 무인 Worker, 업로드, main/integration 병합.
+
 ### V2-05-PAID-POLICY-FIX · IMPLEMENTED · Claude 독립 검수 대기 (2026-12-01 KST)
 
 - PP-R01~03 및 Wan 5.1초 정책을 별도 브랜치 `v2/05-paid-policy-fix`에서 구현했다. 제품 기반 `827dfac`, 검수 `787af3d`. 실제 모델·가격 계약에 결합된 TTS 수용, 신규 발송 전 불변 감사 기록, 실제 편집 구간 움직임 검사 및 5/10초 생성 버킷을 반영했다.

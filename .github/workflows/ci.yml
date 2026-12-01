@@ -3,7 +3,7 @@ name: CI
 
 on:
   push:
-    branches: [main, v2/04-integration, v2/05-common, v2/05-product, v2/05-content-strategy, v2/05-fix, v2/05a-fix, v2/05-final, v2/05-audio-precheck, review/v2-05-audio-final, v2/05-paid-policy, v2/05-paid-policy-fix, v2/integration]
+    branches: [main, v2/04-integration, v2/05-common, v2/05-product, v2/05-content-strategy, v2/05-fix, v2/05a-fix, v2/05-final, v2/05-audio-precheck, review/v2-05-audio-final, v2/05-paid-policy, v2/05-paid-policy-fix, review/v2-05-paid-policy-final, v2/integration]
   pull_request:
 
 permissions:

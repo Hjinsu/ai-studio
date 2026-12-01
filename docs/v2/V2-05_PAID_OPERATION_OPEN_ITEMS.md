@@ -101,3 +101,12 @@
 | B2 (Wan) | 생성 요청 길이를 5·10초로 제한하는 수정을 구현했다(견적·예약·동결·payload 일치, 그 밖의 길이는 예약 전 차단). Wan `maximumChargeVerified` 결정은 사용자에게 남아 있다 |
 | B2 (FLUX) | 변경 없음. 사용자 결정 대기 |
 | 운영 예산 | 3,000원은 운영 예산이며 절대 상한이 아니다(TTS 청구 불확실성). 예약 초과 정산 시 그 요청의 후속 유료 발송이 차단된다 |
+
+## 8. 독립 검수 결과 (2026-12-01)
+
+- 유료 정책 수정 PP-R01~R03이 CLOSED됐다([Claude 최종 독립 검수](../reviews/V2-05_PAID_POLICY_FINAL_CLAUDE_REVIEW.md), 대상 `cb2837b`). 상태는 사용자 최종 승인 대기다.
+- **B1**: Gemini TTS 위험 수용을 운영 설정에 넣을 때 다음이 모두 필요하다.
+  - `maximumChargeRisk*` 4개 값
+  - `maximumChargeRiskContract`(공급자·모델·SKU·가격 버전·가격 만료·범위)
+  - 모델이나 가격 버전이 바뀌면 새 승인이 필요하다.
+- **B2 (Wan)**: 필요 5초 이하 → 5초, 5초 초과 10초 이하 → 10초 생성. 10초 초과는 명시된 정지 연출(1.5초 이내)이 아니면 I2V 대상에서 빠진다. FLUX·Wan `maximumChargeVerified`는 여전히 사용자 결정이다.
