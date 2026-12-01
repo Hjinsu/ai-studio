@@ -52,7 +52,7 @@ class FrozenPromptsTest {
                 ProductionStage.SCRIPT, ProductionStage.SCENES);
         frozen.worker().forEach((stage, prompt) -> {
             assertThat(prompt.intact()).isTrue();
-            assertThat(prompt.version()).isEqualTo("worker-instructions-8+ifnova-strategy-1");
+            assertThat(prompt.version()).isEqualTo("worker-instructions-10+ifnova-strategy-1");
             assertThat(prompt.text()).contains("# IFNOVA — SCIENCE CONTENT MASTER PROMPT v1.0", "# 독립 검수",
                     "# Independent review strategy", "# AI Studio 사용자 실행 Worker 공통 규칙");
         });
@@ -77,9 +77,12 @@ class FrozenPromptsTest {
         }
         var old = withPrompts(profile, new FrozenPrompts(1, WorkerInstructions.OUTPUT_SCHEMA, older,
                 "Old narration style.", "Old narration style. Hook."));
-        var issued = WorkerInstructions.forSession(session(ProductionStage.SCRIPT, old));
-        assertThat(issued.text()).isEqualTo("Instructions as bundled when this request was created: SCRIPT");
-        assertThat(issued.sha256()).isEqualTo(older.get(ProductionStage.SCRIPT).sha256());
+        for (var stage : WorkerInstructions.WORKER_STAGES) {
+            var issued = WorkerInstructions.forSession(session(stage, old));
+            assertThat(issued.version()).isEqualTo(older.get(stage).version());
+            assertThat(issued.text()).isEqualTo(older.get(stage).text());
+            assertThat(issued.sha256()).isEqualTo(older.get(stage).sha256());
+        }
         assertThat(RealItemInputs.narrationStyle(old, false)).isEqualTo("Old narration style.");
         assertThat(RealItemInputs.narrationStyle(old, true)).isEqualTo("Old narration style. Hook.");
         // a channel without a strategy is frozen the same way and never sees strategy text

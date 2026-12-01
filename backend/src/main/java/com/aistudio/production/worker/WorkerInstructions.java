@@ -19,8 +19,8 @@ import com.aistudio.production.contract.RealMediaProfile;
  * profile must equal the bundled pack, so a running request never switches to different prompt text.
  */
 public final class WorkerInstructions {
-    public static final String VERSION = "worker-instructions-7";
-    static final String CREATIVE_VERSION = "worker-instructions-8";
+    public static final String VERSION = "worker-instructions-9";
+    static final String CREATIVE_VERSION = "worker-instructions-10";
 
     public record Instruction(String version, String sha256, String text) {}
 

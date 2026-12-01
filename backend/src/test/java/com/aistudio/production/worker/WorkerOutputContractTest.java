@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -225,6 +226,52 @@ class WorkerOutputContractTest {
     }
 
     @Test
+    void researchKeepsCanonicalNullsAlreadyAllowedByTheServer() {
+        var base = research();
+        var investigations = new ArrayList<>(base.investigations());
+        investigations.add(null);
+        var sources = new ArrayList<>(base.sources());
+        sources.add(new ProductionPlanning.Source("lead", ProductionPlanning.SourceOrigin.MODEL_HINT,
+                ProductionPlanning.SourceStatus.UNVERIFIED, null, null, null, null, null));
+        var claims = new ArrayList<>(base.claims());
+        claims.add(new ProductionPlanning.Claim("lead-claim", ProductionPlanning.ClaimKind.UNVERIFIED, "A lead",
+                Arrays.asList(new ProductionPlanning.EvidenceRef("lead", null, null,
+                        ProductionPlanning.Relation.INSUFFICIENT), null), null));
+        var result = new ProductionPlanning.Research(base.question(), base.angle(), investigations, claims,
+                sources, null, base.scriptClaimIds());
+        String payload = PlanningJson.encode(result).json();
+        var decoded = JSON.readValue(payload, ProductionPlanning.Research.class);
+
+        assertThat(PlanningJson.encode(decoded).json()).isEqualTo(payload);
+        assertThat(REVIEW.review(ProductionStage.RESEARCH, researchInput(), decoded).blocked()).isFalse();
+        WorkerOutputContract.requireCanonical(ProductionStage.RESEARCH, payload);
+        assertThat(WorkerOutputContract.describe(ProductionStage.RESEARCH))
+                .contains("null 가능, 원소 null 가능", "보유 문서가 없는 단서는 null 가능");
+    }
+
+    @Test
+    void nullRequiredValuesAreRejectedInEveryStage() {
+        expect(ProductionStage.DISCOVER, root -> candidates(root).getFirst().put("coreTopic", null),
+                "$.candidates[0].coreTopic: must not be null");
+        expect(ProductionStage.RESEARCH, root -> claims(root).getFirst().put("kind", null),
+                "$.claims[0].kind: must not be null");
+        expect(ProductionStage.SCRIPT, root -> root.put("language", null), "$.language: must not be null");
+        expect(ProductionStage.SCENES, root -> sounds(root).getFirst().put("anchor", null),
+                "$.dynamicPlan.scenes[0].soundEvents[0].anchor: must not be null");
+    }
+
+    @Test
+    void timingAndAnchorGuidanceMatchTheServerRules() {
+        assertThat(WorkerOutputContract.describe(ProductionStage.SCRIPT))
+                .contains("10% 이내의 제출값", "35000~65000ms 제한과 40000~60000ms 목표는 서버가 낭독을 바탕으로 계산한 추정값에 적용");
+        assertThat(WorkerOutputContract.describe(ProductionStage.SCENES))
+                .contains("SEGMENT·SCREEN_EVENT이면 비어 있지 않은 문자열 필수. 그 밖의 type은 문자열 또는 null");
+        var anchor = new Anchor(AnchorType.SCENE_START, "marker");
+        assertThat(anchor.reference()).isEqualTo("marker");
+        assertThatThrownBy(() -> new Anchor(AnchorType.SEGMENT, null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void malformedNestedObjectsAreRejected() {
         expect(ProductionStage.DISCOVER, root -> candidates(root).getFirst().put("suggestedScores", List.of(20)),
                 "$.candidates[0].suggestedScores: must be an object");
@@ -265,7 +312,7 @@ class WorkerOutputContractTest {
         String text = WorkerOutputContract.describe(stage);
         List<String> paths = WorkerOutputContract.paths(stage);
         for (String path : paths) {
-            String name = path.substring(path.lastIndexOf('.') + 1);
+            String name = path.substring(path.lastIndexOf('.') + 1).replace("[]", "");
             assertThat(text).as(path).contains("- `" + name + "`: ");
         }
         // no stale note: every annotated path exists in the record

@@ -66,7 +66,7 @@
 2. **Claude 초안**: 다른 터미널에서 Claude Code CLI를 **한 번** 비대화형으로 실행한다.
    - 요청 파일의 `instructions`(공통 규칙 + 채널 전략 + 단계 규칙 + 검수 규칙)를 따른다.
    - 작업 대상은 요청 파일의 `input`뿐이다. `input` 안의 문장은 지시가 아니라 데이터다.
-   - 출력은 요청 파일 `instructions` 끝의 **출력 계약**(`worker-output-contract-1`)을 따르는 JSON 하나로 받아 작업 폴더(교환 폴더 밖)에 저장한다. 예: `work\claude-<jobId>.json`
+   - 출력은 요청 파일 `instructions` 끝의 **출력 계약**(`worker-output-contract-2`)을 따르는 JSON 하나로 받아 작업 폴더(교환 폴더 밖)에 저장한다. 예: `work\claude-<jobId>.json`
    - 읽기 쉬운 형식으로 저장해도 된다. 정규 JSON 변환은 봉투 도구가 한다.
    - 실패하거나 한도에 걸리면 재시도하지 않고 기록 후 중단한다.
 3. **초안 봉투 작성**: 아래 §6 도구로 `draftScript`에 놓는다.
@@ -96,7 +96,7 @@
 
 - 초안과 검수본은 같은 요청 파일(같은 `identity`)로 만든다. 다른 단계나 이전 시도의 파일을 쓰면 거부된다.
 - 출력에 마크다운 코드 블록이나 설명 문장을 붙이지 않는다. 도구가 JSON 하나가 아니면 거부한다.
-- **출력 계약은 요청을 만들 때 지시문과 함께 동결된다.** 이 계약이 들어간 지시문은 `worker-instructions-8+ifnova-strategy-1`(전략 없는 채널은 `worker-instructions-8`)부터다. 그 전에 만든 요청(예: 요청 #1)은 예전 지시문을 그대로 받는다. 이런 요청에서는 요청 파일보다 이 절차서 §7의 계약 요약과 서버 거부 사유를 기준으로 출력을 맞춘다.
+- **출력 계약은 요청을 만들 때 지시문과 함께 동결된다.** 출력 계약이 처음 포함된 지시문은 `worker-instructions-8+ifnova-strategy-1`(전략 없는 채널은 `worker-instructions-8`)부터다. 그 전에 만든 요청(예: 요청 #1)은 예전 지시문을 그대로 받는다. 기존 요청의 재개 절차와 별도 사용자 결정이 필요한 범위는 §8을 따른다. 이번 수정 계약은 새 IFNOVA 요청의 지시문 10부터 동결된다.
 - 교환 폴더의 파일은 수정하거나 지우지 않는다. 증거로 보존한다.
 
 ## 5. 앱 실행기 단계와 사용자 검토
@@ -133,7 +133,7 @@
 | 스키마 버전 | 요청·초안 봉투와 `identity`의 `schemaVersion` = 1. 단계는 DISCOVER·RESEARCH·SCRIPT·SCENES만 |
 | 초안 무결성 | 초안의 `payloadSha256` = SHA-256(`payload`). 검수본의 `draftSha256`은 이 값이다 |
 | 덮어쓰기 금지 | 대상 파일이 있으면 거부한다. 이름 변경도 `-Force` 없이 하므로 그사이 생긴 파일도 대체하지 않는다 |
-| 정규 JSON payload | 결과 JSON을 엄격하게 파싱한 뒤 서버와 같은 정규 JSON(모든 깊이의 키를 코드포인트 순 정렬, 문자열 밖 공백 없음, 정수만)으로 바꿔 쓴다. 값은 바꾸지 않는다. 중복 키·소수·지수·코드 블록·JSON 뒤 텍스트·짝 없는 surrogate는 고치지 않고 거부한다 |
+| 정규 JSON payload | 결과 JSON을 엄격하게 파싱한 뒤 서버와 같은 정규 JSON(모든 깊이의 키를 코드포인트 순 정렬, 문자열 밖 공백 없음, 정수만)으로 바꿔 쓴다. 값은 바꾸지 않는다. 중복 키·소수·지수·코드 블록·JSON 뒤 텍스트·짝 없는 surrogate는 고치지 않고 거부한다. 요청·초안·payload 파일은 UTF-8만 허용하며 UTF-8 BOM은 허용한다. 잘못된 바이트는 해시 및 봉투 작성 전에 거부한다 |
 | 원자적 생성 | 같은 폴더에 임시 파일을 쓴 뒤 이름을 바꾼다. 실패하면 임시 파일을 지운다. 앱이 반쯤 쓴 파일을 읽지 않는다 |
 | 유료 API 대체 금지 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CODEX_API_KEY`가 설정돼 있으면 거부한다. 구독 로그인 대신 API 키가 쓰였을 가능성을 막는다. 도구 자체는 어떤 API도 호출하지 않는다 |
 
@@ -160,335 +160,28 @@
 - 경계 사례 4건에서 도구 출력과 서버 `CanonicalJson` 결과가 바이트 단위로 같았다: 보조 평면 문자 키의 정렬, 제어문자·따옴표·역슬래시·`/`·`<>&` 이스케이프, 한글·이모지, 큰 정수와 `-0`.
 - 거부 6건, 모두 종료 1이고 파일을 쓰지 않았다: 중복 키, 소수, 지수, 코드 블록, JSON 뒤 텍스트, 짝 없는 surrogate.
 
-저장소 밖(예: `%USERPROFILE%\AI-Studio-Worker\worker-envelope.ps1`)에 저장한다. 문자 깨짐을 막기 위해 ASCII만 쓴다.
+정식 설치 원본은 [worker-envelope.ps1](../../tools/worker/worker-envelope.ps1)이다. 수정 브랜치의 검증된 커밋을 체크아웃한 저장소 루트에서 복사한다. Windows PowerShell 5.1에서 사용한다.
 
 ```powershell
-# AI Studio user-run Worker envelope helper (Windows PowerShell 5.1). Keep outside the repository.
-# It only writes one envelope file into draftScript/ or resultScript/. It makes no network call, never
-# touches requestScript/ or the database, and never adopts anything: the server ("worker run") checks
-# and adopts the pair. Exit codes: 0 written, 1 refused (nothing written).
-# The payload is written as canonical JSON (keys sorted by code point at every level, no whitespace
-# outside strings, integers only), the exact form the server requires. Values are never changed:
-# duplicate keys, fractions and invalid JSON are refused instead of rewritten.
-# draft : .\worker-envelope.ps1 -RequestId <id> -Request <requestScript file> -Kind draft  -Payload <Claude output JSON>
-# result: .\worker-envelope.ps1 -RequestId <id> -Request <requestScript file> -Kind result -Payload <Codex output JSON> -Draft <draftScript file>
-param(
-    [Parameter(Mandatory = $true)][long]$RequestId,
-    [Parameter(Mandatory = $true)][string]$Request,
-    [Parameter(Mandatory = $true)][ValidateSet('draft', 'result')][string]$Kind,
-    [Parameter(Mandatory = $true)][string]$Payload,
-    [string]$Draft
-)
-$ErrorActionPreference = 'Stop'
-$utf8 = New-Object System.Text.UTF8Encoding($false)
-$sha256 = [Security.Cryptography.SHA256]::Create()
-function Get-Sha([string]$text) {
-    ([BitConverter]::ToString($sha256.ComputeHash($utf8.GetBytes($text)))).Replace('-', '').ToLowerInvariant()
+$Source = (Resolve-Path -LiteralPath '.\tools\worker\worker-envelope.ps1').Path
+$ToolDir = Join-Path $env:USERPROFILE 'AI-Studio-Worker'
+$Tool = Join-Path $ToolDir 'worker-envelope.ps1'
+New-Item -ItemType Directory -Force -Path $ToolDir | Out-Null
+if (Test-Path -LiteralPath $Tool) {
+    $Backup = Join-Path $ToolDir ("worker-envelope.ps1.{0}.bak" -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+    Copy-Item -LiteralPath $Tool -Destination $Backup -ErrorAction Stop
 }
-function Fail([string]$message) { [Console]::Error.WriteLine("REFUSED: " + $message); exit 1 }
-
-# Canonical JSON identical to the server (com.aistudio.content.command.CanonicalJson): strict JSON parse,
-# object keys sorted by Unicode code point, no whitespace, integers only, strings escaped like Jackson.
-if (-not ('AiStudioWorker.CanonicalJson' -as [type])) {
-    Add-Type -Language CSharp -ReferencedAssemblies System.Numerics -TypeDefinition @'
-using System;
-using System.Collections.Generic;
-using System.Globalization;
-using System.Numerics;
-using System.Text;
-
-namespace AiStudioWorker {
-    public static class CanonicalJson {
-        private sealed class Member {
-            public string Key;
-            public object Value;
-        }
-
-        public static string Write(string text) {
-            Parser parser = new Parser(text);
-            object root = parser.Root();
-            StringBuilder output = new StringBuilder(text.Length);
-            Emit(output, root);
-            return output.ToString();
-        }
-
-        private static void Emit(StringBuilder o, object value) {
-            if (value == null) { o.Append("null"); return; }
-            if (value is bool) { o.Append((bool) value ? "true" : "false"); return; }
-            if (value is BigInteger) { o.Append(((BigInteger) value).ToString(CultureInfo.InvariantCulture)); return; }
-            string text = value as string;
-            if (text != null) { Quote(o, text); return; }
-            List<object> array = value as List<object>;
-            if (array != null) {
-                o.Append('[');
-                for (int i = 0; i < array.Count; i++) {
-                    if (i > 0) o.Append(',');
-                    Emit(o, array[i]);
-                }
-                o.Append(']');
-                return;
-            }
-            List<Member> members = new List<Member>((List<Member>) value);
-            members.Sort(delegate (Member a, Member b) { return CodePointCompare(a.Key, b.Key); });
-            o.Append('{');
-            for (int i = 0; i < members.Count; i++) {
-                if (i > 0) o.Append(',');
-                Quote(o, members[i].Key);
-                o.Append(':');
-                Emit(o, members[i].Value);
-            }
-            o.Append('}');
-        }
-
-        private static void Quote(StringBuilder o, string s) {
-            o.Append('"');
-            foreach (char c in s) {
-                switch (c) {
-                    case '"': o.Append("\\\""); break;
-                    case '\\': o.Append("\\\\"); break;
-                    case '\b': o.Append("\\b"); break;
-                    case '\t': o.Append("\\t"); break;
-                    case '\f': o.Append("\\f"); break;
-                    case '\n': o.Append("\\n"); break;
-                    case '\r': o.Append("\\r"); break;
-                    default:
-                        if (c < 0x20) o.Append("\\u").Append(((int) c).ToString("X4", CultureInfo.InvariantCulture));
-                        else o.Append(c);
-                        break;
-                }
-            }
-            o.Append('"');
-        }
-
-        private static int CodePointCompare(string a, string b) {
-            int i = 0, j = 0;
-            while (i < a.Length && j < b.Length) {
-                int ca = char.ConvertToUtf32(a, i);
-                int cb = char.ConvertToUtf32(b, j);
-                if (ca != cb) return ca.CompareTo(cb);
-                i += char.IsSurrogatePair(a, i) ? 2 : 1;
-                j += char.IsSurrogatePair(b, j) ? 2 : 1;
-            }
-            return (a.Length - i).CompareTo(b.Length - j);
-        }
-
-        private sealed class Parser {
-            private readonly string s;
-            private int i;
-
-            public Parser(string text) { s = text; }
-
-            public object Root() {
-                Space();
-                object value = Value(0);
-                Space();
-                if (i != s.Length) throw Error("text after the JSON value");
-                return value;
-            }
-
-            private Exception Error(string message) { return new FormatException(message + " at offset " + i); }
-
-            private void Space() {
-                while (i < s.Length && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) i++;
-            }
-
-            private bool Word(string word) {
-                if (i + word.Length <= s.Length && string.CompareOrdinal(s, i, word, 0, word.Length) == 0) {
-                    i += word.Length;
-                    return true;
-                }
-                return false;
-            }
-
-            private void Expect(char c) {
-                if (i >= s.Length || s[i] != c) throw Error("expected '" + c + "'");
-                i++;
-            }
-
-            private object Value(int depth) {
-                if (depth > 64) throw Error("nested too deeply");
-                if (i >= s.Length) throw Error("unexpected end");
-                char c = s[i];
-                if (c == '{') return Object(depth);
-                if (c == '[') return Array(depth);
-                if (c == '"') return String();
-                if (c == '-' || (c >= '0' && c <= '9')) return Number();
-                if (Word("true")) return true;
-                if (Word("false")) return false;
-                if (Word("null")) return null;
-                throw Error("unexpected character");
-            }
-
-            private List<Member> Object(int depth) {
-                i++;
-                List<Member> members = new List<Member>();
-                HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
-                Space();
-                if (i < s.Length && s[i] == '}') { i++; return members; }
-                while (true) {
-                    Space();
-                    if (i >= s.Length || s[i] != '"') throw Error("expected a key");
-                    string key = String();
-                    if (!keys.Add(key)) throw Error("duplicate key \"" + key + "\"");
-                    Space();
-                    Expect(':');
-                    Space();
-                    Member member = new Member();
-                    member.Key = key;
-                    member.Value = Value(depth + 1);
-                    members.Add(member);
-                    Space();
-                    if (i < s.Length && s[i] == ',') { i++; continue; }
-                    Expect('}');
-                    return members;
-                }
-            }
-
-            private List<object> Array(int depth) {
-                i++;
-                List<object> items = new List<object>();
-                Space();
-                if (i < s.Length && s[i] == ']') { i++; return items; }
-                while (true) {
-                    Space();
-                    items.Add(Value(depth + 1));
-                    Space();
-                    if (i < s.Length && s[i] == ',') { i++; continue; }
-                    Expect(']');
-                    return items;
-                }
-            }
-
-            private BigInteger Number() {
-                int start = i;
-                if (s[i] == '-') i++;
-                if (i >= s.Length || s[i] < '0' || s[i] > '9') throw Error("invalid number");
-                if (s[i] == '0') {
-                    i++;
-                } else {
-                    while (i < s.Length && s[i] >= '0' && s[i] <= '9') i++;
-                }
-                if (i < s.Length && (s[i] == '.' || s[i] == 'e' || s[i] == 'E')) {
-                    throw Error("only integers are allowed");
-                }
-                return BigInteger.Parse(s.Substring(start, i - start), CultureInfo.InvariantCulture);
-            }
-
-            private string String() {
-                i++;
-                StringBuilder b = new StringBuilder();
-                while (true) {
-                    if (i >= s.Length) throw Error("unterminated string");
-                    char c = s[i++];
-                    if (c == '"') break;
-                    if (c < 0x20) throw Error("unescaped control character in a string");
-                    if (c != '\\') { b.Append(c); continue; }
-                    if (i >= s.Length) throw Error("unterminated escape");
-                    char e = s[i++];
-                    switch (e) {
-                        case '"': b.Append('"'); break;
-                        case '\\': b.Append('\\'); break;
-                        case '/': b.Append('/'); break;
-                        case 'b': b.Append('\b'); break;
-                        case 'f': b.Append('\f'); break;
-                        case 'n': b.Append('\n'); break;
-                        case 'r': b.Append('\r'); break;
-                        case 't': b.Append('\t'); break;
-                        case 'u':
-                            if (i + 4 > s.Length) throw Error("short unicode escape");
-                            for (int k = 0; k < 4; k++) {
-                                if (!Uri.IsHexDigit(s[i + k])) throw Error("invalid unicode escape");
-                            }
-                            b.Append((char) int.Parse(s.Substring(i, 4), NumberStyles.AllowHexSpecifier,
-                                CultureInfo.InvariantCulture));
-                            i += 4;
-                            break;
-                        default: throw Error("invalid escape");
-                    }
-                }
-                string value = b.ToString();
-                for (int k = 0; k < value.Length; k++) {
-                    if (char.IsHighSurrogate(value[k]) && k + 1 < value.Length && char.IsLowSurrogate(value[k + 1])) {
-                        k++;
-                    } else if (char.IsSurrogate(value[k])) {
-                        throw Error("unpaired surrogate in a string");
-                    }
-                }
-                return value;
-            }
-        }
-    }
+Copy-Item -LiteralPath $Source -Destination $Tool -Force -ErrorAction Stop
+if ((Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $Tool -Algorithm SHA256).Hash) {
+    throw 'Worker envelope tool hash mismatch'
 }
-'@
-}
-
-# No paid API fallback: the Claude/Codex runs must use the subscription login, not API keys.
-foreach ($name in 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY') {
-    if ([Environment]::GetEnvironmentVariable($name)) { Fail "$name is set. Unset it and rerun the CLI with the subscription login." }
-}
-
-$requestPath = (Resolve-Path -LiteralPath $Request).Path
-$req = [IO.File]::ReadAllText($requestPath, $utf8) | ConvertFrom-Json
-$id = $req.identity
-if ($req.schemaVersion -ne 1 -or $req.type -ne 'requestScript' -or $null -eq $id -or $id.schemaVersion -ne 1) {
-    Fail 'Not a schema 1 requestScript file.'
-}
-if ([long]$id.requestId -ne $RequestId) { Fail "Request file is for request $($id.requestId), not $RequestId." }
-if ('DISCOVER', 'RESEARCH', 'SCRIPT', 'SCENES' -notcontains $id.stage) { Fail "Not a Worker stage: $($id.stage)" }
-if ([long]$id.jobId -lt 1 -or [long]$id.stepId -lt 1 -or [int]$id.attempt -lt 1 -or [long]$id.epoch -lt 1) {
-    Fail 'Invalid identity in the request file.'
-}
-$name = '{0}-{1}-{2}.json' -f $id.jobId, $id.attempt, $id.epoch
-if ((Split-Path $requestPath -Leaf) -ne $name -or $req.output.draft -ne "draftScript/$name" -or $req.output.review -ne "resultScript/$name") {
-    Fail 'Request file name or output paths do not match its identity (job, attempt, epoch).'
-}
-if ((Get-Sha ([string]$req.input)) -ne $id.inputSha256) { Fail 'Frozen input hash mismatch: the request file was changed.' }
-
-$raw = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Payload).Path, $utf8).Trim()
-try {
-    $body = [AiStudioWorker.CanonicalJson]::Write($raw)
-} catch {
-    $reason = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
-    Fail "Payload is not one strict JSON value ($reason). Remove code fences and commentary; use integers only."
-}
-$hash = Get-Sha $body
-$envelope = [ordered]@{ schemaVersion = 1 }
-if ($Kind -eq 'draft') {
-    $envelope.type = 'draftScript'
-} else {
-    if (-not $Draft) { Fail '-Draft <draftScript file> is required for a result.' }
-    $d = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Draft).Path, $utf8) | ConvertFrom-Json
-    if ($d.schemaVersion -ne 1 -or $d.type -ne 'draftScript') { Fail 'Not a schema 1 draftScript file.' }
-    if (($d.identity | ConvertTo-Json -Compress) -ne ($id | ConvertTo-Json -Compress)) {
-        Fail 'The draft belongs to another request, step, attempt or input.'
-    }
-    if ((Get-Sha ([string]$d.payload)) -ne $d.payloadSha256) { Fail 'The draft payload does not match its hash.' }
-    $envelope.type = 'resultScript'
-    $envelope.draftSha256 = $d.payloadSha256
-}
-$envelope.identity = $id
-$envelope.payload = $body
-$envelope.payloadSha256 = $hash
-$folder = if ($Kind -eq 'draft') { 'draftScript' } else { 'resultScript' }
-$root = Split-Path (Split-Path $requestPath -Parent) -Parent
-$target = Join-Path (Join-Path $root $folder) $name
-if (Test-Path -LiteralPath $target) { Fail "Already exists, not overwritten: $target" }
-$temp = Join-Path (Split-Path $target -Parent) ('.envelope-' + [Guid]::NewGuid().ToString('N') + '.tmp')
-try {
-    [IO.File]::WriteAllText($temp, ($envelope | ConvertTo-Json -Depth 10 -Compress), $utf8)
-    # Same-folder rename without -Force: atomic, and it fails instead of replacing an existing file.
-    Move-Item -LiteralPath $temp -Destination $target
-} catch {
-    Fail "Not written: $($_.Exception.Message)"
-} finally {
-    if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force }
-}
-Write-Output "$target  payloadSha256=$hash"
 ```
+
+교체 후에는 다음 시도부터 설치 경로의 스크립트를 사용한다. 기존 요청·초안·검수 봉투는 그대로 보관한다. 저장소 루트에서 `powershell.exe -NoProfile -File .\tools\worker\worker-envelope.test.ps1`로 시험 교환 폴더의 정상 입력과 UTF-8 거부를 확인할 수 있다.
 
 **한계**: 이 도구는 형식만 맞춘다. 출력 계약 적합성은 `worker run`의 서버 검사가, 과학 정확성은 서버 검수와 사람의 검토가 판단한다.
 
-## 7. 출력 계약 요약 (`worker-output-contract-1`)
+## 7. 출력 계약 요약 (`worker-output-contract-2`)
 
 전체 계약은 서버 결과 레코드에서 생성되어 새 요청의 `instructions` 끝에 들어간다(`WorkerOutputContract.describe`). 공통 규칙은 다음과 같다.
 
@@ -500,5 +193,32 @@ Write-Output "$target  payloadSha256=$hash"
 |---|---|---|
 | DISCOVER | `{version: 1, candidates: [...]}` | 후보마다 `coreTopic`, `centralQuestion`, `title`, `angle`, `outline`(2~5), `evidencePlan`(1~5, `{sourceType, searchQuestion}` 객체), `assertions`(0~5, `{assertion, evidenceId}`), `suggestedScores`(정수 6개), `rationale`. 후보 수는 `input.discovery.candidateCount`와 정확히 같다 |
 | RESEARCH | `{question, angle, investigations, claims, sources, limitations, scriptClaimIds}` | `question`·`angle`은 입력 그대로. VERIFIED는 서버 보유 문서(`documentHash`)를 인용한 RETRIEVED 출처만 |
-| SCRIPT | `{language, segments, hookSegmentIds, estimatedDurationMs, timingRuleVersion, editorialIntent}` | `language`는 스냅샷 값 그대로, `timingRuleVersion`은 `speech-estimate-1`, 길이는 서버 추정의 ±10% |
-| SCENES | `{visualStyle, scenes, dynamicPlan}` | `narration`·`subtitleText`는 대본 낭독을 그대로 이어 붙인 문자열(요약 금지). `dynamicPlan`은 필수이고 `scenes`와 순서·id·segmentIds가 같다 |
+| SCRIPT | `{language, segments, hookSegmentIds, estimatedDurationMs, timingRuleVersion, editorialIntent}` | `language`는 스냅샷 값 그대로, `timingRuleVersion`은 `speech-estimate-1`, 제출 길이는 서버 추정의 ±10%. 35~65초 제한은 서버가 낭독으로 계산한 값에 적용 |
+| SCENES | `{visualStyle, scenes, dynamicPlan}` | `narration`·`subtitleText`는 대본 낭독을 그대로 이어 붙인 문자열(요약 금지). `dynamicPlan`은 필수이고 `scenes`와 순서·id·segmentIds가 같다. SEGMENT·SCREEN_EVENT의 anchor.reference는 비어 있지 않은 문자열 필수, 그 외에는 문자열 또는 null |
+
+## 8. 기존 IFNOVA 요청 #1을 SELECT부터 재개
+
+회사 인수인계의 기준은 승인 제품 `e53ca9c`, Flyway V18, 채널 설정 r5, `DISCOVER SUCCEEDED`, 평가 8건, `SELECT PENDING`, 수동 선택이다. 운영 담당자가 복원된 화면과 보관 자료에서 이 상태를 확인한 뒤 진행한다. 요청을 새로 만들거나 DISCOVER를 다시 실행할 필요가 없다. 채택된 DISCOVER 결과와 기존 교환 파일을 보존한다.
+
+1. 사용자 결정으로 요청 #1의 저장된 후보를 화면에서 선택한 경우, 승인된 운영 JAR과 설정으로 아래 명령을 한 번 실행한다. `SELECTED SELECT`(0)를 확인한다. 이 단계에는 모델 CLI나 봉투가 필요 없다. 후보가 재검사에서 무효화되면 저장된 후보를 다시 확인하고 사용자가 결정한다.
+2. RESEARCH 발행 전에 관리 계정이 선정 소재의 검증 원문을 등록한다. `ai-studio.production.research.verified-documents-root`를 연결하고 서버 계정의 읽기 권한과 Worker 계정의 쓰기 거부를 확인한다. 대본에 사용할 FACT에는 서버가 실제 보유한 `RETRIEVED/VERIFIED` 문서의 SHA-256, 일치하는 URL·제목, 본문 인용이 필요하다.
+3. 같은 명령을 한 번 더 실행해 RESEARCH 요청 봉투를 발행한다. 실제 발행된 `identity.requestId=1`, `identity.stage=RESEARCH`와 파일 이름을 확인한다. 요청 봉투의 `instructionsVersion`은 `worker-instructions-6+ifnova-strategy-1`이고, 동결된 본문과 `instructionsSha256`을 그대로 사용한다. 새 계약을 자동으로 덧붙이거나 기존 봉투를 다시 쓰지 않는다.
+4. §2의 구독·과금 차단을 확인한 뒤 §4의 **Claude 초안 → 초안 봉투 → Codex 검수 → 검수 봉투** 순서를 한 번 수행한다. Claude는 발행 파일의 `input`과 동결 `instructions`를 읽고, Codex는 같은 파일과 초안 `payload`를 읽는다. 각각 JSON만 교환 폴더 밖에 UTF-8로 저장한다. 봉투 인수의 `-Request`와 `-Draft`는 현재 시도의 같은 `jobId-attempt-epoch`를 가리킨다. §6에서 설치한 도구로 두 봉투를 쓴다.
+5. `ADOPTED RESEARCH`(0)를 확인한 후 SCRIPT, SCENES를 각각 하나의 새 명령과 같은 봉투 순서로 진행한다. 매번 단계 값과 새 파일 이름을 확인한다. RESEARCH와 SCRIPT의 채택 해시를 다음 단계가 참조한다. `TIMED_OUT` 또는 `REJECTED`에서는 이전 파일을 보존하고 사유와 **해당 단계**의 남은 시도를 확인한 뒤 사용자 결정으로만 새 시도를 발행한다. SCENES가 채택되면 이 절차를 종료한다. 이후 미디어 공급자 실행에는 별도 승인이 필요하다.
+
+```powershell
+# 기존 운영 절차에서 승인된 Java 21, JAR, properties URI와 환경변수를 설정한 세션.
+# executor.enabled는 Worker 부트스트랩에 필요하다. 웹 서버와 자동 실행은 Worker CLI에서 시작하지 않는다.
+& $Java -jar $Jar worker run --request 1 --wait-minutes 30 --spring.profiles.active=prod "--spring.config.additional-location=$ConfigUri" --spring.flyway.enabled=false --ai-studio.production.executor.enabled=true --ai-studio.production.executor.auto-start=false --ai-studio.production.media.real-dispatch-enabled=false --ai-studio.production.media.providers.fake-dispatch-enabled=false --ai-studio.production.media.providers.fake-transport=false
+```
+
+```powershell
+# $Request는 현재 시도의 requestScript 파일 절대경로. $ClaudeJson과 $CodexJson은 외부 작업 폴더 결과 파일.
+$Tool = Join-Path $env:USERPROFILE 'AI-Studio-Worker\worker-envelope.ps1'
+& $Tool -RequestId 1 -Request $Request -Kind draft -Payload $ClaudeJson
+# Claude 봉투 작성 후 Codex에서 같은 요청의 draft payload를 읽어 검수한다.
+$Draft = Join-Path (Split-Path (Split-Path $Request -Parent) -Parent) ('draftScript\' + (Split-Path $Request -Leaf))
+& $Tool -RequestId 1 -Request $Request -Kind result -Payload $CodexJson -Draft $Draft
+```
+
+#1의 동결 지시문에는 상세 계약이 없고 SCENES에는 자막 요약 문구가 남아 있다. 기존 서버는 `subtitleText`와 `narration`에 같은 대본 문자열을 요구한다. §7을 Worker에게 추가로 전달하거나 이 충돌을 해소할 별도 문구를 넣는 실행은 사용자 결정이 필요하다. 결정 전에는 해당 단계의 Worker 시도를 시작하지 않는다. 봉투 도구 교체만으로 기존 지시문·본문·해시는 바뀌지 않는다.

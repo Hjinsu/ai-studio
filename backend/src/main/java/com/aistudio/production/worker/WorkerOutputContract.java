@@ -42,7 +42,7 @@ import tools.jackson.databind.json.JsonMapper;
  * Adoption still runs the existing canonical comparison and the semantic validators of each stage afterwards.
  */
 public final class WorkerOutputContract {
-    public static final String VERSION = "worker-output-contract-1";
+    public static final String VERSION = "worker-output-contract-2";
     /** Prefix of every structural rejection; the rest names the JSON path and the problem. */
     public static final String REJECTED = "WORKER_OUTPUT_SCHEMA";
 
@@ -67,18 +67,24 @@ public final class WorkerOutputContract {
 
     private static final String TEXT = "비어 있지 않은 한 줄 문자열(앞뒤 공백·줄바꿈·제어문자 없음)";
 
+    // Explicit nulls kept by the DTO round trip and allowed by the existing stage rules.
+    // Context-dependent requirements still belong to the DTO constructors and stage reviewers.
     private static final Map<ProductionStage, Stage> STAGES = Map.of(
             ProductionStage.DISCOVER, new Stage(ProductionDiscovery.Response.class, DiscoveryRules.MAX_RESPONSE_BYTES,
                     Set.of("candidates[].assertions[].evidenceId"), discoverNotes()),
             ProductionStage.RESEARCH, new Stage(ProductionPlanning.Research.class, ProductionPlanning.MAX_BODY_BYTES,
-                    Set.of("investigations[].requestedEvidence", "investigations[].status",
-                            "claims[].evidenceRefs[].locator", "claims[].uncertainty", "sources[].url",
-                            "sources[].publisher", "sources[].checkedAtUtc", "sources[].documentHash"),
+                    Set.of("investigations", "investigations[]", "investigations[].requestedEvidence",
+                            "investigations[].status", "claims[]", "claims[].evidenceRefs", "claims[].evidenceRefs[]",
+                            "claims[].evidenceRefs[].locator", "claims[].evidenceRefs[].supportingExcerpt",
+                            "claims[].uncertainty", "sources[]", "sources[].url", "sources[].title", "sources[].publisher",
+                            "sources[].checkedAtUtc", "sources[].documentHash", "limitations", "limitations[]",
+                            "scriptClaimIds[]"),
                     researchNotes()),
             ProductionStage.SCRIPT, new Stage(ProductionPlanning.Script.class, ProductionPlanning.MAX_BODY_BYTES,
-                    Set.of(), scriptNotes()),
+                    Set.of("segments[].claimIds", "segments[].claimIds[]", "hookSegmentIds[]", "editorialIntent"),
+                    scriptNotes()),
             ProductionStage.SCENES, new Stage(ProductionPlanning.Scenes.class, ProductionPlanning.MAX_BODY_BYTES,
-                    Set.of("dynamicPlan.scenes[].soundEvents[].anchor.reference",
+                    Set.of("scenes[].transition", "dynamicPlan.scenes[].soundEvents[].anchor.reference",
                             "dynamicPlan.scenes[].soundEvents[].durationMs",
                             "dynamicPlan.scenes[].soundEvents[].suggestedGainDb",
                             "dynamicPlan.scenes[].soundEvents[].mood"),
@@ -110,7 +116,7 @@ public final class WorkerOutputContract {
         } catch (RuntimeException e) {
             throw new Violation("$", "not a single valid JSON value without duplicate keys");
         }
-        check("$", root, contract.type(), false);
+        check("$", "", root, contract.type(), contract.nullable());
         String canonical = CanonicalJson.write(root);
         if (canonical.getBytes(StandardCharsets.UTF_8).length > contract.maxBytes()) {
             throw new Violation("$", "canonical payload exceeds " + contract.maxBytes() + " bytes");
@@ -129,10 +135,10 @@ public final class WorkerOutputContract {
         }
     }
 
-    private static void check(String path, Object value, Type type, boolean nullable) {
+    private static void check(String path, String schemaPath, Object value, Type type, Set<String> nullable) {
         Class<?> raw = raw(type);
         if (value == null) {
-            if (raw.isPrimitive() || !nullable && raw.isRecord()) {
+            if (!nullable.contains(schemaPath)) {
                 throw new Violation(path, "must not be null");
             }
             return;
@@ -163,7 +169,7 @@ public final class WorkerOutputContract {
             }
             Type element = ((ParameterizedType) type).getActualTypeArguments()[0];
             for (int i = 0; i < list.size(); i++) {
-                check(path + "[" + i + "]", list.get(i), element, false);
+                check(path + "[" + i + "]", schemaPath + "[]", list.get(i), element, nullable);
             }
         } else if (raw.isRecord()) {
             if (!(value instanceof Map<?, ?> map)) {
@@ -182,26 +188,15 @@ public final class WorkerOutputContract {
                 if (!map.containsKey(component.getName())) {
                     throw new Violation(child, "missing (every field is required; write null only where allowed)");
                 }
-                if (map.get(component.getName()) == null && !nullableInPayload(component)) {
-                    throw new Violation(child, "must not be null");
-                }
             }
             for (RecordComponent component : components) {
-                check(path + "." + component.getName(), map.get(component.getName()), component.getGenericType(), true);
+                String name = component.getName();
+                String field = schemaPath.isEmpty() ? name : schemaPath + "." + name;
+                check(path + "." + name, field, map.get(name), component.getGenericType(), nullable);
             }
         } else {
             throw new IllegalStateException("Unsupported contract type " + raw);
         }
-    }
-
-    /** Null is a value the canonical encoding keeps; a NON_NULL component would be dropped, so it cannot be null. */
-    private static boolean nullableInPayload(RecordComponent component) {
-        if (component.getType().isPrimitive()) {
-            return false;
-        }
-        // @JsonInclude does not target record components; Java propagates it to the accessor
-        var include = component.getAccessor().getAnnotation(com.fasterxml.jackson.annotation.JsonInclude.class);
-        return include == null || include.value() != com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
     }
 
     /** The output contract text of a stage, issued inside the frozen Worker instructions. */
@@ -214,7 +209,7 @@ public final class WorkerOutputContract {
                 .append("- 서버는 정규 JSON만 받는다. 모든 깊이에서 키를 코드포인트 순으로 정렬하고, 문자열 밖에 공백·줄바꿈을 두지 않는다. ")
                 .append("결과 JSON은 읽기 쉬운 형식으로 저장해도 된다. 봉투는 반드시 정규화 기능이 있는 봉투 도구(worker-envelope.ps1)로 만든다. ")
                 .append("payload를 손으로 봉투에 붙여 넣지 않는다.\n")
-                .append("- 아래 필드는 **모두 필수 키**다. 키를 생략하지 않는다. `null 가능`으로 표시된 필드만 값이 없을 때 `null`을 쓴다.\n")
+                .append("- 아래 필드는 **모두 필수 키**다. 키를 생략하지 않는다. `null 가능`으로 표시된 필드나 배열 원소만 값이 없을 때 `null`을 쓴다.\n")
                 .append("- 아래에 없는 필드는 쓰지 않는다(예: hook, difficulty, notes 같은 필드를 임의로 추가하지 않는다).\n")
                 .append("- 정수는 소수점·따옴표 없이 쓴다. enum은 표시된 값 중 하나를 대문자 그대로 쓴다. 객체 배열에 문자열을 넣지 않는다.\n")
                 .append("- 정규 JSON으로 바꾼 payload는 ").append(contract.maxBytes()).append("바이트 이하다.\n\n")
@@ -244,6 +239,7 @@ public final class WorkerOutputContract {
             Class<?> raw = raw(type);
             if (raw == List.class) {
                 Class<?> element = raw(((ParameterizedType) type).getActualTypeArguments()[0]);
+                paths.add(path + "[]");
                 if (element.isRecord()) {
                     collect(paths, path + "[].", element);
                 }
@@ -261,6 +257,9 @@ public final class WorkerOutputContract {
             boolean nullable = contract.nullable().contains(path);
             text.append(indent).append("- `").append(component.getName()).append("`: ").append(typeName(type))
                     .append(nullable ? ", null 가능" : ", null 금지");
+            if (raw == List.class) {
+                text.append(contract.nullable().contains(path + "[]") ? ", 원소 null 가능" : ", 원소 null 금지");
+            }
             String note = contract.notes().get(path);
             if (note != null) {
                 text.append(". ").append(note);
@@ -366,16 +365,17 @@ public final class WorkerOutputContract {
         n.put("investigations[].question", "비어 있지 않은 문자열. 계획의 searchQuestion을 그대로 쓰면 대응이 확인된다");
         n.put("claims[].id", "비어 있지 않은 고유 ID");
         n.put("claims[].text", "비어 있지 않은 문자열. 숫자·단위는 원문 표기를 유지한다");
-        n.put("claims[].evidenceRefs", "근거가 없으면 빈 배열 `[]`");
+        n.put("claims[].evidenceRefs", "근거가 없으면 권장값은 빈 배열 `[]`");
         n.put("claims[].evidenceRefs[].sourceId", "`sources[].id` 중 하나");
         n.put("claims[].evidenceRefs[].supportingExcerpt",
-                "서버 보유 문서 본문에 그대로 있는 인용문(대소문자·공백 차이만 허용)");
+                "서버 보유 문서를 참조하면 본문에 있는 인용문이 필수(대소문자·공백 차이만 허용). "
+                        + "보유 문서가 없는 단서는 null 가능하며 근거로 인정되지 않는다");
         n.put("claims[].uncertainty", "HYPOTHESIS·SCENARIO이면 필수(전제와 불확실성)");
         n.put("sources[].id", "비어 있지 않은 고유 ID");
         n.put("sources[].origin", "서버 보유 문서를 인용하면 RETRIEVED, 확인하지 못한 단서는 MODEL_HINT. FAKE·FIXTURE는 쓰지 않는다");
         n.put("sources[].status", "VERIFIED는 RETRIEVED이면서 서버 보유 문서(documentHash)와 checkedAtUtc가 있을 때만. 그 밖은 UNVERIFIED");
         n.put("sources[].url", "공개 http(s) 주소. RETRIEVED는 서버 보유 문서의 url과 같아야 한다");
-        n.put("sources[].title", "RETRIEVED는 서버 보유 문서의 title과 같아야 한다");
+        n.put("sources[].title", "RETRIEVED는 서버 보유 문서의 title과 같아야 한다. 미검증 단서는 null 가능");
         n.put("sources[].documentHash", "서버 보유 문서 본문의 SHA-256(소문자 16진수)");
         n.put("scriptClaimIds", "`claims[].id` 중 대본에 쓸 ID. 근거(SUPPORTS)가 있는 FACT가 하나 이상 있어야 하며 UNVERIFIED는 넣지 않는다");
         return n;
@@ -387,10 +387,11 @@ public final class WorkerOutputContract {
         n.put("segments", "1~" + ScriptReview.MAX_SEGMENTS + "개");
         n.put("segments[].id", "비어 있지 않은 고유 ID");
         n.put("segments[].narration", "비어 있지 않은 낭독 문장");
-        n.put("segments[].claimIds", "`input.research.scriptClaimIds`에 있는 ID만. 사실을 말하는 문장에는 필수, 없으면 `[]`");
+        n.put("segments[].claimIds", "`input.research.scriptClaimIds`에 있는 ID만. 사실을 말하는 문장에는 필수, 없으면 권장값은 `[]`");
         n.put("hookSegmentIds", "맨 앞 segment ID부터 순서대로(전체 segment 수보다 적게)");
         n.put("estimatedDurationMs", "서버 추정(" + SpeechTiming.RULE_VERSION + ")과 "
-                + Math.round(ScriptReview.ESTIMATE_TOLERANCE * 100) + "% 이내. 35000~65000이어야 하며 40000~60000을 목표로 한다");
+                + Math.round(ScriptReview.ESTIMATE_TOLERANCE * 100) + "% 이내의 제출값. "
+                + "35000~65000ms 제한과 40000~60000ms 목표는 서버가 낭독을 바탕으로 계산한 추정값에 적용한다");
         n.put("timingRuleVersion", "반드시 \"" + SpeechTiming.RULE_VERSION + "\"");
         n.put("editorialIntent", "이 설명의 차별점과 결말 의도(비우지 않기를 권장)");
         return n;
@@ -421,7 +422,7 @@ public final class WorkerOutputContract {
         n.put("dynamicPlan.scenes[].soundEvents[].id", "비어 있지 않은 문자열");
         n.put("dynamicPlan.scenes[].soundEvents[].subjectAction", "비어 있지 않은 문자열(예: impact, arrival, pop)");
         n.put("dynamicPlan.scenes[].soundEvents[].searchTags", "비어 있지 않은 문자열의 배열");
-        n.put("dynamicPlan.scenes[].soundEvents[].anchor.reference", "type이 SEGMENT·SCREEN_EVENT이면 필수, 그 밖은 null");
+        n.put("dynamicPlan.scenes[].soundEvents[].anchor.reference", "type이 SEGMENT·SCREEN_EVENT이면 비어 있지 않은 문자열 필수. 그 밖의 type은 문자열 또는 null");
         n.put("dynamicPlan.scenes[].soundEvents[].estimatedOffsetMs", "0~60000(참고값)");
         n.put("dynamicPlan.scenes[].soundEvents[].durationMs", "1~60000. SILENCE이면 필수");
         n.put("dynamicPlan.scenes[].soundEvents[].suggestedGainDb", "-60~0");
