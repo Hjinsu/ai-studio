@@ -15,6 +15,12 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05 회사 PC 운영 배포 (2026-12-01 KST)
+
+- 승인 SHA `e53ca9c5fc1f665c9bfd759bcbb699987bde27f5`, CI 46591714558 7/7. 문서 브랜치는 `docs/v2-05-company-ops`다.
+- 신규 백업 이후 운영 DB V18 적용·Flyway validate 16/16 성공. 기존 13개 테이블 체크섬 보존, FK 55개 고아 행 0건. 백엔드 UP, 프런트엔드 HTTP 200, 사용자 관리자 로그인 확인, 제품 음원 로더 155개 성공.
+- 두 서버를 실행 상태로 유지한다. 실제·Fake 발송 및 무인 실행은 꺼져 있다. IFNOVA 저장 설정 차이 및 배포에 사용한 절차는 [운영 배포 기록](docs/reports/V2-05_COMPANY_OPERATIONS_DEPLOYMENT.md)에 남겼다.
+
 ### V2-05-PAID-POLICY · APPROVED · 제품 구현 최종 승인 (2026-12-01 KST)
 
 - **사용자 최종 승인**: PP-R01~R03 및 Wan 길이 계약 제품 구현. PP-R01~R03는 CLOSED를 유지하고, Wan 길이 계약 충족을 기록한다.
