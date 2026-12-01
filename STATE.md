@@ -33,7 +33,8 @@
   - Wan 무음 25% 근거를 기록하되 최대 예약은 유지한다. `generate_audio=false`를 확인했다.
   - 공급자 권리는 별도 확인 항목으로 유지한다. 2027 TTS 단가 변경은 `validUntil`에 반영한다.
   - 근거 보고서는 `v2/05-paid-readiness-review` `aec4255`에 보존돼 있다.
-- **다음**: Codex 재검수(`7b125c7..HEAD`) → 사용자 승인 → `v2/05-final` 병합 여부 결정.
+- **CI**: 코드 커밋 `6b7a7d3`에서 run [46553886893](https://github.com/Hjinsu/ai-studio/actions/runs/46553886893) 7/7 성공.
+- **다음**: Codex 재검수(`7b125c7..`6b7a7d3``) → 사용자 승인 → `v2/05-final` 병합 여부 결정.
 - 하지 않은 것: 유료 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker, 업로드, 병합, migration·OpenAPI 변경.
 
 ### V2-05-AUDIO-PRECHECK · IMPLEMENTED · 독립 검수 대기 (2026-12-01 KST)

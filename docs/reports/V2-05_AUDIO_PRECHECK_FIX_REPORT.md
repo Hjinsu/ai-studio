@@ -115,6 +115,7 @@
 | 통합 | 313건, 실패 0, 건너뜀 1(조건부 live Edge). `PlanningExecutionIT` 66건(신규 3건), `ProductMediaIT` 20/20 |
 | bootJar | 성공 |
 | 프런트 | 변경 없음. CI에서 확인 |
+| CI | 코드 커밋 `6b7a7d3`, run [46553886893](https://github.com/Hjinsu/ai-studio/actions/runs/46553886893) 7/7 성공(Gitleaks, Linux 통합, Edge E2E, OpenAPI 포함) |
 
 ## 6. 남은 사항
 
