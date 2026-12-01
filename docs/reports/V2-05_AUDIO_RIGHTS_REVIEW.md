@@ -104,3 +104,64 @@
 ## 7. 공급자 권리 검토
 
 [공급자 권리 검토 보고서](V2-05_PROVIDER_RIGHTS_REVIEW.md)에 분리했다.
+
+## 8. 추가 검토: 운영 라이브러리 `ifnova-audio-2026-12-ops`의 신규 음원 7개 (2026-12-01)
+
+**대상**: `%USERPROFILE%\AI-Studio-Assets\audio-2026-12-ifnova`(157개)
+
+- §4의 격리 후보 4개와 §5의 청취 대상 6개, 합계 10개를 빼고(`QUARANTINE.json`) 7개를 추가한 구성이다.
+- 기존 150개는 원본 URL·파일명·WAV 해시·태그·범주가 이전 검토본과 같다.
+- `SHA256SUMS.txt` 188개 일치. 신규 7개 WAV의 해시와 크기도 `library.json`과 일치한다.
+
+**검증 방법**(§2와 같음):
+
+1. 게시물 스냅샷과 현재 게시물을 대조했다(라이선스, 업로더).
+2. 현재 배포 원본을 다시 내려받아, `originals/` 사본과 `originalSha256`, zip 멤버 해시와 대조했다. 7/7 일치.
+3. 등록 WAV와 원본의 파형 상관을 확인했다. 7/7, 1.0.
+
+| ID | 범주·태그 | 게시물(업로더, 게시일) | 게시물 라이선스 | 판정 |
+|---|---|---|---|---|
+| `oga-run-cloth` | FOLEY running·footsteps·cloth | [Footsteps Leather, Cloth, Armor](https://opengameart.org/node/6197)(HaelDB, 2011-12-02) | **OGA-BY 3.0** | **격리**: 아래 참조 |
+| `oga-slip-ice` | COMEDY_SFX slip·ice·cartoon | [Various Sound Effects](https://opengameart.org/content/various-sound-effects-0)(Spring Spring, 2024-10-06) | CC0 | 확인 |
+| `oga-fall-1` | FOLEY fall·falling | 같음 | CC0 | 확인 |
+| `oga-boing-2` | COMEDY_SFX boing·spring·cartoon | 같음 | CC0 | 확인 |
+| `oga-fireplace` | SFX fire·crackle·fireplace | [Fireplace Sound loop](https://opengameart.org/content/fireplace-sound-loop)(PagDev, 2021-03-13) | CC0 | 확인(청취 권장) |
+| `oga-room-fridge` | AMBIENCE room·lab·laboratory·appliance·hum | [The Shop](https://opengameart.org/content/the-shop)(LEGIT Audio, 2020-11-01) | CC0(OGA 배포본에 한함) | **청취 전 보류** |
+| `oga-banana-track` | BGM uplifting·upbeat·playful | [Banana Track](https://opengameart.org/content/banana-track)(skrjablin, 2017-05-10) | CC0 | 확인(Content ID 일반 주의) |
+
+**`oga-run-cloth`: 라이선스 오기록 (격리, 필수 정정)**
+
+- 게시물의 라이선스 필드는 스냅샷과 현재 페이지 모두 **OGA-BY 3.0**이다. CC0가 아니다.
+- 그런데 `library.json`은 `rights.license`를 `CC0-1.0`, `attribution`을 `""`, `conditions`를 "CC0; attribution optional"로 기록했다.
+- OGA-BY 3.0은 상업 이용과 편집을 허용하지만 **저작자 표시가 의무**다. 현재 기록대로 쓰면 표시 의무를 지키지 못한다.
+- 앱은 `attribution`을 계보 기록에 남기지만, YouTube 게시 설명에 표시하는 절차는 아직 없다(V2-06 범위).
+- **권고**: 이번 라이브러리에서 격리하고, 새 `libraryId`로 교체한다. 다시 쓰려면 다음이 필요하다.
+  - 라이선스 `OGA-BY-3.0`, 표시 문구(예: "Footsteps by HaelDB (OpenGameArt), OGA-BY 3.0"), 증빙을 정정한다.
+  - 게시 설명에 표시하는 절차를 확정한다.
+- **영향**: 라이브러리에서 `running` 태그 음원이 이것 하나뿐이다. 격리하면 `running` 필수 큐는 `MEDIA_AUDIO_CRITICAL_MISSING`으로 대기한다. 이 상태는 안전하다(발송 0건).
+
+**`oga-room-fridge`: 환경 녹음 (청취 전 보류)**
+
+- 실제 편의점 음료 냉장고 드론 녹음이다. 게시물에 "authentic real-world ambiances"라고 적혀 있다.
+- §5와 Codex의 `QUARANTINE.json` 기준("Environmental recording pending human review")을 똑같이 적용하면, 매장 음악이나 안내 방송이 섞였는지 사람이 들어 보기 전에는 쓰지 않는 것이 일관된다.
+- 같은 소리가 유료 팩("The Shop")에 포함된 판매 음원이다. CC0는 OpenGameArt 배포본에만 적용된다고 게시물에 적혀 있는데, 이번 사본은 OpenGameArt 배포본이다.
+- `lab`·`laboratory`·`room`·`hum` 태그는 이 음원 하나뿐이다. Codex 메모대로 실제 실험실 녹음이 아니므로 연출용 실내 소음으로만 쓴다.
+
+**나머지 5개**:
+
+- **Spring Spring 3개**: 작성자 본인의 "오래된 미완성 프로젝트 조각" 모음이다. 제작 방법은 적혀 있지 않다. 원본 해시 일치와 CC0 게시 외의 추가 근거는 없다.
+  - `oga-boing-2`는 원본(약 0.72초) 뒤에 무음을 붙여 0.8초로 늘렸다. 그런데 `ASSET_METADATA.json`의 `processing`이 비어 있다. 메타데이터 보완을 권고한다(비차단).
+- **`oga-fireplace`**: 장작 연소 루프다. 사람 목소리나 음악이 섞였는지 청취 확인을 권장한다(비차단).
+- **`oga-banana-track`**: 작곡자 본인의 CC0 곡이다. 음악은 Content ID 오등록 위험이 효과음보다 높다(§5-2와 같은 일반 주의). 이 곡은 격리했던 BGM들이 빠지면서 사라졌던 `uplifting` 태그를 다시 채운다.
+
+**결론**: 157개 중 CC0 근거가 확인된 것은 156개다.
+
+- **필수 정정 1건**: `oga-run-cloth` 격리.
+- **청취 전 보류 1건**: `oga-room-fridge`.
+- Content ID 미등록과 제3자 권리는 이전과 같이 미확인이다.
+- 라이브러리 파일은 Codex 산출물이라 수정하지 않았다.
+
+**사용자 결정(2026-12-01)**:
+
+- `oga-run-cloth`와 `oga-room-fridge`를 모두 격리한다. 운영용 음원 예상 수량은 **155개**다.
+- 실제 운영 카탈로그 확정(새 `libraryId`, 해시·권리 기록, 격리 목록)은 Codex가 담당한다.

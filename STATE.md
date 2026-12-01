@@ -21,6 +21,32 @@
 - 기존 V2-05·V2-05A APPROVED를 유지한다. 운영 카탈로그 r2에서 두 음원을 격리해 155개를 검증했다. 기존 카탈로그, 원본 및 증빙을 보존했다.
 - 운영 DB와 Flyway 변경 없음. Scratch 6개는 보존했다. 실제 운영 DB 준비 시 lease와 비용 예약을 재확인한다. 부족한 태그는 확정 SCENES에서 필요할 때 보완한다. [최종 승인 및 카탈로그 검증](docs/reports/V2-05_AUDIO_PRECHECK_APPROVAL_AND_CATALOG_R2.md)
 
+### V2-05-PAID-READINESS · 결정 반영·Worker 도구 계약 검증·문의 채널 확인 (2026-12-01 KST, 회사 PC)
+
+- **음원 사전 검증**: AP-R01~R03 CLOSED(Codex 최종 재검수), 사용자 구현 승인. 최종 통합 검수 SHA `5f00151592347e4a859f5c1f772847ac4d16f8b0`(`review/v2-05-audio-final`). `v2/05-final`·integration 병합은 별도 승인.
+- **음원**: `oga-run-cloth`·`oga-room-fridge` 격리를 결정했다. 운영 예상 155개, 실제 카탈로그 확정은 Codex가 맡는다.
+- **비용**: Gemini `maximumChargeVerified=false`를 유지한다. FLUX·Wan 최대 청구 근거는 [미해결 조건 §6](docs/v2/V2-05_PAID_OPERATION_OPEN_ITEMS.md)에 정리했다.
+  - **발견**: Wan 공식 스키마의 `duration`은 5·10·15초만 허용한다. 그런데 앱은 2~10초 임의 길이를 견적·요청할 수 있다. 수정 승인과 공급자 답변 전에는 Wan 승인을 보류하도록 권고했다. 제품 코드는 바꾸지 않았다.
+- **Worker 도구**([Runbook §6](docs/guides/V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md)): 도구가 다음을 강제한다.
+  - 요청 ID·attempt·job·epoch 일치, 동결 입력 해시, 스키마 1, 초안 무결성, 덮어쓰기 금지, 원자적 생성, API 키 환경변수 거부
+  - 채택 권한은 서버에 그대로 남는다.
+  - 시험: 정상 2건(앱 코드로 해석·계보 검증 통과), 거부 8건(종료 1, 파일 생성 0), 임시 파일 잔존 0
+- **공급자 문의**: 미발송을 유지한다. 공식 채널을 확인했다: Google은 Cloud Billing Support(결제 계정 관리자 권한), fal은 이용약관 §18의 `support@fal.ai`. [문안](docs/v2/V2-05_PROVIDER_INQUIRIES.md)
+- 하지 않은 것: 제품 코드, 전체 회귀, 유료 호출, 외부 문의 발송, DB, 공급자 활성화, 무인 Worker, 업로드.
+
+### V2-05-PAID-READINESS · 신규 음원·문의 문안·미해결 조건·Worker 절차 (2026-12-01 KST, 회사 PC)
+
+- Claude Code. 문서만 작성했다. 제품 코드, 유료 호출, 외부 문의 발송, DB, 공급자 활성화, 무인 Worker, 업로드는 0건이다.
+- **[권리 검토 §8](docs/reports/V2-05_AUDIO_RIGHTS_REVIEW.md)**: `ifnova-audio-2026-12-ops` 157개(150개 유지, 10개 격리, 7개 추가)
+  - 신규 7개의 원본 해시·현재 배포본·파형 대응은 7/7 일치한다.
+  - **`oga-run-cloth`는 OGA-BY 3.0인데 CC0로 오기록됐다** → 격리하고 정정한다(`running` 태그는 이것 하나뿐).
+  - `oga-room-fridge`는 실제 매장 환경 녹음이라 청취 전까지 보류한다.
+  - 나머지 5개는 CC0를 확인했다.
+- **[공급자 문의 문안](docs/v2/V2-05_PROVIDER_INQUIRIES.md)**: Google(Gemini TTS 최대 청구), fal(산출물 상업 이용·YouTube 수익화·과금). 사용자가 직접 발송한다.
+- **[미해결 조건](docs/v2/V2-05_PAID_OPERATION_OPEN_ITEMS.md)**: 차단 조건 B1~B10, 세션 확인 S1~S5. 핵심은 Gemini TTS `maximumChargeVerified=false`(유지).
+- **[첫 IFNOVA Worker 절차](docs/guides/V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md)**: 봉투 작성 PowerShell 도구를 포함한다. 앱의 실제 `WorkerEnvelopes`·`verifyLineage`로 형식 검증을 통과했다.
+- **다음**: 문의 발송과 답변(사용자), 라이브러리 정정·음원 사전 검증 수정 통합(Codex), 이후 B1·B2·B4 결정.
+
 ### V2-05-AUDIO-PRECHECK · 최종 독립 재검수 및 검증 브랜치 통합 (2026-12-01 KST)
 
 - Codex. AP-R01~03 CLOSED. 사용자 지시로 별도 검증 브랜치에만 통합했다. V2-05와 V2-05A APPROVED 상태를 유지한다.
