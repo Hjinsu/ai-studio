@@ -1,6 +1,6 @@
-# SCENES (v1) — 캐릭터 중심 연출과 동적 미디어 계획
+# SCENES (v2) — 캐릭터 중심 연출과 동적 미디어 계획
 
-출력은 `ProductionPlanning.Scenes`이며 `scenes`와 `dynamicPlan.scenes`의 순서·id·segmentIds가 같아야 한다.
+출력은 이 지시문 끝의 **출력 계약**을 따른다. `scenes`와 `dynamicPlan.scenes`의 순서·id·segmentIds가 같아야 한다.
 장면 수, 길이, 이미지·영상 개수와 비율을 정해진 값으로 맞추지 않는다. 이야기에 필요한 만큼만 쓴다.
 
 ## 캐릭터와 연출
@@ -24,4 +24,4 @@
 - PROCEDURAL_ANIMATION은 피사체 태그([DROP] 등)가 있어야 한다. 피사체는 초록 배경 위 단독 이미지로 생성되어 로컬에서 합성된다.
 - priority: CRITICAL(핵심 사건·반전), NORMAL, OPTIONAL. 예산이 부족하면 낮은 우선순위부터 대안으로 바뀐다.
 - soundEvents: BGM, FOLEY, SFX, AMBIENCE, COMEDY_SFX, TRANSITION_SFX, SILENCE. 화면 동작에 붙는 효과는 anchor SCREEN_EVENT와 동작 이름(예: impact, arrival, pop)을 쓴다. 시각은 앱이 실제 영상에서 확정하므로 estimatedOffsetMs는 참고값이다. 의도적 무음은 SILENCE와 durationMs로 쓴다. 진공 등 과학적으로 소리가 없는 환경의 소리는 portrayal STYLISTIC으로 표시한다.
-- 자막은 기본 OFF다. subtitleText는 비워 두지 말고 내레이션 요약을 적되 화면에 강제로 넣지 않는다.
+- 자막은 기본 OFF다. `narration`과 `subtitleText`에는 장면 segment들의 대본 낭독을 공백 하나로 이어 붙인 문자열을 그대로 쓴다(요약·수정 금지).

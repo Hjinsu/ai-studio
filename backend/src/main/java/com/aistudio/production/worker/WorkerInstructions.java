@@ -14,12 +14,13 @@ import com.aistudio.production.contract.RealMediaProfile;
  *
  * <p>Composition order for a channel with a fixed content strategy (V2-05A): common Shorts rules, channel master
  * prompt and the stage's strategies; the channel's creative profile as data; the Worker schema and directing-tag
- * rules; the independent review rules plus the channel review strategy. The strategy pack hash frozen in the request
+ * rules; the independent review rules plus the channel review strategy; last, the exact output contract generated
+ * from the server result records ({@link WorkerOutputContract}). The strategy pack hash frozen in the request
  * profile must equal the bundled pack, so a running request never switches to different prompt text.
  */
 public final class WorkerInstructions {
-    public static final String VERSION = "worker-instructions-5";
-    static final String CREATIVE_VERSION = "worker-instructions-6";
+    public static final String VERSION = "worker-instructions-7";
+    static final String CREATIVE_VERSION = "worker-instructions-8";
 
     public record Instruction(String version, String sha256, String text) {}
 
@@ -43,7 +44,7 @@ public final class WorkerInstructions {
     private WorkerInstructions() {}
 
     public static Instruction forStage(ProductionStage stage) {
-        String text = base(stage) + "\n" + read("review.md");
+        String text = base(stage) + "\n" + read("review.md") + "\n" + WorkerOutputContract.describe(stage);
         return new Instruction(VERSION, CanonicalJson.sha256Hex(text), text);
     }
 
@@ -129,6 +130,7 @@ public final class WorkerInstructions {
         if (pack != null) {
             text.append('\n').append(pack.review());
         }
+        text.append('\n').append(WorkerOutputContract.describe(stage));
         String version = CREATIVE_VERSION + (pack == null ? "" : "+" + pack.version());
         return new Instruction(version, CanonicalJson.sha256Hex(text.toString()), text.toString());
     }

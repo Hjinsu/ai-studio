@@ -27,8 +27,8 @@ import com.aistudio.production.contract.ProductionPlanning.Validation;
  * narration does not use, or a generated image presented as real footage).
  */
 public final class ScenesReview {
-    static final int MAX_SCENES = 20;
-    static final int TOTAL_TOLERANCE_MS = 500;
+    public static final int MAX_SCENES = 20;
+    public static final int TOTAL_TOLERANCE_MS = 500;
     static final int SHORT_SCENE_MS = 1_500;
     private static final Pattern EVIDENCE_LOOK = Pattern.compile(
             "\\b(real|actual|authentic|genuine|unedited)\\s+(photo|photograph|footage|image|recording|video)s?\\b"

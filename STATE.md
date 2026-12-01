@@ -15,6 +15,24 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05-WORKER-OUTPUT-CONTRACT · IMPLEMENTED · Worker 출력 스키마 계약 결함 수정 (2026-12-01 KST)
+
+- **배경**: IFNOVA 요청 #1의 DISCOVER 결과가 서버 스키마 오류로 거부됐다(`version`·`coreTopic`·`assertions` 누락, `evidencePlan` 문자열 배열).
+- **원인**: 지시문에 스키마 이름만 있고 필드 구조가 없었다. "키 순서 자유" 문구는 서버의 정규 JSON 요구와 모순됐고, `subtitleText` "요약" 문구는 서버 검수와 모순됐다.
+- **브랜치**: `v2/05-worker-output-contract`, 기준 `e53ca9c`(운영 배포 기준).
+- **수정**:
+  - `WorkerOutputContract`: 서버 결과 레코드에서 계약 문서를 생성하고, 채택 전에 경로별 구조 검사(`WORKER_OUTPUT_SCHEMA <경로>`)를 한다.
+  - 새 요청의 지시문 끝에 계약을 첨부한다(`worker-instructions-8+ifnova-strategy-1`). 단계 지시문의 모순 문구를 고쳤다.
+  - 봉투 도구가 정규 JSON을 만든다(절차서 §6·§7).
+- **유지**:
+  - 서버 검증(정규 문자열 일치, 기존 검수기, 입력·계보 해시), 결과 DTO, `worker-output-1`, IFNOVA 전략·마스터 프롬프트
+  - 기존 요청의 동결 지시문
+  - migration·OpenAPI 변경 없음
+- **테스트**: worker·discovery·stage 패키지와 `WorkerStageAdoptionContractTest`의 표적 실행에서 163건 성공, 실패 0, 건너뜀 1. PowerShell 5.1 봉투 도구와 서버 `CanonicalJson`의 바이트 일치를 로컬 1회 확인했다.
+- **미배포**: 운영 앱과 요청 #1은 바꾸지 않았다. 설치된 봉투 도구 교체, 배포, 요청 #1 계속 여부는 사용자가 결정한다.
+- **다음**: Codex 독립 검수 → 사용자 승인 → 배포. 첫 제작 전에 RESEARCH용 서버 보유 검증 문서를 준비한다([보고서 §4](docs/reports/V2-05_WORKER_OUTPUT_CONTRACT_FIX_REPORT.md)).
+- 유료 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker 실행, 병합은 하지 않았다.
+
 ### V2-05-PAID-POLICY · APPROVED · 제품 구현 최종 승인 (2026-12-01 KST)
 
 - **사용자 최종 승인**: PP-R01~R03 및 Wan 길이 계약 제품 구현. PP-R01~R03는 CLOSED를 유지하고, Wan 길이 계약 충족을 기록한다.

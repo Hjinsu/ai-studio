@@ -56,7 +56,7 @@ class ContentStrategyPromptTest {
         for (ProductionStage stage : WORKER) {
             var instruction = WorkerInstructions.forProfile(stage, ifnova);
             String text = instruction.text();
-            assertThat(instruction.version()).isEqualTo("worker-instructions-6+ifnova-strategy-1");
+            assertThat(instruction.version()).isEqualTo("worker-instructions-8+ifnova-strategy-1");
             assertThat(count(text, master)).as(stage + " master once").isEqualTo(1);
             assertThat(count(text, rules)).as(stage + " rules once").isEqualTo(1);
             for (String name : all) {
@@ -108,7 +108,7 @@ class ContentStrategyPromptTest {
         }
         assertThat(WorkerInstructions.forProfile(ProductionStage.RESEARCH, plain))
                 .isEqualTo(WorkerInstructions.forStage(ProductionStage.RESEARCH));
-        assertThat(WorkerInstructions.forProfile(ProductionStage.SCRIPT, plain).version()).isEqualTo("worker-instructions-6");
+        assertThat(WorkerInstructions.forProfile(ProductionStage.SCRIPT, plain).version()).isEqualTo("worker-instructions-8");
         assertThat(WorkerInstructions.forProfile(ProductionStage.SCRIPT, null))
                 .isEqualTo(WorkerInstructions.forStage(ProductionStage.SCRIPT));
     }

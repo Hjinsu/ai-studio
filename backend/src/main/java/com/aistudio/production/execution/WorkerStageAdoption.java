@@ -23,6 +23,7 @@ import com.aistudio.production.contract.WorkerExchange;
 import com.aistudio.production.discovery.DiscoveryInputs;
 import com.aistudio.production.discovery.DiscoveryResponseValidator;
 import com.aistudio.production.stage.PlanningReview;
+import com.aistudio.production.worker.WorkerOutputContract;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -56,6 +57,8 @@ public class WorkerStageAdoption {
             throw new IllegalArgumentException("Worker input does not match the issued input");
         }
         return exchanges.adopt(owner, identity.stage(), draft, review, body -> {
+            // Names the first path that breaks the stage contract; the canonical checks below stay unchanged.
+            WorkerOutputContract.requireCanonical(identity.stage(), body);
             boolean eligible = identity.stage() == ProductionStage.DISCOVER
                     ? adoptDiscovery(owner, identity.jobId(), fixedInput, body, review.payloadSha256())
                     : adoptPlanning(owner, identity, fixedInput, body);
