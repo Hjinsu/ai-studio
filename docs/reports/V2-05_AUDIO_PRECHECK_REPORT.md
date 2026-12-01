@@ -2,6 +2,8 @@
 
 **IMPLEMENTED · 독립 검수 대기** · 2026-12-01 KST · 담당 Claude Code
 
+> Codex 독립 검수(`7b125c7`)의 AP-R01~R03을 반영했다. §1의 "동결 item이 있으면 건너뜀"은 "operation이 없는 item의 예약 직전 검사"로 바뀌었다. 최신 동작은 [수정 보고서](V2-05_AUDIO_PRECHECK_FIX_REPORT.md)를 따른다.
+
 | 항목 | 값 |
 |---|---|
 | 브랜치 | `v2/05-audio-precheck`(별도 worktree) |

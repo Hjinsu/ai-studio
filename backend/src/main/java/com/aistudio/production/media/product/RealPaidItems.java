@@ -72,14 +72,30 @@ final class RealPaidItems {
         return new Result(Outcome.BLOCKED, "MEDIA_CANCELLED");
     }
 
+    /**
+     * @param beforeNewDispatch asked once, right before the first item without an operation (the only kind that can
+     *        reserve and reach a supplier) is quoted; a non-null code stops the run there with nothing reserved or
+     *        sent. Items already holding an operation before it are still recovered and settled as usual.
+     */
     Result run(StepOwner owner, List<Item> items, FalQueueSupplier.StartFrames frames,
-            Function<Item, Shaping> shaping, java.util.function.BooleanSupplier cancelled) {
+            Function<Item, Shaping> shaping, java.util.function.BooleanSupplier cancelled,
+            Supplier<String> beforeNewDispatch) {
+        boolean dispatchChecked = false;
         for (Item item : items) {
             if ("APPLIED".equals(item.state())) {
                 continue;
             }
             if (cancelled.getAsBoolean() && item.operationId() == null) {
                 return new Result(Outcome.RETRY, "MEDIA_CANCELLED");
+            }
+            if (item.operationId() == null && !dispatchChecked) {
+                dispatchChecked = true;
+                String blocked = beforeNewDispatch.get();
+                if (blocked != null) {
+                    log.warn("Real media item {} not dispatched: {}", item.id(), blocked);
+                    // Frozen but never reserved or sent: wait for the recovery recheck without a new attempt.
+                    return new Result(Outcome.RECOVERY_REQUIRED, blocked);
+                }
             }
             var key = new MediaEffectPort.Item(owner, item.id());
             AtomicReference<String> failure = new AtomicReference<>();

@@ -4,6 +4,8 @@
 
 AGENTS.md, CLAUDE.md, 프로젝트 스킬 `ai-studio`를 그대로 적용한다. 이 문서만으로 재개할 수 있게 썼다. 대화 기록에 의존하지 않는다.
 
+> **갱신(2026-12-01, 회사 PC)**: 독립 검수 결함 AP-R01~R03을 수정했다. 상태는 IMPLEMENTED · 재검수 대기다. 최신 상태와 다음 작업은 `STATE.md`의 "V2-05-AUDIO-PRECHECK-FIX"와 [수정 보고서](../reports/V2-05_AUDIO_PRECHECK_FIX_REPORT.md)를 따른다. 회사 PC의 외부 자료는 `%USERPROFILE%` 아래에 복원돼 있다. 운영용 음원 라이브러리는 `AI-Studio-Assetsudio-2026-12-company`다.
+
 ## 1. 현재 상태 요약
 
 | 항목 | 상태 |

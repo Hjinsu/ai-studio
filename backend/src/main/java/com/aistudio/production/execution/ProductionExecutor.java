@@ -395,7 +395,8 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
                 problem = media.narrationUnavailable(request.id());
             }
             if (problem == null) {
-                // Required sounds are checked before the first paid TTS and again before paid images and clips.
+                // Required sounds are checked before the first paid TTS and again before paid images and clips, and
+                // once more right before any new dispatch (measured timeline for IMAGE, also after a restart).
                 problem = media.audioUnavailableBeforeFreeze(request.id(), step.stage());
             }
             if (problem != null) {

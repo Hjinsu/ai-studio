@@ -372,6 +372,30 @@ class PlanningExecutionIT {
                 strategy ? Map.of("realMedia", Map.of("contentStrategy", "ifnova")) : null);
     }
 
+    @Autowired com.aistudio.production.media.product.RealMediaWork realMedia;
+
+    /** Holds the request lease with its IMAGE step running (attempt 1), as an IMAGE run does before dispatching. */
+    private MediaStageWork.Context runningImageContext(long request) {
+        long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'IMAGE'",
+                Long.class, request);
+        long epoch = jdbc.queryForObject("SELECT lease_epoch FROM production_request WHERE id = ?", Long.class, request) + 1;
+        jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = 1 WHERE id = ?", step);
+        jdbc.update("UPDATE production_request SET lease_owner = 'image-probe', lease_epoch = ?,"
+                + " lease_until = UTC_TIMESTAMP(6) + INTERVAL 5 MINUTE WHERE id = ?", epoch, request);
+        var stored = profileMapper.find(request);
+        var row = executionMapper.read(request);
+        return new MediaStageWork.Context(new ProductionCostPort.StepOwner(request, step, "image-probe", epoch),
+                row.channelId(), row.contentId(), row.runId(), port.scenesInput(request).snapshot().revisionId(), 1,
+                ProductionStage.IMAGE, stored.json(), stored.hash(), List.of(), () -> false, false);
+    }
+
+    /** Ends the probe lease and returns the IMAGE step to its waiting state without an attempt. */
+    private void releaseImageLease(long request, MediaStageWork.Context context) {
+        assertThat(executionMapper.release(request, "image-probe", context.owner().leaseEpoch())).isEqualTo(1);
+        jdbc.update("UPDATE production_step SET status = 'RETRY_WAIT', attempts = 0 WHERE id = ?",
+                context.owner().stepId());
+    }
+
     private com.aistudio.production.contract.RealMediaProfile profileOf(long request) {
         var stored = profileMapper.find(request);
         assertThat(PlanningJson.matches(stored.json(), stored.hash())).isTrue();
@@ -726,8 +750,92 @@ class PlanningExecutionIT {
                     """, Integer.class, request)).isZero();
             // a frozen and sent narration is only recovered, never held by the current library
             assertThat(media.audioUnavailableBeforeFreeze(request, ProductionStage.TTS)).isNull();
+
+            // right before an IMAGE dispatch the check runs under the running IMAGE lease on the measured narration
+            // timeline (AP-R03): it reads and verifies the TTS alignment, so a damaged alignment is reported too
+            var imageContext = runningImageContext(request);
+            assertThat(realMedia.audioUnavailable(imageContext)).isEqualTo(code);
             writeAudioLibrary(AUDIO_ROOT, true, true);
-            assertThat(media.audioUnavailableBeforeFreeze(request, ProductionStage.IMAGE)).isNull();
+            assertThat(realMedia.audioUnavailable(imageContext)).isNull();
+            // the measured read is lease-bound: a context whose lease is no longer current cannot read the alignment
+            releaseImageLease(request, imageContext);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> realMedia.audioUnavailable(imageContext))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(count(OPERATIONS, request)).isEqualTo(1);
+
+            // the library is fixed again: IMAGE resumes past the sound check
+            writeAudioLibrary(AUDIO_ROOT, true, true);
+            jdbc.update("UPDATE production_step SET retry_at = UTC_TIMESTAMP(6) WHERE production_request_id = ?"
+                    + " AND stage = 'IMAGE'", request);
+            executor.runOnce("media-worker-images");
+            var resumed = stageStep(request, "IMAGE");
+            assertThat(String.valueOf(resumed.get("last_error_code"))).doesNotStartWith("MEDIA_AUDIO_");
+            assertThat(count(OPERATIONS, request)).isEqualTo(1);
+        } finally {
+            onNarrationSend.set(() -> {});
+            writeAudioLibrary(AUDIO_ROOT, true, true);
+            Ports.narrationDuration.remove();
+        }
+    }
+
+    /**
+     * AP-R02: the previous process froze the narration input and stopped before reserving it. On restart the frozen
+     * item is the only kind that can still reach the supplier, so it is checked right before its first dispatch: a
+     * broken library holds it with no new attempt, reservation or send, and the same item is sent once after the fix.
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"missing", "rights", "hash"})
+    void narrationFrozenBeforeARestartIsCheckedBeforeItsFirstDispatch(String fault) throws Exception {
+        long request = plannedForNarration(List.of(criticalImpact()));
+        long step = ((Number) ttsStep(request).get("id")).longValue();
+        // the stopped process: TTS started (attempt 1), froze its narration item, and its lease expired
+        jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = 1, started_at = UTC_TIMESTAMP(6)"
+                + " WHERE id = ?", step);
+        jdbc.update("UPDATE production_request SET status = 'RUNNING' WHERE id = ?", request);
+        var frozen = media.freeze(new ProductionCostPort.StepOwner(request, step, "stopped-worker", 0),
+                ProductionStage.TTS, false, true);
+        assertThat(frozen.items()).hasSize(1).allSatisfy(item -> assertThat(item.operationId()).isNull());
+        int reservations = jdbc.queryForObject("SELECT COUNT(*) FROM budget_reservation", Integer.class);
+        var sends = new AtomicInteger();
+        onNarrationSend.set(sends::incrementAndGet);
+        Ports.narrationDuration.set(42);
+        try {
+            String code = breakAudioLibrary(fault);
+            executor.runOnce("media-worker-restarted");
+            var held = ttsStep(request);
+            assertThat(held.get("status")).isEqualTo("RECOVERY_REQUIRED");
+            assertThat(((Number) held.get("attempts")).intValue()).isEqualTo(1); // the interrupted attempt, kept
+            assertThat(held.get("last_error_code")).isEqualTo(code);
+            assertThat(held.get("retry_at")).isNotNull();
+            assertThat(count(OPERATIONS, request)).isZero();
+            assertThat(count(TTS_ITEMS, request)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_reservation", Integer.class)).isEqualTo(reservations);
+            assertThat(sends).hasValue(0);
+            assertThat(jdbc.queryForObject("SELECT lease_owner FROM production_request WHERE id = ?", String.class,
+                    request)).isNull();
+            // not claimable again before the recheck time
+            assertThat(executor.runOnce("media-worker-early")).isFalse();
+
+            // a second restart while the library is still broken keeps the same hold
+            makeDue(request);
+            executor.runOnce("media-worker-restarted-again");
+            assertThat(ttsStep(request).get("last_error_code")).isEqualTo(code);
+            assertThat(((Number) ttsStep(request).get("attempts")).intValue()).isEqualTo(1);
+            assertThat(count(OPERATIONS, request)).isZero();
+            assertThat(sends).hasValue(0);
+
+            // the library is fixed: the same frozen item is sent once, still on the interrupted attempt
+            writeAudioLibrary(AUDIO_ROOT, true, true);
+            makeDue(request);
+            assertThat(executor.runOnce("media-worker-fixed")).isTrue();
+            var resumed = ttsStep(request);
+            assertThat(resumed.get("status")).isEqualTo("SUCCEEDED");
+            assertThat(((Number) resumed.get("attempts")).intValue()).isEqualTo(1);
+            assertThat(count(OPERATIONS, request)).isEqualTo(1);
+            assertThat(count(TTS_ITEMS, request)).isEqualTo(1);
+            assertThat(sends).hasValue(1);
+            assertThat(jdbc.queryForObject("SELECT operation_id FROM production_media_item WHERE id = ?", Long.class,
+                    frozen.items().getFirst().id())).isNotNull();
         } finally {
             onNarrationSend.set(() -> {});
             writeAudioLibrary(AUDIO_ROOT, true, true);

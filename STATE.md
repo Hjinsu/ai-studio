@@ -15,6 +15,27 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05-AUDIO-PRECHECK-FIX · IMPLEMENTED · 재검수 대기 (2026-12-01 KST, 회사 PC)
+
+- Claude Code. 브랜치 `v2/05-audio-precheck`, 기준 제품 `20b7ca7`, Codex 독립 검수 `7b125c7`(fast-forward로 포함).
+- **[수정 보고서](docs/reports/V2-05_AUDIO_PRECHECK_FIX_REPORT.md)**
+  - AP-R01: 사전 검증이 RENDER의 `CueSheet.resolve`와 채널 분위기 결합(`CueSheet.withChannelMood`)을 그대로 재사용한다. Codex boing 재현 회귀를 추가했다.
+  - AP-R02: operation이 없는 첫 item을 예약하기 직전에 검사한다. 동결 후 재시작한 단계도 신규 비용·발송 0건으로 대기하고, 접수된 item은 계속 조회·정산한다.
+  - AP-R03: IMAGE 발송 직전 검사는 TTS 정렬 실측(장면 길이·구간 범위)으로 RENDER와 같은 타임라인을 쓴다. 현재 계약에서 후보 자격은 길이와 무관하다는 점을 보고서에 함께 적었다.
+- **테스트**: 격리 MariaDB 11.8.2(127.0.0.1:3431), 보호 FFmpeg, `S:\s\apr-20261201-1`. `--rerun-tasks :backend:test :backend:integrationTest :backend:bootJar` 결과:
+  - 단위 403(건너뜀 2), 통합 313(건너뜀 1), 실패 0, bootJar 성공
+  - `PlanningExecutionIT` 66, `ProductMediaIT` 20/20, 보호 FFmpeg 7/7
+  - 발송 직전 검사를 비활성화하자 새 IT 3건이 실패함을 확인한 뒤 원복했다.
+  - 프런트는 변경하지 않았다.
+- **결정 기록**(`DECISIONS.md`):
+  - 집계 단위 청구 대조를 수용하고 `billingReconciled`를 승인 가능으로 기록했다(운영 설정은 미변경).
+  - TTS `maximumChargeVerified=false` 유지, Chirp 3: HD 보류.
+  - Wan 무음 25% 근거를 기록하되 최대 예약은 유지한다. `generate_audio=false`를 확인했다.
+  - 공급자 권리는 별도 확인 항목으로 유지한다. 2027 TTS 단가 변경은 `validUntil`에 반영한다.
+  - 근거 보고서는 `v2/05-paid-readiness-review` `aec4255`에 보존돼 있다.
+- **다음**: Codex 재검수(`7b125c7..HEAD`) → 사용자 승인 → `v2/05-final` 병합 여부 결정.
+- 하지 않은 것: 유료 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker, 업로드, 병합, migration·OpenAPI 변경.
+
 ### V2-05-AUDIO-PRECHECK · IMPLEMENTED · 독립 검수 대기 (2026-12-01 KST)
 
 - Claude Code. 브랜치 `v2/05-audio-precheck`(별도 worktree), 기준 `v2/05-final` `f1e33f1`.

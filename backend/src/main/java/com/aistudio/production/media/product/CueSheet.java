@@ -57,6 +57,21 @@ final class CueSheet {
 
     private CueSheet() {}
 
+    /**
+     * The sound intents RENDER resolves for one scene: the frozen channel music style (BGM) or audio style (every
+     * other category) leads the event's own mood, so a library tie is broken toward the channel's sound. The
+     * pre-dispatch audio check uses this same function, so both rank candidates identically.
+     */
+    static List<SoundEvent> withChannelMood(List<SoundEvent> events, String musicStyle, String audioStyle) {
+        return events.stream().map(event -> {
+            String preferred = event.category() == Category.BGM ? musicStyle : audioStyle;
+            String mood = preferred.replace('_', ' ') + " " + java.util.Objects.toString(event.mood(), "");
+            return new SoundEvent(event.id(), event.category(), event.subjectAction(), mood, event.searchTags(),
+                    event.anchor(), event.estimatedOffsetMs(), event.durationMs(), event.suggestedGainDb(),
+                    event.priority(), event.portrayal());
+        }).toList();
+    }
+
     static Resolution resolve(List<SceneAudio> scenes, Map<String, Integer> userPositions, AudioLibrary library,
             Set<String> recentByChannel) {
         List<Cue> cues = new ArrayList<>();

@@ -67,10 +67,12 @@ class RealPaidItemsTest {
             return new EffectResult(Disposition.RECOVERY_REQUIRED, null);
         }
 
+        EffectResult recovered = new EffectResult(Disposition.RECOVERY_REQUIRED, null);
+
         @Override
         public EffectResult recoverReal(Item item, ProductionMediaSupplier supplier) {
             calls.add("recover:" + item.itemId());
-            return new EffectResult(Disposition.RECOVERY_REQUIRED, null);
+            return recovered;
         }
 
         @Override
@@ -136,7 +138,7 @@ class RealPaidItemsTest {
         port.canonical = input;
         var runner = new RealPaidItems(port, port, registry(sku, http), ProductTestKit.JSON);
         var item = new MediaStageWork.Item(1, 1, input, CanonicalJson.sha256Hex(input), "PENDING", null);
-        var result = runner.run(OWNER, List.of(item), null, this::shaping, () -> false);
+        var result = runner.run(OWNER, List.of(item), null, this::shaping, () -> false, () -> null);
         assertThat(result.outcome()).as(result.code()).isEqualTo(Outcome.APPLIED);
         assertThat(sent).hasSize(1);
         assertThat(port.calls).containsExactly("execute:1");
@@ -155,7 +157,7 @@ class RealPaidItemsTest {
         };
         var runner = new RealPaidItems(port, port, registry(sku, http), ProductTestKit.JSON);
         var item = new MediaStageWork.Item(1, 1, input, CanonicalJson.sha256Hex(input), "PENDING", null);
-        var result = runner.run(OWNER, List.of(item), null, this::shaping, () -> false);
+        var result = runner.run(OWNER, List.of(item), null, this::shaping, () -> false, () -> null);
         assertThat(result.outcome()).isEqualTo(Outcome.BLOCKED);
         assertThat(result.code()).isEqualTo("PROVIDER_BILLING_UNRECONCILED");
         assertThat(port.calls).isEmpty();
@@ -172,9 +174,70 @@ class RealPaidItemsTest {
         var runner = new RealPaidItems(port, port, registry(sku, http), ProductTestKit.JSON);
         var done = new MediaStageWork.Item(1, 1, input, CanonicalJson.sha256Hex(input), "APPLIED", 11L);
         var started = new MediaStageWork.Item(2, 2, input, CanonicalJson.sha256Hex(input), "PROVEN", 12L);
-        var result = runner.run(OWNER, List.of(done, started), null, this::shaping, () -> false);
+        var result = runner.run(OWNER, List.of(done, started), null, this::shaping, () -> false, () -> null);
         assertThat(result.outcome()).isEqualTo(Outcome.RECOVERY_REQUIRED);
         assertThat(port.calls).containsExactly("recover:2");
+    }
+
+    /** AP-R02: an item frozen before a restart but never reserved waits on the sound check; nothing is quoted or sent. */
+    @Test
+    void anUnsentFrozenItemWaitsOnTheDispatchCheckWithoutReservingOrSending() {
+        var sku = tts(true);
+        String input = narrationInput(sku);
+        var port = new Port();
+        var runner = new RealPaidItems(port, port, registry(sku, call -> {
+            throw new AssertionError("must not send");
+        }), ProductTestKit.JSON);
+        var frozen = new MediaStageWork.Item(1, 1, input, CanonicalJson.sha256Hex(input), "PENDING", null);
+        var checks = new java.util.concurrent.atomic.AtomicInteger();
+        var result = runner.run(OWNER, List.of(frozen), null, this::shaping, () -> false, () -> {
+            checks.incrementAndGet();
+            return "MEDIA_AUDIO_INTEGRITY";
+        });
+        assertThat(result.outcome()).isEqualTo(Outcome.RECOVERY_REQUIRED);
+        assertThat(result.code()).isEqualTo("MEDIA_AUDIO_INTEGRITY");
+        assertThat(port.calls).isEmpty(); // no executeReal: no reservation, no permit, no supplier call
+        assertThat(checks).hasValue(1);
+    }
+
+    /**
+     * AP-R02 mixed stage: an accepted item is still recovered and settled; the check stops only the first new
+     * dispatch, and is asked once per run.
+     */
+    @Test
+    void acceptedItemsSettleWhileTheDispatchCheckHoldsOnlyNewItems() {
+        var sku = tts(true);
+        String input = narrationInput(sku);
+        var port = new Port();
+        port.recovered = new EffectResult(Disposition.RECEIPT, new ProductionCostPort.Receipt(12,
+                ProductionCostPort.Outcome.RESULT_ADOPTED, null, null, 1L));
+        var runner = new RealPaidItems(port, port, registry(sku, call -> {
+            throw new AssertionError("must not send");
+        }), ProductTestKit.JSON);
+        var sha = CanonicalJson.sha256Hex(input);
+        var accepted = new MediaStageWork.Item(2, 1, input, sha, "PROVEN", 12L);
+        var unsent = new MediaStageWork.Item(3, 2, input, sha, "PENDING", null);
+        var later = new MediaStageWork.Item(4, 3, input, sha, "PENDING", null);
+        var checks = new java.util.concurrent.atomic.AtomicInteger();
+        var result = runner.run(OWNER, List.of(accepted, unsent, later), null, this::shaping, () -> false, () -> {
+            checks.incrementAndGet();
+            return "MEDIA_AUDIO_CRITICAL_MISSING";
+        });
+        assertThat(result.outcome()).isEqualTo(Outcome.RECOVERY_REQUIRED);
+        assertThat(result.code()).isEqualTo("MEDIA_AUDIO_CRITICAL_MISSING");
+        assertThat(port.calls).containsExactly("recover:2");
+        assertThat(port.applied).containsExactly(12L);
+        assertThat(checks).hasValue(1);
+
+        // only sent items: the check is never asked, so recovery never depends on the current library
+        var onlySent = new Port();
+        var runner2 = new RealPaidItems(onlySent, onlySent, registry(sku, call -> {
+            throw new AssertionError("recovery never submits");
+        }), ProductTestKit.JSON);
+        runner2.run(OWNER, List.of(accepted), null, this::shaping, () -> false, () -> {
+            throw new AssertionError("a sent item is not held by the sound check");
+        });
+        assertThat(onlySent.calls).containsExactly("recover:2");
     }
 
     @Test
@@ -186,7 +249,7 @@ class RealPaidItemsTest {
             throw new AssertionError();
         }), ProductTestKit.JSON);
         var item = new MediaStageWork.Item(1, 1, input, CanonicalJson.sha256Hex(input), "PENDING", null);
-        assertThat(runner.run(OWNER, List.of(item), null, this::shaping, () -> true).outcome()).isEqualTo(Outcome.RETRY);
+        assertThat(runner.run(OWNER, List.of(item), null, this::shaping, () -> true, () -> null).outcome()).isEqualTo(Outcome.RETRY);
         assertThat(port.calls).isEmpty();
     }
 }

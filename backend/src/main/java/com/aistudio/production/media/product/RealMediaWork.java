@@ -81,11 +81,29 @@ public class RealMediaWork {
     }
 
     /**
-     * Why the reviewed scene plan cannot be scored with the configured sound library, or {@code null}. Checked before
-     * a paid stage freezes or sends anything, so a missing or unverifiable sound never follows paid media. A request
-     * without a readable reviewed plan is left to the stage's own checks.
+     * Early sound check before a paid stage starts or freezes anything (no attempt is counted when it fails). It uses
+     * the reviewed plan's scene estimates, because the measured narration timeline can only be read once the stage
+     * holds a running media lease; the decisive check before any supplier dispatch is
+     * {@link #audioUnavailable(MediaStageWork.Context)}. Returns {@code null} when ready.
      */
-    public String audioUnavailable(long requestId) {
+    public String audioUnavailable(long requestId, String profileJson) {
+        return audioProblem(requestId, profileJson, null);
+    }
+
+    /**
+     * Why the reviewed scene plan cannot be scored with the configured sound library, or {@code null}. Asked right
+     * before the first new supplier dispatch of a paid stage (including a stage frozen before a restart), so a missing
+     * or unverifiable sound never follows paid media. It runs RENDER's cue resolution with the frozen channel mood
+     * ({@link AudioReadiness}). For IMAGE (stills and clips) it lays the cues on the measured narration timeline:
+     * the scene lengths and segment ranges of the TTS alignment, read and verified under the current lease, exactly as
+     * RENDER does. A request without a readable reviewed plan is left to the stage's own checks.
+     */
+    public String audioUnavailable(MediaStageWork.Context context) {
+        return audioProblem(context.owner().requestId(), context.profileJson(),
+                context.stage() == ProductionStage.IMAGE ? context : null);
+    }
+
+    private String audioProblem(long requestId, String profileJson, MediaStageWork.Context measuredFrom) {
         var result = planning.accepted(requestId, ProductionStage.SCENES);
         if (result == null || !PlanningJson.matches(result.bodyJson(), result.bodyHash())) {
             return null;
@@ -95,7 +113,27 @@ public class RealMediaWork {
             return null;
         }
         try {
-            return AudioReadiness.problem(scenes.dynamicPlan(), Map.of(), audioLibrary());
+            var profile = json.readValue(profileJson, RealMediaProfile.class);
+            Map<String, Integer> sceneMs = new LinkedHashMap<>();
+            Map<String, int[]> segmentsMs = Map.of();
+            if (measuredFrom != null) {
+                var directions = new LinkedHashMap<String, Direction>();
+                for (var scene : scenes.scenes()) {
+                    directions.put(scene.id(), Direction.parse(scene.direction(), scene.transition()));
+                }
+                var stored = support.inputs(measuredFrom, ProductionStage.TTS, Role.ALIGNMENT, 1).getFirst();
+                var alignment = json.readValue(support.read(measuredFrom, stored), ScriptAlignment.class);
+                for (var measured : measuredScenes(scenes, directions, alignment)) {
+                    sceneMs.put(measured.intent().id(), measured.narrationMs());
+                }
+                segmentsMs = alignment.millis();
+            }
+            // RENDER pairs the reviewed scenes with the plan by position (renderOrVerify)
+            var ordered = scenes.scenes().stream()
+                    .map(scene -> Direction.parse(scene.direction(), scene.transition())).toList();
+            var cues = AudioReadiness.scenes(scenes.dynamicPlan(), ordered,
+                    profile.creativeProfile().musicStyle(), profile.audioStyle(), sceneMs, segmentsMs);
+            return AudioReadiness.problem(cues, audioLibrary());
         } catch (MediaFailure failure) {
             return failure.code();
         }
@@ -141,7 +179,8 @@ public class RealMediaWork {
         var input = json.readValue(context.items().getFirst().inputJson(), ProviderInputs.Narration.class);
         var parts = input.parts().stream().map(part -> Map.entry(part.segmentId(), part.text())).toList();
         var result = paid.run(context.owner(), context.items(), sha -> null,
-                item -> new RealPaidItems.Shaping(parts, 0, null), context.cancelled());
+                item -> new RealPaidItems.Shaping(parts, 0, null), context.cancelled(),
+                () -> audioUnavailable(context));
         if (result.outcome() != MediaStageWork.Outcome.APPLIED || context.cancelled().getAsBoolean()) {
             return result;
         }
@@ -241,13 +280,13 @@ public class RealMediaWork {
         if (plan.selection().status() == MediaPlanner.Status.HOLD) {
             return new MediaStageWork.Result(MediaStageWork.Outcome.HOLD, "MEDIA_PLAN_HOLD");
         }
-        if (context.items().stream().noneMatch(item -> item.operationId() != null)) {
-            audioLibrary();
-        }
+        // The sound library is checked right before the first new dispatch (stills and clips), not here, so a frozen
+        // but unsent stage waits for recovery instead of failing, and sent items are still recovered.
         var current = effectItems(requestId);
         int imageCount = plan.selection().choices().stream().mapToInt(MediaPlanner.Choice::images).sum();
         var stills = paid.run(context.owner(), current.subList(0, imageCount), sha -> null,
-                item -> new RealPaidItems.Shaping(List.of(), 0, null), context.cancelled());
+                item -> new RealPaidItems.Shaping(List.of(), 0, null), context.cancelled(),
+                () -> audioUnavailable(context));
         if (stills.outcome() != MediaStageWork.Outcome.APPLIED || context.cancelled().getAsBoolean()) {
             return stills;
         }
@@ -299,7 +338,7 @@ public class RealMediaWork {
             return new RealPaidItems.Shaping(List.of(), input.durationSeconds() * 1000,
                     () -> MediaTools.open(support.runner(), new Scratch(request, item.id(), context.attemptNo()),
                             context.cancelled()));
-        }, context.cancelled());
+        }, context.cancelled(), () -> audioUnavailable(context));
     }
 
     private List<MediaStageWork.Item> effectItems(long request) {
@@ -441,14 +480,8 @@ public class RealMediaWork {
                     sprite == null ? null : support.read(context, sprite), clip));
             var sceneRanges = new LinkedHashMap<String, int[]>();
             intent.segmentIds().forEach(segment -> sceneRanges.put(segment, ranges.get(segment)));
-            var sounds = intent.soundEvents().stream().map(event -> {
-                String preferredMood = event.category() == com.aistudio.production.contract.DynamicScenePlan.Category.BGM
-                        ? profile.creativeProfile().musicStyle() : profile.audioStyle();
-                String mood = preferredMood.replace('_', ' ') + " " + java.util.Objects.toString(event.mood(), "");
-                return new com.aistudio.production.contract.DynamicScenePlan.SoundEvent(event.id(), event.category(),
-                        event.subjectAction(), mood, event.searchTags(), event.anchor(), event.estimatedOffsetMs(),
-                        event.durationMs(), event.suggestedGainDb(), event.priority(), event.portrayal());
-            }).toList();
+            var sounds = CueSheet.withChannelMood(intent.soundEvents(), profile.creativeProfile().musicStyle(),
+                    profile.audioStyle());
             sceneAudio.add(new CueSheet.SceneAudio(shot, sounds, sceneRanges, probe,
                     (video != null ? video : sprite != null ? sprite : image).identity().sha256()));
             var observed = new RealQc.SceneEvidence(shot.sceneId(), intent.subjectMotionRequired(), shot.kind(), probe);

@@ -70,14 +70,21 @@ class MediaFlow {
     }
 
     /**
-     * Sound-library readiness for a paid stage that has not frozen any paid item yet. Frozen or sent items are only
-     * recovered, so their lookup and settlement never depend on the current library.
+     * Early sound-library check for a paid stage that has not frozen any paid item yet: before the step starts, so a
+     * failure waits without an attempt, with the reviewed plan's scene estimates. It is not the last word: right before
+     * the first item without an operation would be reserved ({@code RealPaidItems.run}) the check runs again under the
+     * running lease, with the measured narration timeline for IMAGE, and also after a restart that left items frozen
+     * but unsent. Items that already hold an operation are only recovered and settled.
      */
     String audioUnavailableBeforeFreeze(long requestId, ProductionStage stage) {
         if (!items.items(requestId, stage).isEmpty()) {
             return null;
         }
-        return real.audioUnavailable(requestId);
+        var profile = profiles.find(requestId);
+        if (profile == null || !PlanningJson.matches(profile.json(), profile.hash())) {
+            return null; // left to the stage's own profile checks
+        }
+        return real.audioUnavailable(requestId, profile.json());
     }
 
     private String supplierModeUnavailable(RealMediaProfile profile) {

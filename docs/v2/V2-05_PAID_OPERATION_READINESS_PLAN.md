@@ -69,9 +69,9 @@
 
 | SKU | 최대액 공식(원통화) | 근거 | 남은 공백 |
 |---|---|---|---|
-| Gemini TTS | (입력 상한 × 입력 단가 + `max_output_tokens` 1,700 × 출력 단가) / 1M. 입력 상한 = 요청 UTF-8 바이트 + 256(토큰 수 ≤ 바이트 수) | `max_output_tokens`를 항상 지정한다. CAPTEST에서 상한 도달 시 `incomplete`와 청구 ≤ 상한을 1회 관측했다 | **공식 문서에 "청구 ≤ max_output_tokens" 보장 문구가 없다.** R1 청구 대조로 관측 근거를 보강한다. **사용자 결정(2026-12-01): 위험 미승인** → `maximumChargeVerified=false` 유지([준비 자료 §3](V2-05_PAID_READINESS_PREP.md)) |
+| Gemini TTS | (입력 상한 × 입력 단가 + `max_output_tokens` 1,700 × 출력 단가) / 1M. 입력 상한 = 요청 UTF-8 바이트 + 256(토큰 수 ≤ 바이트 수) | `max_output_tokens`를 항상 지정한다. CAPTEST에서 상한 도달 시 `incomplete`와 청구 ≤ 상한을 1회 관측했다 | **공식 문서에 "청구 ≤ max_output_tokens" 보장 문구가 없다.** R1 청구 대조로 관측 근거를 보강한다. **사용자 결정(2026-12-01): 위험 미승인** → `maximumChargeVerified=false` 유지([준비 자료 §3](V2-05_PAID_READINESS_PREP.md)). 2026-12-01 공식 문서 재조사(가격·모델·음성 생성·토큰·청구)에서도 보장 문구 없음. 사용량·청구액은 계정 집계로 일치. 글자 단위 대체 SKU(Cloud TTS Chirp 3: HD) 연동은 보류 |
 | FLUX schnell | $0.003 × ceil(가로×세로/1,000,000) | 공식 페이지의 올림 규칙 | 4xx 과금 여부 미명시(예약 최대액으로 정산) |
-| Wan I2V flash | $0.05 × 요청 초(5 또는 10) | 공식 초 단가, Spike 2회 | 실제 청구가 요청 초 기준인지 R1에서 확인 |
+| Wan I2V flash | $0.05 × 요청 초(5 또는 10) | 공식 초 단가, Spike 2회 | 확인(2026-12-01): 무음 영상(`generate_audio=false`)은 정가의 25%로 청구된다([API 탭](https://fal.ai/models/wan/v2.6/image-to-video/flash/api)). Spike 2.5초·$0.125와 일치. 운영 어댑터는 항상 `generate_audio=false`를 보낸다. **최대 예약은 할인 전 정가를 유지**(할인은 승인 가격에 포함되지 않음) |
 
 **환율·세금·수수료 규칙**:
 

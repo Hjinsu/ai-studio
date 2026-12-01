@@ -309,3 +309,23 @@ V10의 `ck_pd_response`는 DISCOVER 응답 존재와 유료 provider_operation �
 - 고정 전략은 제작 언어와 형식을 선언한다(`ifnova` → en-US, SHORTS). 서버가 채널 저장·언어 변경·요청 생성에서 검증한다. 운영 범위는 IFNOVA 한 채널이며 범용 채널·롱폼 경로와 다른 채널 언어는 바꾸지 않는다.
 - Worker 단계별 최종 지시문(원문·버전·SHA-256), 출력 스키마 버전, TTS 스타일은 요청 생성 시 요청 프로필에 동결한다. 이후 배포는 실행 중 요청의 지시문을 바꾸지 않는다. 동결본을 쓸 수 없는 요청은 시도·비용 없이 대기하고 사유를 표시한다.
 - 이미 동결된 미디어 입력과 발송된 operation은 원래 계보로만 복구·정산하며 전략 변경을 이유로 재발송하지 않는다.
+
+## V2-05 음원 사전 검증 결함 수정과 유료 운영 준비 결정 (2026-12-01 KST, 사용자 결정)
+
+**음원 사전 검증(AP-R01~R03)**: Codex 독립 검수(`7b125c7`, [검수](docs/reviews/V2-05_AUDIO_PRECHECK_CODEX_REVIEW.md))를 수용했다.
+
+- 사전 검증은 RENDER의 `CueSheet.resolve`를 그대로 재사용한다. 동결 프로필의 분위기, 범주, 태그, 큐 순서, 중복 금지, 이미 선택된 음원을 모두 RENDER와 같게 쓴다.
+- 승인된 최소안의 "동결 item이 있으면 건너뛴다"를 다음으로 교체한다. **operation이 없는 item(신규 예약·발송이 가능한 유일한 경우)을 예약하기 직전에 검사한다.** operation이 있는 item은 기존 계약대로 조회·정산·UNKNOWN 복구만 한다.
+- IMAGE 발송 직전 검사는 TTS 정렬 실측(장면 길이·구간 범위)으로 RENDER와 같은 타임라인을 만든다. 화면 속 행동 시각은 생성 전에 확정할 수 없으므로, 기존 렌더 후 큐 검수 계약을 유지한다.
+
+**비용·권리**(근거는 `v2/05-paid-readiness-review` `aec4255`의 청구 대조·권리 검토 보고서):
+
+- fal 3개 SKU와 Gemini TTS의 **집계 단위 청구 대조 결과를 수용한다.**
+  - `billingReconciled`는 "집계 단위 청구 대조" 계약을 충족한 이 SKU들에 대해 **승인 가능**으로 기록한다.
+  - 운영 DB와 운영 설정은 바꾸지 않았다. 호출 단위 대조와 세금·수수료는 미확인 범위로 남긴다.
+- Gemini TTS `maximumChargeVerified=false`를 유지한다. 공식 문서에 청구 상한 보장 문구가 없다.
+- Cloud TTS Chirp 3: HD 신규 연동은 **보류**한다.
+- Wan I2V 무음 영상의 25% 과금 근거는 기록한다. 그러나 최대 예약은 요청 초 × 정가 단가로 유지한다.
+  - 운영 어댑터 `FalQueueSupplier`는 `generate_audio=false`를 무조건 보낸다(`SupplierContractTest` 검증).
+- 공급자 산출물의 상업 이용·외부 게시 근거는 별도 권리 확인 항목으로 유지한다. Gemini는 명시적 허용 문구가 없고, fal 약관 §4(a)와 Wan 라이선스명이 미확인이다.
+- Gemini TTS 2027-01-01 단가 2배 인상: 현재 가격 버전의 `validUntil`은 2026-12-31 이전으로 둔다. 2027년 운영에는 새 가격 버전이 필요하다([계획 §3](docs/v2/V2-05_PAID_OPERATION_READINESS_PLAN.md)).
