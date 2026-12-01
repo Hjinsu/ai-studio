@@ -15,6 +15,32 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05-PAID-READINESS · 운영 준비 최종 자료 검증 (2026-12-01 KST, 회사 PC)
+
+- Claude Code. 브랜치 `v2/05-paid-readiness-review`(기준 `v2/05-final` `f1e33f1`)에서 문서만 바꿨다.
+- 음원 사전 검증 브랜치 `v2/05-audio-precheck`는 Codex 독립 검수 중이므로 건드리지 않았다.
+- **[청구 대조 보고서](docs/reports/V2-05_BILLING_RECONCILIATION.md) 2차 갱신**
+  - fal 실효 1,371.6원/USD(카드 13,716원 ÷ 유상 $10). Wan I2V 2.5초 청구는 무음 25% 과금으로 원인을 확인했다.
+  - Gemini 46.8원(Gemini 3.8 Flash TTS, Default Gemini Project)이 사용량과 일치한다(실효 약 1,342원/USD). 추가 2회 요청은 비용 영향이 없다.
+  - 세금·수수료는 미확인이다. 등록 환율 1,851.3원/USD 이상을 유지한다.
+- **Gemini TTS 최대 청구**
+  - "청구 ≤ max_output_tokens"를 보장하는 공식 문구는 없다. `maximumChargeVerified=false`를 유지한다.
+  - 모델 출력 한도 16,384 기준 참고 상한은 약 281원/요청(보장 아님)이다.
+  - 2027-01-01부터 단가가 2배가 된다.
+  - 글자 단위로 청구되는 대체 SKU는 Cloud TTS Chirp 3: HD다(조사만 함).
+- **[음원 독립 권리 검토](docs/reports/V2-05_AUDIO_RIGHTS_REVIEW.md)**
+  - 대상: `audio-2026-12-company` 160개
+  - 원본 해시 160/160, 변환 대응 160/160, 게시물 15/15 CC0를 다시 확인했다.
+  - 격리 후보 4개: Dark Sci-Fi 3개, JRPG 1개.
+  - 제3자 권리와 Content ID는 미확인이다. 환경 녹음 6개는 청취가 필요하다.
+- **[공급자 권리 검토](docs/reports/V2-05_PROVIDER_RIGHTS_REVIEW.md)**: FLUX는 근거 있음. Wan I2V는 배지만 있음. Gemini는 소유권 비주장이고 명시적 허용 문구가 없다.
+- 하지 않은 것: 제품 코드 변경, 유료 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker, 업로드, 병합. 라이브러리 파일(Codex 산출물)은 수정하지 않았다.
+- **다음**: 사용자 결정. 근거는 각 보고서의 "남은 사용자 결정"에 있다.
+  - `billingReconciled` 전환
+  - TTS 위험 처리
+  - 격리 후보 적용
+  - fal 서면 확인
+
 ### V2-05-PAID-READINESS · Spike 청구 대조(부분)·음원 사전 검증 제안 (2026-12-01 KST)
 
 - [청구 대조 보고서](docs/reports/V2-05_BILLING_RECONCILIATION.md)
