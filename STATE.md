@@ -1,6 +1,32 @@
 # 작업 상태
 기준선: v0.1 설계 패키지 + ADR-006~066 승인(2026-11-25). 실제 계정 및 API 미연동.
 현재 상태: T02 DONE (2026-11-25 최종 승인). T03-A6 최종 명세 승인(ChatGPT APPROVE). FD-01~16 유지, T03-B만 FV-01~06을 조건으로 착수 승인. [T02 통합 보고서](docs/reports/T02_REPORT.md), [최종 독립 검토](docs/reviews/T02_FINAL_PATCH_REVIEW.md).
+**2026-12-02 V2-05-IFNOVA-STRATEGY-2 IMPLEMENTED (Claude Code, `feat/v2-05-ifnova-strategy-2`, 기준 `ab5019d`)**
+
+변경 파일:
+- `ContentStrategies.java`: 버전별 팩, 해시로 조회
+- 해시 조회 호출부: `WorkerInstructions.java`, `RealItemInputs.java`, `MediaFlow.java`
+- `content-intelligence/ifnova/` 신규 4개 문서
+- `tools/worker/script-craft-check.ps1`과 그 시험
+- 테스트: `ContentStrategyVersionsTest` 신규, 기존 2개 갱신
+- 문서: `docs/guides/IFNOVA_SCRIPT_CRAFT.md`, `docs/reviews/IFNOVA_YT_SKILL_ADOPTION_REVIEW.md`
+
+테스트:
+- `:backend:test` 457건 실패 0(건너뜀 11: FFmpeg 환경 의존)
+- Worker 패키지 48건 실패 0
+- `script-craft-check.test.ps1` 통과
+
+미검증:
+- 통합 테스트(`:backend:integrationTest`, Docker 필요)는 이 PC에서 실행하지 못함. CI에서 확인한다.
+
+운영 영향 확인:
+- 운영 DB 읽기 전용 확인 결과 요청 #1 프로필의 전략 해시가 v1 고정 해시와 일치하고 프롬프트가 동결되어 있다.
+- 실제 #1 SCRIPT 요청 파일 점검 결과 `NOT_APPLIED`(v1), 지시문 해시는 일치한다. 파일은 변경되지 않았다.
+
+DB migration 없음. 운영 배포·병합 미수행.
+
+다음 작업: 독립 검수 → CI → 배포 승인 → 요청 #2 SCRIPT에서 `script-craft-check` `APPLIED` 확인.
+
 | ID | 상태 | 작업 |
 |---|---|---|
 | T01 | DONE (2026-11-25 승인, 커밋 55e33ec, CI run 45440907314) | 프로젝트 bootstrap, 버전 고정, DB/Flyway, CI, health check |

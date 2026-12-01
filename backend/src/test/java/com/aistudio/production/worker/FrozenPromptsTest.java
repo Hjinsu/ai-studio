@@ -52,7 +52,7 @@ class FrozenPromptsTest {
                 ProductionStage.SCRIPT, ProductionStage.SCENES);
         frozen.worker().forEach((stage, prompt) -> {
             assertThat(prompt.intact()).isTrue();
-            assertThat(prompt.version()).isEqualTo("worker-instructions-10+ifnova-strategy-1");
+            assertThat(prompt.version()).isEqualTo("worker-instructions-10+ifnova-strategy-2");
             assertThat(prompt.text()).contains("# IFNOVA — SCIENCE CONTENT MASTER PROMPT v1.0", "# 독립 검수",
                     "# Independent review strategy", "# AI Studio 사용자 실행 Worker 공통 규칙");
         });
