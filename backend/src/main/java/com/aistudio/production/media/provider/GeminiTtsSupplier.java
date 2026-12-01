@@ -117,15 +117,18 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
     private ProviderResult result(Permit permit, ProviderHttp.Reply reply) {
         String requestId = "gemini-op-" + permit.operationId();
         BigDecimal maximum = permit.quote().maximumAmount();
+        var approval = permit.quote().riskApproval();
+        String riskEvidence = approval == null ? ""
+                : "; maximum charge unverified, user risk accepted (" + approval.decisionRef() + ")";
         if (reply.status() < 200 || reply.status() > 299) {
             // Documented as unbilled, but not yet reconciled with a real bill: settle at the reserved maximum.
-            return failed(requestId, maximum, "http " + reply.status() + "; settled at reserved maximum");
+            return failed(requestId, maximum, "http " + reply.status() + "; settled at reserved maximum" + riskEvidence);
         }
         JsonNode root;
         try {
             root = json.readTree(reply.body());
         } catch (RuntimeException e) {
-            return failed(requestId, maximum, "unparseable reply; settled at reserved maximum");
+            return failed(requestId, maximum, "unparseable reply; settled at reserved maximum" + riskEvidence);
         }
         JsonNode usage = root.path("usage");
         BigDecimal billed = usage.isObject() ? billed(usage) : null;
@@ -142,11 +145,7 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
         String evidence = (http instanceof FakeProviderHttp ? "FAKE transport; " : "")
                 + "usage in=%s out=%s status=%s price=%s; console reconciliation pending".formatted(
                 usage.path("total_input_tokens").asString("?"), usage.path("total_output_tokens").asString("?"),
-                status, sku.priceVersion());
-        if (sku.dispatchesUnderRiskAcceptance()) {
-            // V2-05: the maximum charge is not verified; this send relied on the recorded user risk acceptance.
-            evidence += "; maximum charge unverified, user risk accepted (" + sku.maximumChargeRisk().decisionRef() + ")";
-        }
+                status, permit.quote().priceVersion()) + riskEvidence;
         if (!"completed".equals(status) || audio.size() != 1) {
             // H02: incomplete means truncated narration. It is an executed failure; nothing regenerates it.
             return failed(requestId, amount, evidence + "; " + (audio.size() != 1 ? "audio parts " + audio.size()
@@ -178,9 +177,9 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
         lineage.put("inputTokens", usage.path("total_input_tokens").asLong(-1));
         lineage.put("outputTokens", usage.path("total_output_tokens").asLong(-1));
         lineage.put("mode", http instanceof FakeProviderHttp ? "FAKE" : "REAL");
-        if (sku.dispatchesUnderRiskAcceptance()) {
+        if (approval != null) {
             lineage.put("maximumCharge", "USER_RISK_ACCEPTED");
-            lineage.put("maximumChargeDecisionRef", sku.maximumChargeRisk().decisionRef());
+            lineage.put("maximumChargeDecisionRef", approval.decisionRef());
         }
         var payload = new Payload(Role.SOURCE_AUDIO, "audio/wav", wav.length, json.writeValueAsString(lineage),
                 json.writeValueAsString(sku.rightsRecord(fileSha)), () -> new ByteArrayInputStream(wav));

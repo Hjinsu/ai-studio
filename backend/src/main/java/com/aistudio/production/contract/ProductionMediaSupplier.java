@@ -13,7 +13,18 @@ public interface ProductionMediaSupplier {
     record Capability(String namespace, String sku, Output output, boolean asynchronous,
             boolean cancellationSupported, int maxDurationMs, int maxWidth, int maxHeight) {}
 
-    record Quote(String sku, String priceVersion, String currency, BigDecimal maximumAmount, Instant validUntil) {}
+    record RiskScope(String provider, String model, String sku, String priceVersion, Instant priceValidUntil,
+            String scope) {}
+
+    record RiskApproval(RiskScope contract, String acceptedBy, Instant acceptedAt, Instant acceptedUntil,
+            String decisionRef) {}
+
+    record Quote(String sku, String priceVersion, String currency, BigDecimal maximumAmount, Instant validUntil,
+            RiskApproval riskApproval) {
+        public Quote(String sku, String priceVersion, String currency, BigDecimal maximumAmount, Instant validUntil) {
+            this(sku, priceVersion, currency, maximumAmount, validUntil, null);
+        }
+    }
 
     record RecoveryCharge(String sku, String priceVersion, String currency, BigDecimal maximumAmount) {
         public static RecoveryCharge fromQuote(Quote quote) {

@@ -9,6 +9,8 @@
 | 결정 | [DECISIONS.md](../../DECISIONS.md) "V2-05 Gemini TTS 제한적 청구 위험 수용과 Wan 요청 길이", [유료 운영 계획 §4-1·§5](../v2/V2-05_PAID_OPERATION_READINESS_PLAN.md) |
 | 하지 않은 것 | 새 migration·OpenAPI·테이블·프레임워크·공급자, Chirp 3: HD, 유료 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker, 업로드, main/integration 병합 |
 
+> 이 문서는 `827dfac`의 구현 기록이다. PP-R01~03 수정과 5.1초 정책 확정은 [후속 수정 보고서](V2-05_PAID_POLICY_PP_FIX_REPORT.md)를 따른다.
+
 ## 1. Gemini TTS 제한적 청구 위험 수용
 
 **방식**: 기존 승인 SKU 설정에 **사용자 위험 수용 기록을 별도로 추가**했다. `maximumChargeVerified`는 그대로 `false`다.

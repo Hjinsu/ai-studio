@@ -45,7 +45,7 @@ final class Shots {
                     || stillTailMs < 0 || hitMs < 0) {
                 throw MediaFailure.blocked("MEDIA_SHOT_INVALID", "Shot timing is out of range");
             }
-            if (kind == Kind.CLIP && (clipMs < 1000 || clipMs > 10_000
+            if (kind == Kind.CLIP && (clipMs < 500 || clipMs > 10_000
                     || Math.round(clipMs * slowFactor) + freezeMs + stillTailMs != durationMs)) {
                 throw MediaFailure.blocked("MEDIA_SHOT_INVALID", "Clip timing does not cover the narration");
             }
@@ -226,13 +226,16 @@ final class Shots {
      * mapped. Slow motion stretches timestamps (bounded), freezes hold a frame, and the still tail continues on the
      * start frame with a slow push-in.
      */
+    static String clipSource(Plan plan) {
+        // Normalize the time origin before trimming. The end is exclusive and precedes resampling.
+        return "setpts=PTS-STARTPTS,trim=start=0:end=" + fmt(plan.clipMs() / 1000.0)
+                + ",setpts=PTS-STARTPTS,scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+                + "crop=1080:1920,setsar=1,fps=30,format=yuv420p";
+    }
+
     static String clip(Plan plan) {
         var d = plan.direction();
-        StringBuilder g = new StringBuilder();
-        String normalize = "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,"
-                + "setsar=1,fps=30,format=yuv420p";
-        g.append("[0:v]trim=end=").append(fmt(plan.clipMs() / 1000.0)).append(",setpts=PTS-STARTPTS,")
-                .append(normalize);
+        StringBuilder g = new StringBuilder("[0:v]").append(clipSource(plan));
         if (plan.slowFactor() > 1.0) {
             g.append(",setpts=").append(fmt(plan.slowFactor())).append("*PTS,fps=30");
         }

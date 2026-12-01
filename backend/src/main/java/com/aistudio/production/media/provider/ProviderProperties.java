@@ -21,15 +21,18 @@ public record ProviderProperties(String geminiKeyEnv, String falKeyEnv, List<Sku
             Boolean maximumChargeVerified, Boolean billingReconciled, String rightsLicense, String rightsEvidenceRef,
             String rightsVerifiedBy, Instant rightsVerifiedAt, String rightsConditions, String queueAppPath,
             String maximumChargeRiskAcceptedBy, Instant maximumChargeRiskAcceptedAt,
-            Instant maximumChargeRiskAcceptedUntil, String maximumChargeRiskDecisionRef) {
+            Instant maximumChargeRiskAcceptedUntil, String maximumChargeRiskDecisionRef,
+            com.aistudio.production.contract.ProductionMediaSupplier.RiskScope maximumChargeRiskContract) {
         ApprovedSku approved() {
             ApprovedSku.Rights rights = rightsLicense == null ? null : new ApprovedSku.Rights(rightsLicense,
                     rightsEvidenceRef, rightsVerifiedBy, rightsVerifiedAt, rightsConditions);
             // V2-05: a user risk acceptance is recorded separately; maximumChargeVerified is never derived from it.
             boolean risk = maximumChargeRiskAcceptedBy != null || maximumChargeRiskAcceptedAt != null
-                    || maximumChargeRiskAcceptedUntil != null || maximumChargeRiskDecisionRef != null;
+                    || maximumChargeRiskAcceptedUntil != null || maximumChargeRiskDecisionRef != null
+                    || maximumChargeRiskContract != null;
             ApprovedSku.RiskAcceptance acceptance = risk ? new ApprovedSku.RiskAcceptance(maximumChargeRiskAcceptedBy,
-                    maximumChargeRiskAcceptedAt, maximumChargeRiskAcceptedUntil, maximumChargeRiskDecisionRef) : null;
+                    maximumChargeRiskAcceptedAt, maximumChargeRiskAcceptedUntil, maximumChargeRiskDecisionRef,
+                    maximumChargeRiskContract) : null;
             return new ApprovedSku(Boolean.TRUE.equals(enabled), namespace, sku, output, endpoint, priceVersion,
                     currency, unitPrices == null ? Map.of() : unitPrices, validUntil,
                     Boolean.TRUE.equals(maximumChargeVerified), Boolean.TRUE.equals(billingReconciled), rights,

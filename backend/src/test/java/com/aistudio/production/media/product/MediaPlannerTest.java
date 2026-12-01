@@ -16,7 +16,7 @@ import com.aistudio.production.media.product.MediaPlanner.SceneInput;
 import com.aistudio.production.media.product.MediaPlanner.Status;
 
 class MediaPlannerTest {
-    static final Prices PRICES = new Prices(new BigDecimal("6"), Map.of(5, new BigDecimal("463")), false);
+    static final Prices PRICES = new Prices(new BigDecimal("6"), Map.of(5, new BigDecimal("463"), 10, new BigDecimal("926")), false);
 
     static SceneInput scene(String id, Media media, List<Media> alternatives, boolean motion, Priority priority,
             String direction, int ms) {
@@ -66,20 +66,20 @@ class MediaPlannerTest {
         assertThat(slow.slowFactor()).isEqualTo(1.8);
         assertThat(slow.stillTailMs()).isZero();
         assertThat(plan.choices().get(2).images()).isEqualTo(2);
-        assertThat(plan.totalKrw()).isEqualByComparingTo("962"); // 469 + 6 + 12 + 469 + 6
+        assertThat(plan.totalKrw()).isEqualByComparingTo("1425"); // 469 + 6 + 12 + 932 + 6
     }
 
     @Test
-    void longScenesWithoutSlowMotionUseAShortFreezeThenAStillTail() {
+    void onlyExplicitFreezeCanExtendMotionPastTenSeconds() {
         var plan = MediaPlanner.plan(List.of(
-                scene("s1", Media.IMAGE_TO_VIDEO, List.of(), true, Priority.CRITICAL, "", 6_200),
+                scene("s1", Media.IMAGE_TO_VIDEO, List.of(), true, Priority.CRITICAL, "[FREEZE_END]", 11_200),
                 scene("s2", Media.IMAGE_TO_VIDEO, List.of(), true, Priority.CRITICAL, "", 9_000),
                 scene("s3", Media.IMAGE, List.of(), false, Priority.NORMAL, "", 30_000)), PRICES, new BigDecimal("3000"));
         assertThat(plan.status()).isEqualTo(Status.READY);
         assertThat(plan.choices().get(0).freezeMs()).isEqualTo(1_200);
         assertThat(plan.choices().get(0).stillTailMs()).isZero();
-        assertThat(plan.choices().get(1).freezeMs()).isEqualTo(1_500);
-        assertThat(plan.choices().get(1).stillTailMs()).isEqualTo(2_500);
+        assertThat(plan.choices().get(1).freezeMs()).isZero();
+        assertThat(plan.choices().get(1).stillTailMs()).isZero();
     }
 
     @Test
@@ -93,7 +93,7 @@ class MediaPlannerTest {
         var plan = MediaPlanner.plan(scenes, PRICES, new BigDecimal("1000"));
         assertThat(plan.status()).isEqualTo(Status.READY);
         assertThat(plan.choices()).extracting(MediaPlanner.Choice::media).containsExactly(Media.IMAGE_TO_VIDEO,
-                Media.PROCEDURAL_ANIMATION, Media.IMAGE, Media.IMAGE_TO_VIDEO);
+                Media.PROCEDURAL_ANIMATION, Media.IMAGE, Media.IMAGE);
         assertThat(plan.choices().get(1).downgraded()).isTrue();
         assertThat(plan.choices().get(1).subjectMotion()).isTrue();
         assertThat(plan.choices().get(2).downgraded()).isTrue();
@@ -107,7 +107,7 @@ class MediaPlannerTest {
                 scene("rest", Media.IMAGE, List.of(), false, Priority.NORMAL, "", 25_000));
         var unsatisfied = MediaPlanner.plan(motion, PRICES, new BigDecimal("100"));
         assertThat(unsatisfied.status()).isEqualTo(Status.HOLD);
-        assertThat(unsatisfied.reasons()).containsExactly("BUDGET_NO_FIT");
+        assertThat(unsatisfied.reasons()).containsExactly("MOTION_UNSATISFIABLE:hook");
 
         var t2vOnly = List.of(scene("hook", Media.TEXT_TO_VIDEO, List.of(), true, Priority.CRITICAL, "[PUSH_IN]", 20_000),
                 scene("rest", Media.IMAGE, List.of(), false, Priority.NORMAL, "", 25_000));
@@ -124,18 +124,18 @@ class MediaPlannerTest {
 
     /**
      * Wan accepts 5 and 10 second clips only. The generated (quoted, reserved, requested) length is the smallest
-     * accepted clip that covers the scene with the existing short-freeze rule; the edited length follows the scene.
+     * accepted clip covering required motion; the edited length follows the scene.
      */
     @Test
     void generatedClipLengthIsAnAcceptedSupplierValueAndTheEditFollowsTheScene() {
         var prices = new Prices(new BigDecimal("6"), Map.of(5, new BigDecimal("463"), 10, new BigDecimal("926")), false);
-        int[] scenes = {2_300, 5_000, 5_100, 7_000, 10_000, 12_000};
+        int[] scenes = {2_300, 5_000, 5_100, 7_000, 10_000, 11_200};
         // {generated seconds, edited clip ms, freeze ms, still tail ms}
-        int[][] expected = {{5, 2_300, 0, 0}, {5, 5_000, 0, 0}, {5, 5_000, 100, 0}, {10, 7_000, 0, 0},
-                {10, 10_000, 0, 0}, {10, 10_000, 1_500, 500}};
+        int[][] expected = {{5, 2_300, 0, 0}, {5, 5_000, 0, 0}, {10, 5_100, 0, 0}, {10, 7_000, 0, 0},
+                {10, 10_000, 0, 0}, {10, 10_000, 1_200, 0}};
         var inputs = new java.util.ArrayList<SceneInput>();
         for (int i = 0; i < scenes.length; i++) {
-            inputs.add(scene("s" + i, Media.IMAGE_TO_VIDEO, List.of(), true, Priority.CRITICAL, "", scenes[i]));
+            inputs.add(scene("s" + i, Media.IMAGE_TO_VIDEO, List.of(), true, Priority.CRITICAL, i == 5 ? "[FREEZE_END]" : "", scenes[i]));
         }
         var plan = MediaPlanner.plan(inputs, prices, new BigDecimal("100000"));
         assertThat(plan.status()).isEqualTo(Status.READY);
@@ -151,15 +151,15 @@ class MediaPlannerTest {
         // the edited timeline is valid for every scene (clip + freeze + still tail = narration)
         var shots = Shots.timeline(plan.choices(), java.util.Collections.nCopies(scenes.length,
                 Direction.parse("", null)));
-        assertThat(shots).extracting(Shots.Plan::durationMs).containsExactly(2_300, 5_000, 5_100, 7_000, 10_000, 12_000);
+        assertThat(shots).extracting(Shots.Plan::durationMs).containsExactly(2_300, 5_000, 5_100, 7_000, 10_000, 11_200);
 
-        // slow motion still lets a shorter clip cover a longer scene within the existing factor limit
+        // Slow motion changes the used source duration without changing the generation bucket.
         var slowPlan = MediaPlanner.plan(List.of(scene("slow", Media.IMAGE_TO_VIDEO, List.of(), true, Priority.CRITICAL,
                 "[SLOW_MOTION]", 7_000), scene("rest", Media.IMAGE, List.of(), false, Priority.NORMAL, "", 40_000)),
                 prices, new BigDecimal("100000"));
         assertThat(slowPlan.status()).isEqualTo(Status.READY);
         var slow = slowPlan.choices().getFirst();
-        assertThat(slow.videoSeconds()).isEqualTo(5);
+        assertThat(slow.videoSeconds()).isEqualTo(10);
         assertThat(slow.clipMs()).isEqualTo(5_000);
         assertThat(slow.slowFactor()).isEqualTo(1.4);
     }
@@ -167,20 +167,12 @@ class MediaPlannerTest {
     static final List<Integer> ProviderInputs_VIDEO_SECONDS =
             com.aistudio.production.media.provider.ProviderInputs.VIDEO_SECONDS;
 
-    /** A trimmed clip whose strongest motion lies in the cut-off part is not confirmed automatically. */
     @Test
-    void motionEvidenceCountsOnlyForTheEditedFootage() {
-        var direction = Direction.parse("", null);
-        var trimmed = new Shots.Plan("s1", Shots.Kind.CLIP, direction, 0, 2_300, 2_300, 1.0, 0, 0, 0, null);
-        var inside = new MotionProbe.Result(60, 0.4, 0.9, 1_800, true, true);
-        var outside = new MotionProbe.Result(150, 0.4, 0.9, 4_200, true, true);
-        assertThat(RealMediaWork.usedFootage(inside, trimmed)).isSameAs(inside);
-        assertThat(RealMediaWork.usedFootage(outside, trimmed)).isNull();
-        // an untrimmed clip keeps its probe exactly as before
-        var full = new Shots.Plan("s1", Shots.Kind.CLIP, direction, 0, 5_000, 5_000, 1.0, 0, 0, 0, null);
-        assertThat(RealMediaWork.usedFootage(outside, full)).isSameAs(outside);
-        assertThat(RealMediaWork.usedFootage(null, trimmed)).isNull();
-        // with no confirmed probe the motion QC does not pass on its own (it goes to the existing motion review)
-        assertThat(RealQc.subjectMotion(new RealQc.SceneEvidence("s1", true, Shots.Kind.CLIP, null))).isFalse();
+    void cheaperFiveSecondClipCannotSubstituteForRequiredMotionPastFiveSeconds() {
+        var scenes = List.of(scene("hook", Media.IMAGE_TO_VIDEO, List.of(), true, Priority.CRITICAL, "", 5_100),
+                scene("rest", Media.IMAGE, List.of(), false, Priority.NORMAL, "", 40_000));
+        var plan = MediaPlanner.plan(scenes, PRICES, new BigDecimal("500"));
+        assertThat(plan.status()).isEqualTo(Status.HOLD);
+        assertThat(plan.reasons()).containsExactly("BUDGET_NO_FIT");
     }
 }

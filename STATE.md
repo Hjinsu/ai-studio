@@ -15,6 +15,12 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05-PAID-POLICY-FIX · IMPLEMENTED · Claude 독립 검수 대기 (2026-12-01 KST)
+
+- PP-R01~03 및 Wan 5.1초 정책을 별도 브랜치 `v2/05-paid-policy-fix`에서 구현했다. 제품 기반 `827dfac`, 검수 `787af3d`. 실제 모델·가격 계약에 결합된 TTS 수용, 신규 발송 전 불변 감사 기록, 실제 편집 구간 움직임 검사 및 5/10초 생성 버킷을 반영했다.
+- 관련 단위·보호 FFmpeg 66/66 및 격리 통합 16/16, bootJar 성공. 실제 별도 JVM의 UNKNOWN 복구에서도 같은 감사 근거가 남고 공급자 재호출이 없음을 확인했다. 운영 DB·migration 적용 변경 없음.
+- [수정 보고서](docs/reports/V2-05_PAID_POLICY_PP_FIX_REPORT.md). 다음은 최신 SHA CI 및 Claude의 독립 변경 검수다. 기존 승인 상태를 유지한다.
+
 ### V2-05-PAID-POLICY · TTS 제한적 위험 수용·Wan 5/10초 · IMPLEMENTED · 검수 대기 (2026-12-01 KST, 회사 PC)
 
 - Claude Code. 브랜치 `v2/05-paid-policy`, 기준 `review/v2-05-audio-final` `c58585f`에 운영 준비 문서 `5b9e528`을 병합했다(`c937678`). [수정 보고서](docs/reports/V2-05_PAID_POLICY_FIX_REPORT.md), 결정은 `DECISIONS.md`.

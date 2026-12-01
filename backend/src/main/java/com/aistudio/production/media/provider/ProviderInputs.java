@@ -120,8 +120,12 @@ public final class ProviderInputs {
         if (maximum.signum() <= 0) {
             throw new ProviderBlocked("PROVIDER_PRICE_INVALID", "Maximum charge must be positive");
         }
+        var acceptance = sku.dispatchesUnderRiskAcceptance() ? sku.maximumChargeRisk() : null;
+        var approval = acceptance == null ? null
+                : new com.aistudio.production.contract.ProductionMediaSupplier.RiskApproval(acceptance.contract(),
+                        acceptance.acceptedBy(), acceptance.acceptedAt(), acceptance.acceptedUntil(), acceptance.decisionRef());
         return new Quote(sku.sku(), sku.priceVersion(), sku.currency(), maximum.setScale(6, RoundingMode.CEILING),
-                sku.validUntil());
+                approval == null ? sku.validUntil() : approval.acceptedUntil(), approval);
     }
 
     static BigDecimal perMillion(long units, BigDecimal price) {

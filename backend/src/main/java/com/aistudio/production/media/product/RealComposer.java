@@ -39,11 +39,11 @@ final class RealComposer {
     }
 
     /** Frame-difference analysis of a supplier clip (or any rendered shot) before cues are resolved. */
-    MotionProbe.Result probe(String alias, byte[] media) {
+    MotionProbe.Result probe(String alias, byte[] media, Shots.Plan shot) {
         tools.write(alias, media);
         String out = alias.replace('.', '-') + "-motion.gray";
         tools.delete(out);
-        tools.ffmpeg(Purpose.DECODE_QC, MotionProbe.arguments(alias, out));
+        tools.ffmpeg(Purpose.DECODE_QC, MotionProbe.arguments(alias, out, shot));
         return MotionProbe.analyze(tools.read(out, MotionProbe.MAX_BYTES));
     }
 

@@ -99,7 +99,7 @@
 | 수용 기록 | SKU 설정의 `maximumChargeRiskAcceptedBy`, `maximumChargeRiskAcceptedAt`, `maximumChargeRiskAcceptedUntil`, `maximumChargeRiskDecisionRef`(이 결정의 `DECISIONS.md` 항목). 하나라도 없거나, 유효 기간 밖이거나, 가격 `validUntil`을 넘으면 발송이 차단된다(`PROVIDER_RISK_ACCEPTANCE_INVALID`) |
 | 범위 제한 | 다른 공급자·모델에 기록해도 효력이 없다(`PROVIDER_RISK_ACCEPTANCE_OUT_OF_SCOPE`). 대상 SKU는 코드에 고정돼 있다 |
 | 유지되는 통제 | 가격 유효 기간, 청구 대조(`billingReconciled`), 권리 기록, 요청별 보수적 예약(입력 상한 + `max_output_tokens` × 출력 단가), 입력·출력 토큰 제한, 영상당 3,000원 운영 예산, 자동 재호출 금지, UNKNOWN 자동 재발송 금지, 실제 사용량 기록, 예약 초과 시 후속 유료 발송 차단 |
-| 감사 기록 | 위험 수용에 기대어 보낸 TTS는 정산 증빙(원장 proof)에 `maximum charge unverified, user risk accepted (<decisionRef>)`를 남긴다. 결과 음성 자산의 계보에도 `maximumCharge: USER_RISK_ACCEPTED`와 결정 참조를 남긴다 |
+| 감사 기록 | 위험 수용에 기대어 보낸 TTS는 정산 증빙(원장 proof)에 `maximum charge unverified, user risk accepted (<decisionRef>)`를 남긴다. 결과 음성 자산의 계보에도 `maximumCharge: USER_RISK_ACCEPTED`와 결정 참조를 남긴다. 발송 permit과 같은 트랜잭션에 결정·비용 계약을 저장하므로 오류 또는 UNKNOWN에도 추적 가능하다 |
 | 최초 운영 | 사용자 직접 승인 방식으로 제한한다: 사용자 실행 Worker, 발송 스위치·첫 영상 지출 승인, 짧은 수용 기간(제작 세션 단위 권장) |
 | 하지 않는 것 | Chirp 3: HD 등 대체 TTS 연동, 추가 유료 Spike |
 
@@ -130,7 +130,7 @@
 - `real-pipeline-enabled=true`
 - `real-dispatch-enabled=false`(R5에서만 true)
 - `providers.skus[]` 3개: 단가, `priceVersion`, `validUntil`, 권리 기록(`rightsLicense`·`rightsEvidenceRef`·`rightsVerifiedBy`·`rightsVerifiedAt`·`rightsConditions`)
-- Gemini TTS SKU에만 위험 수용 기록(§4-1): `maximumChargeRiskAcceptedBy`, `maximumChargeRiskAcceptedAt`, `maximumChargeRiskAcceptedUntil`(가격 `validUntil` 이전), `maximumChargeRiskDecisionRef`. `maximumChargeVerified`는 `false`로 둔다
+- Gemini TTS SKU에만 위험 수용 기록(§4-1): `maximumChargeRiskAcceptedBy`, `maximumChargeRiskAcceptedAt`, `maximumChargeRiskAcceptedUntil`(가격 `validUntil` 이전), `maximumChargeRiskDecisionRef`, `maximumChargeRiskContract`(공급자·실제 모델·SKU·가격 버전·가격 만료·승인 범위). `maximumChargeVerified`는 `false`로 둔다
 - `audio-library-root`
 - `research.verified-documents-root`
 - `GEMINI_API_KEY`, `FAL_KEY`(`key_id:key_secret` 형식)

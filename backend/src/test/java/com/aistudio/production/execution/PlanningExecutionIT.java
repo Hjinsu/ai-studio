@@ -883,6 +883,82 @@ class PlanningExecutionIT {
         assertThat(count(OPERATIONS, request)).isEqualTo(1);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {200, 429, 503, 0})
+    void riskApprovalAuditExistsBeforeSendAndSurvivesRecovery(int status) throws Exception {
+        long request = plannedForNarration();
+        long step = ((Number) ttsStep(request).get("id")).longValue();
+        jdbc.update("""
+                UPDATE production_request SET lease_owner='manual',lease_epoch=1,
+                    lease_until=UTC_TIMESTAMP(6)+INTERVAL 2 MINUTE,status='RUNNING' WHERE id=?
+                """, request);
+        jdbc.update("UPDATE production_step SET status='RUNNING',attempts=1 WHERE id=?", step);
+        var owner = new ProductionCostPort.StepOwner(request, step, "manual", 1);
+        var frozen = media.freeze(owner, ProductionStage.TTS, false, true).items().getFirst();
+        var item = new MediaEffectPort.Item(owner, frozen.id());
+        var base = fixtureMediaSuppliers.sku("gemini", "gemini-3.8-flash-tts").orElseThrow();
+        var contract = new ProductionMediaSupplier.RiskScope(base.namespace(), base.endpoint(), base.sku(),
+                base.priceVersion(), base.validUntil(), ApprovedSku.GEMINI_TTS_RISK_SCOPE);
+        var now = java.time.Instant.now();
+        var risk = new ApprovedSku.RiskAcceptance("review-user", now.minusSeconds(1), now.plusSeconds(60),
+                "test-decision", contract);
+        var accepted = new ApprovedSku(true, base.namespace(), base.sku(), base.output(), base.endpoint(),
+                base.priceVersion(), base.currency(), base.unitPrices(), base.validUntil(), false, true,
+                base.rights(), null, risk);
+        var sends = new AtomicInteger();
+        ProviderHttp offline = call -> {
+            sends.incrementAndGet();
+            var snapshot = json.readTree(riskDispatchAudit(request));
+            assertThat(snapshot.path("approval").path("decisionRef").asString()).isEqualTo("test-decision");
+            assertThat(snapshot.path("approval").path("contract").path("model").asString()).isEqualTo(base.endpoint());
+            assertThat(snapshot.path("approval").path("contract").path("priceVersion").asString()).isEqualTo(base.priceVersion());
+            assertThat(snapshot.path("inputSha256").asString()).isEqualTo(frozen.inputHash());
+            assertThat(snapshot.path("maximumAmount").asString()).isNotBlank();
+            if (status == 0) {
+                throw new ProviderHttp.Indeterminate("offline connection loss", new IOException("fixture"));
+            }
+            var audio = Map.of("type", "audio", "mime_type", "audio/wav", "data",
+                    java.util.Base64.getEncoder().encodeToString(silentWav(800)));
+            return new ProviderHttp.Reply(status, "application/json", json.writeValueAsBytes(Map.of(
+                    "status", "completed", "steps", List.of(Map.of("content", List.of(audio))))));
+        };
+        var adapter = new com.aistudio.production.media.provider.GeminiTtsSupplier(accepted, frozen.inputJson(), offline,
+                () -> "x".repeat(24), json, java.time.Clock.systemUTC());
+        var result = realEffects.executeReal(item, adapter.quote(), adapter);
+        String audit = riskDispatchAudit(request);
+        assertThat(sends).hasValue(1);
+        if (status == 0) {
+            assertThat(result.disposition()).isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
+            assertThat(jdbc.queryForObject("SELECT status FROM provider_operation WHERE production_request_id=?",
+                    String.class, request)).isEqualTo("UNKNOWN");
+            jdbc.update("""
+                    UPDATE production_request SET cancel_requested_at=UTC_TIMESTAMP(6),lease_owner='after-restart',
+                        lease_epoch=2,lease_until=UTC_TIMESTAMP(6)+INTERVAL 2 MINUTE WHERE id=?
+                    """,request);
+            var restarted = new com.aistudio.production.media.provider.GeminiTtsSupplier(base, frozen.inputJson(),
+                    call -> { throw new AssertionError("UNKNOWN cannot make a provider call"); },
+                    () -> "x".repeat(24), json, java.time.Clock.systemUTC());
+            var recovered = new MediaEffectPort.Item(new ProductionCostPort.StepOwner(request,step,"after-restart",2),
+                    frozen.id());
+            assertThat(realEffects.recoverReal(recovered, restarted).disposition())
+                    .isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
+        } else {
+            assertThat(result.disposition()).isEqualTo(ProductionCostPort.Disposition.RECEIPT);
+            assertThat(jdbc.queryForObject("SELECT status FROM provider_operation WHERE production_request_id=?",
+                    String.class, request)).isEqualTo("SETTLED");
+        }
+        assertThat(riskDispatchAudit(request)).isEqualTo(audit);
+        assertThat(count(OPERATIONS, request)).isEqualTo(1);
+    }
+
+    private String riskDispatchAudit(long request) {
+        return jdbc.queryForObject("""
+                SELECT a.details_json FROM audit_event a JOIN provider_operation o ON a.entity_id=CAST(o.id AS CHAR)
+                WHERE a.action='PRODUCTION_PROVIDER_RISK_ACCEPTED' AND a.entity_type='provider_operation'
+                  AND o.production_request_id=?
+                """, String.class, request);
+    }
+
     private Map<String, Object> ttsStep(long request) {
         return jdbc.queryForMap("SELECT id, status, attempts, last_error_code, retry_at FROM production_step"
                 + " WHERE production_request_id = ? AND stage = 'TTS'", request);
@@ -1312,6 +1388,58 @@ class PlanningExecutionIT {
         var review = new WorkerExchange.Review(exchange.identity(), payload.hash(), payload.json(), payload.hash());
         assertThat(workerAdoption.adopt(owner, fixed.json(), draft, review)).isTrue();
         assertThat(workerAdoption.adopt(owner, fixed.json(), draft, review)).isFalse();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {5, 10, 7})
+    void wanFakeReservationMatchesFrozenLength(int seconds) throws Exception {
+        doReturn(SupplierMode.FAKE).when(fixtureMediaSuppliers).mode();
+        long request = plannedForNarration();
+        long step = jdbc.queryForObject("""
+                SELECT id FROM production_step WHERE production_request_id=? AND stage='IMAGE'
+                """, Long.class, request);
+        jdbc.update("""
+                UPDATE production_request SET lease_owner='manual',lease_epoch=1,
+                    lease_until=UTC_TIMESTAMP(6)+INTERVAL 2 MINUTE,status='RUNNING' WHERE id=?
+                """, request);
+        jdbc.update("UPDATE production_step SET status='RUNNING',attempts=1 WHERE id=?", step);
+        var owner = new ProductionCostPort.StepOwner(request, step, "manual", 1);
+        String path = "wan/v2.6/image-to-video/flash";
+        var now = java.time.Instant.now();
+        var sku = new ApprovedSku(true, "fal", path, ProductionMediaSupplier.Output.IMAGE_TO_VIDEO, path,
+                "test-price", "KRW", Map.of(ApprovedSku.Unit.SECOND, new BigDecimal("5")), now.plusSeconds(600),
+                true, true, new ApprovedSku.Rights("fixture", "ref", "review", now, ""), "wan/v2.6");
+        var http = org.mockito.Mockito.spy(new com.aistudio.production.media.provider.FakeProviderHttp(
+                Map.of(path, "wan/v2.6"), null, json));
+        byte[] frame = {1, 2, 3};
+        String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(frame));
+        var encoded = PlanningJson.encode(new com.aistudio.production.media.provider.ProviderInputs.Video(1, "fal", path,
+                "test-price", "scene-" + seconds, "an object moves", "", hash, seconds, "720p"));
+        long item = insertRealMediaItem(request, step, "video:" + seconds, encoded);
+        var supplier = new com.aistudio.production.media.provider.FalQueueSupplier(sku, encoded.json(), http,
+                () -> "xxxx:xxxx", json, java.time.Clock.systemUTC(), sha -> frame);
+        if (seconds == 7) {
+            assertThatThrownBy(supplier::quote).isInstanceOfSatisfying(
+                    com.aistudio.production.media.provider.ProviderBlocked.class,
+                    error -> assertThat(error.code()).isEqualTo("PROVIDER_VIDEO_DURATION_UNSUPPORTED"));
+            assertThat(count(OPERATIONS, request)).isZero();
+            verify(http, never()).send(any());
+            return;
+        }
+        var quote = supplier.quote();
+        var maximum = BigDecimal.valueOf(seconds * 5);
+        assertThat(quote.maximumAmount()).isEqualByComparingTo(maximum);
+        assertThat(realEffects.executeReal(new MediaEffectPort.Item(owner, item), quote, supplier).disposition())
+                .isEqualTo(ProductionCostPort.Disposition.WAITING);
+        assertThat(jdbc.queryForObject("""
+                SELECT b.estimate_original FROM budget_reservation b JOIN provider_operation o ON o.reservation_id=b.id
+                JOIN production_media_item i ON i.operation_id=o.id WHERE i.id=?
+                """, BigDecimal.class, item)).isEqualByComparingTo(maximum);
+        var capture = org.mockito.ArgumentCaptor.forClass(ProviderHttp.Call.class);
+        verify(http).send(capture.capture());
+        var payload = json.readTree(capture.getValue().body());
+        assertThat(payload.path("duration").asString()).isEqualTo(Integer.toString(seconds));
+        assertThat(payload.path("generate_audio").asBoolean(true)).isFalse();
     }
 
     private void verifyRealSupplierLifecycle(long request, int scenario) throws IOException {

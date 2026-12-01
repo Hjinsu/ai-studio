@@ -472,7 +472,8 @@ public class RealMediaWork {
             var sprite = images.get("sprite:" + shot.sceneId());
             var video = videos.get("video:" + shot.sceneId());
             byte[] clip = video == null ? null : support.read(context, video);
-            var probe = usedFootage(clip == null ? null : composer.probe("motion" + i + ".mp4", clip), shot);
+            var probe = clip == null || shot.kind() != Shots.Kind.CLIP ? null
+                    : composer.probe("motion" + i + ".mp4", clip, shot);
             if (probe != null && probe.confidentPeak()) {
                 shot = shot.withHit(probe.peakMs());
             }
@@ -600,19 +601,6 @@ public class RealMediaWork {
                 FixtureCatalog.derived(java.time.Instant.now().toString()), "", List.of()));
         return new MediaEffectPort.Payload(role, role == Role.MP4 ? "video/mp4" : "application/json",
                 bytes.length, support.encodeText(lineage), rights, () -> new java.io.ByteArrayInputStream(bytes));
-    }
-
-    /**
-     * The clip's motion evidence for the edited footage only. A clip generated longer than its scene is trimmed to
-     * {@code clipMs}; when its strongest motion lies in the trimmed-off part, the action is not confirmed in what the
-     * viewer sees, so the shot is treated like a clip without a confident probe: subject motion and screen-event cues
-     * go to the existing motion and cue reviews instead of being confirmed automatically.
-     */
-    static MotionProbe.Result usedFootage(MotionProbe.Result probe, Shots.Plan shot) {
-        if (probe == null || shot.kind() != Shots.Kind.CLIP || probe.peakMs() <= shot.clipMs()) {
-            return probe;
-        }
-        return null;
     }
 
     private AudioLibrary.Loaded audioLibrary() {

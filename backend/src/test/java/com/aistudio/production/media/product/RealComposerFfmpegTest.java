@@ -132,20 +132,31 @@ class RealComposerFfmpegTest {
 
     @Test
     void motionProbeSeparatesSubjectMotionFromAStaticClipAndFindsTheEvent() {
-        var event = composer.probe("probe-event.mp4", eventClip);
+        var event = composer.probe("probe-event.mp4", eventClip, null);
         assertThat(event.motion()).isTrue();
         assertThat(event.confidentPeak()).isTrue();
         assertThat(event.peakMs()).isBetween(2500, 3000);
-        var still = composer.probe("probe-static.mp4", staticClip);
+        var still = composer.probe("probe-static.mp4", staticClip, null);
         assertThat(still.motion()).isFalse();
         assertThat(still.confidentPeak()).isFalse();
     }
 
     @Test
+    void motionAfterTheExclusiveEditCutDoesNotPassQc() {
+        var cut = new Shots.Plan("s1", Shots.Kind.CLIP, Direction.parse("", null), 4_000, 2_300,
+                2_300, 1.0, 0, 0, 0, null);
+        var full = composer.probe("probe-whole-event.mp4", eventClip, null);
+        var cropped = composer.probe("probe-event-prefix.mp4", eventClip, cut);
+        assertThat(full.motion()).isTrue();
+        assertThat(cropped.motion()).isFalse();
+        assertThat(RealQc.subjectMotion(new RealQc.SceneEvidence("s1", true, Shots.Kind.CLIP, cropped))).isFalse();
+    }
+
+    @Test
     void rejectsGlobalBrightnessAndCameraOnlyMovement() {
-        var brightness = composer.probe("probe-light.mp4", brightnessClip);
-        var camera = composer.probe("probe-camera.mp4", cameraClip);
-        var zoom = composer.probe("probe-zoom.mp4", zoomClip);
+        var brightness = composer.probe("probe-light.mp4", brightnessClip, null);
+        var camera = composer.probe("probe-camera.mp4", cameraClip, null);
+        var zoom = composer.probe("probe-zoom.mp4", zoomClip, null);
         for (var probe : List.of(brightness, camera, zoom)) {
             assertThat(RealQc.subjectMotion(new RealQc.SceneEvidence("s1", true, Shots.Kind.CLIP, probe))).isFalse();
             assertThat(probe.confidentPeak()).isFalse();
@@ -166,8 +177,8 @@ class RealComposerFfmpegTest {
                 new MediaPlanner.Choice("s4", Media.IMAGE_TO_VIDEO, 1, 5, 5000, 1.7, 0, 0, 8500, true, true, null, false),
                 new MediaPlanner.Choice("s5", Media.IMAGE, 1, 0, 0, 1.0, 0, 10300, 10300, false, false, null, false));
         var plans = new ArrayList<>(Shots.timeline(choices, List.of(d1, d2, d3, d4, d5)));
-        var probe1 = composer.probe("probe-s1.mp4", eventClip);
-        var probe4 = composer.probe("probe-s4.mp4", plainClip);
+        var probe1 = composer.probe("probe-s1.mp4", eventClip, null);
+        var probe4 = composer.probe("probe-s4.mp4", plainClip, null);
         assertThat(probe4.motion()).isFalse();
         plans.set(0, plans.get(0).withHit(probe1.peakMs()));
 

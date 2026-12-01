@@ -616,9 +616,18 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
         var operation = pending.operation();
         Dispatch permit = transactions.execute(() -> {
             var decision = permit(owner, operation.id(), priced, quote.validUntil().isAfter(Instant.now()));
-            if (decision.send() != null && jobs.bind(new ProductionProviderJobMapper.DispatchBinding(operation.id(),
-                    binding.mode().name(), binding.route(), quote.priceVersion())) != 1) {
-                throw new IllegalStateException("Supplier dispatch binding could not be persisted");
+            if (decision.send() != null) {
+                if (jobs.bind(new ProductionProviderJobMapper.DispatchBinding(operation.id(),
+                        binding.mode().name(), binding.route(), quote.priceVersion())) != 1) {
+                    throw new IllegalStateException("Supplier dispatch binding could not be persisted");
+                }
+                if (quote.riskApproval() != null) {
+                    audit.record(Actor.system(), "PRODUCTION_PROVIDER_RISK_ACCEPTED", "provider_operation",
+                            operation.id(), Map.of("approval", quote.riskApproval(), "reservationId", operation.reservationId(),
+                                    "inputSha256", pending.item().inputSha256(), "mode", binding.mode().name(),
+                                    "route", binding.route(), "currency", quote.currency(),
+                                    "maximumAmount", quote.maximumAmount(), "quoteValidUntil", quote.validUntil()));
+                }
             }
             return decision;
         });

@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import com.aistudio.production.contract.PlanningJson;
+import com.aistudio.production.contract.ProductionMediaSupplier;
 import com.aistudio.production.contract.ProductionMediaSupplier.Accepted;
 import com.aistudio.production.contract.ProductionMediaSupplier.Completed;
 import com.aistudio.production.contract.ProductionMediaSupplier.Output;
@@ -39,8 +41,11 @@ import com.aistudio.production.media.provider.SupplierContractTest.ScriptedHttp;
  */
 class PaidOperationPolicyTest {
     static final Instant PRICE_UNTIL = Instant.parse("2026-12-30T10:00:00Z");
+    static final ProductionMediaSupplier.RiskScope SCOPE = new ProductionMediaSupplier.RiskScope(
+            "gemini", "gemini-3.8-flash-tts", "gemini-3.8-flash-tts", "gemini-tts-2026-11", PRICE_UNTIL,
+            ApprovedSku.GEMINI_TTS_RISK_SCOPE);
     static final RiskAcceptance ACCEPTED = new RiskAcceptance("operator", Instant.parse("2026-11-30T00:00:00Z"),
-            Instant.parse("2026-12-20T00:00:00Z"), "DECISIONS.md#v2-05-tts-risk-acceptance");
+            Instant.parse("2026-12-20T00:00:00Z"), "DECISIONS.md#v2-05-tts-risk-acceptance", SCOPE);
 
     static ApprovedSku sku(String namespace, String id, Output output, Map<Unit, BigDecimal> prices, boolean verified,
             boolean reconciled, ApprovedSku.Rights rights, RiskAcceptance risk) {
@@ -100,15 +105,15 @@ class PaidOperationPolicyTest {
     @Test
     void anAcceptanceOutsideItsWindowOrBeyondThePriceVersionIsInvalid() {
         var expired = new RiskAcceptance("operator", Instant.parse("2026-11-01T00:00:00Z"),
-                Instant.parse("2026-11-30T00:00:00Z"), "ref");
+                Instant.parse("2026-11-30T00:00:00Z"), "ref", SCOPE);
         var future = new RiskAcceptance("operator", Instant.parse("2026-12-02T00:00:00Z"),
-                Instant.parse("2026-12-20T00:00:00Z"), "ref");
+                Instant.parse("2026-12-20T00:00:00Z"), "ref", SCOPE);
         var beyondPrice = new RiskAcceptance("operator", Instant.parse("2026-11-30T00:00:00Z"),
-                Instant.parse("2027-01-15T00:00:00Z"), "ref");
+                Instant.parse("2027-01-15T00:00:00Z"), "ref", SCOPE);
         var unsigned = new RiskAcceptance(" ", Instant.parse("2026-11-30T00:00:00Z"),
-                Instant.parse("2026-12-20T00:00:00Z"), "ref");
+                Instant.parse("2026-12-20T00:00:00Z"), "ref", SCOPE);
         var noDecision = new RiskAcceptance("operator", Instant.parse("2026-11-30T00:00:00Z"),
-                Instant.parse("2026-12-20T00:00:00Z"), null);
+                Instant.parse("2026-12-20T00:00:00Z"), null, SCOPE);
         for (var risk : new RiskAcceptance[] {expired, future, beyondPrice, unsigned, noDecision}) {
             assertThat(blocker(tts(risk))).as(risk.toString()).isEqualTo("PROVIDER_RISK_ACCEPTANCE_INVALID");
         }
@@ -143,7 +148,7 @@ class PaidOperationPolicyTest {
                 .contains("user risk accepted (DECISIONS.md#v2-05-tts-risk-acceptance)");
         var lineage = JSON.readTree(result.payloads().getFirst().lineageJson());
         assertThat(lineage.path("maximumCharge").asString()).isEqualTo("USER_RISK_ACCEPTED");
-        assertThat(lineage.path("maximumChargeDecisionRef").asString()).isEqualTo("DECISIONS.md#v2-05-tts-risk-acceptance");
+        assertThat(lineage.path("maximumChargeDecisionRef").asString()).isEqualTo("DECISIONS.md#v2-05-tts-risk-acceptance", SCOPE);
     }
 
     @Test
@@ -151,16 +156,48 @@ class PaidOperationPolicyTest {
         var configured = new ProviderProperties.Sku(true, "gemini", "gemini-3.8-flash-tts", Output.NARRATION,
                 "gemini-3.8-flash-tts", "gemini-tts-2026-11", "USD", tts(null).unitPrices(), PRICE_UNTIL, false, true,
                 "terms", "ref", "operator", Instant.parse("2026-11-28T00:00:00Z"), "conditions", null, "operator",
-                ACCEPTED.acceptedAt(), ACCEPTED.acceptedUntil(), ACCEPTED.decisionRef()).approved();
+                ACCEPTED.acceptedAt(), ACCEPTED.acceptedUntil(), ACCEPTED.decisionRef(), SCOPE).approved();
         assertThat(configured.maximumChargeVerified()).isFalse();
         assertThat(configured.maximumChargeRisk()).isEqualTo(ACCEPTED);
         assertThat(blocker(configured)).isNull();
         var plain = new ProviderProperties.Sku(true, "gemini", "gemini-3.8-flash-tts", Output.NARRATION,
                 "gemini-3.8-flash-tts", "gemini-tts-2026-11", "USD", tts(null).unitPrices(), PRICE_UNTIL, false, true,
                 "terms", "ref", "operator", Instant.parse("2026-11-28T00:00:00Z"), "conditions", null, null, null, null,
-                null).approved();
+                null, null).approved();
         assertThat(plain.maximumChargeRisk()).isNull();
         assertThat(blocker(plain)).isEqualTo("PROVIDER_MAX_CHARGE_UNVERIFIED");
+    }
+
+    @Test
+    void existingApprovalCannotBeAppliedToAnotherModelPriceVersionOrPriceWindow() {
+        var base = tts(ACCEPTED);
+        var redirected = new ApprovedSku(true, base.namespace(), base.sku(), base.output(), "another-model",
+                base.priceVersion(), base.currency(), base.unitPrices(), base.validUntil(), false, true, RIGHTS,
+                null, ACCEPTED);
+        assertThat(blocker(redirected)).isEqualTo("PROVIDER_RISK_ACCEPTANCE_OUT_OF_SCOPE");
+        for (var changed : List.of(
+                new ApprovedSku(true, base.namespace(), base.sku(), base.output(), base.endpoint(),
+                        "next-price", base.currency(), base.unitPrices(), base.validUntil(), false, true, RIGHTS, null, ACCEPTED),
+                new ApprovedSku(true, base.namespace(), base.sku(), base.output(), base.endpoint(),
+                        base.priceVersion(), base.currency(), base.unitPrices(), base.validUntil().plusSeconds(3600),
+                        false, true, RIGHTS, null, ACCEPTED))) {
+            assertThat(blocker(changed)).isEqualTo("PROVIDER_RISK_ACCEPTANCE_INVALID");
+        }
+        var transport = new ScriptedHttp();
+        var supplier = new GeminiTtsSupplier(redirected, narration(), transport, () -> GEMINI_KEY, JSON, CLOCK);
+        assertThatThrownBy(supplier::quote).isInstanceOf(ProviderBlocked.class);
+        assertThat(transport.calls).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {400, 429, 500, 200})
+    void failuresRetainTheApprovalInTheirProof(int status) {
+        var http = new ScriptedHttp().reply(status, "malformed");
+        var supplier = new GeminiTtsSupplier(tts(ACCEPTED), narration(), http, () -> GEMINI_KEY, JSON, CLOCK);
+        var quote = supplier.quote();
+        assertThat(quote.validUntil()).isEqualTo(ACCEPTED.acceptedUntil());
+        var result = ((Completed) supplier.submit(permit(quote, narration()), narration())).result();
+        assertThat(result.proof().evidenceReference()).contains(ACCEPTED.decisionRef());
     }
 
     // ---------------------------------------------------------------- Wan clip length

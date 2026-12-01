@@ -146,36 +146,27 @@ public final class MediaPlanner {
         };
     }
 
-    /**
-     * Smallest approved clip length that covers the scene with at most a short freeze or allowed slow motion. The
-     * generated length ({@code videoSeconds}, what is quoted, reserved and requested) is separate from the edited
-     * length ({@code clipMs}): a clip longer than the scene is trimmed to the scene, so edit lengths stay free.
-     */
+    /** Select the generation bucket from required motion time before considering the budget. */
     private static Choice clip(SceneInput scene, Prices prices, Media media, BigDecimal startFrameKrw) {
         int ms = scene.narrationMs();
-        boolean slow = scene.direction().edits().contains(Direction.Edit.SLOW_MOTION);
-        var durations = prices.videoKrwBySeconds().keySet().stream().sorted().toList();
-        if (durations.isEmpty()) {
+        var edits = scene.direction().edits();
+        boolean plannedFreeze = edits.contains(Direction.Edit.FREEZE_HIT) || edits.contains(Direction.Edit.FREEZE_END);
+        int freeze = Math.max(0, ms - 10_000);
+        if (ms < 500 || freeze > MAX_FREEZE_MS || (freeze > 0 && !plannedFreeze)) {
             return null;
         }
-        for (int seconds : durations) {
-            int clipMs = seconds * 1000;
-            double factor = slow ? Math.min(MAX_SLOW_FACTOR, Math.max(1.0, (double) ms / clipMs)) : 1.0;
-            int covered = (int) Math.round(clipMs * factor);
-            int gap = Math.max(0, ms - covered);
-            if (gap <= MAX_FREEZE_MS || seconds == durations.getLast()) {
-                int freeze = Math.min(gap, MAX_FREEZE_MS);
-                int still = gap - freeze;
-                int usedMs = covered > ms ? ms : clipMs; // factor is 1 here: slow motion only stretches short clips
-                if (usedMs < 1_000) {
-                    return null; // too short to edit as a clip
-                }
-                return new Choice(scene.intent().id(), media, media == Media.IMAGE_TO_VIDEO ? 1 : 0, seconds, usedMs,
-                        factor, freeze, still, ms, true, true,
-                        startFrameKrw.add(prices.videoKrwBySeconds().get(seconds)), false);
-            }
+        int movingMs = ms - freeze;
+        int seconds = movingMs <= 5_000 ? 5 : 10;
+        BigDecimal videoPrice = prices.videoKrwBySeconds().get(seconds);
+        if (videoPrice == null) {
+            return null;
         }
-        return null;
+        // Slow motion remains an explicit edit. It does not lower the generation/cost bucket.
+        int usedMs = edits.contains(Direction.Edit.SLOW_MOTION) && movingMs > 5_000
+                ? Math.max(5_000, (int) Math.ceil(movingMs / MAX_SLOW_FACTOR)) : movingMs;
+        double factor = (double) movingMs / usedMs;
+        return new Choice(scene.intent().id(), media, media == Media.IMAGE_TO_VIDEO ? 1 : 0, seconds, usedMs,
+                factor, freeze, 0, ms, true, true, startFrameKrw.add(videoPrice), false);
     }
 
     private static int rank(SceneInput scene) {

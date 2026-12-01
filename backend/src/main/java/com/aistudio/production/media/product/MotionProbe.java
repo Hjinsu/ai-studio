@@ -124,9 +124,10 @@ final class MotionProbe {
         return total / (2.0 * TILE * TILE);
     }
 
-    static List<String> arguments(String input, String output) {
+    static List<String> arguments(String input, String output, Shots.Plan shot) {
+        String source = shot == null ? "" : Shots.clipSource(shot) + ",";
         return List.of("-hide_banner", "-v", "error", "-i", input, "-an", "-vf",
-                "fps=" + FPS + ",scale=" + WIDTH + ":" + HEIGHT + ":flags=area,format=gray",
+                source + "fps=" + FPS + ",scale=" + WIDTH + ":" + HEIGHT + ":flags=area,format=gray",
                 "-frames:v", Integer.toString(MAX_FRAMES + 1), "-threads", "1", "-f", "rawvideo", output);
     }
 }

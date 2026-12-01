@@ -20,7 +20,8 @@ final class SupplierChecks {
                 || !quote.sku().equals(sku.sku()) || !quote.priceVersion().equals(sku.priceVersion())
                 || !quote.currency().equals(sku.currency())
                 || quote.maximumAmount().compareTo(current.maximumAmount()) < 0
-                || !quote.validUntil().equals(current.validUntil())) {
+                || !quote.validUntil().equals(current.validUntil())
+                || !java.util.Objects.equals(quote.riskApproval(), current.riskApproval())) {
             throw new ProviderBlocked("PROVIDER_PERMIT_MISMATCH", "Permit does not cover the frozen input");
         }
     }

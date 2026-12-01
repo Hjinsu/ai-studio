@@ -39,7 +39,10 @@ public record ApprovedSku(boolean enabled, String namespace, String sku, Output 
      * price version needs a new decision. {@code decisionRef} points to the written decision (for example the
      * DECISIONS.md entry) and is recorded with every settled operation that relied on it.
      */
-    public record RiskAcceptance(String acceptedBy, Instant acceptedAt, Instant acceptedUntil, String decisionRef) {
+    public static final String GEMINI_TTS_RISK_SCOPE = "UNVERIFIED_MAXIMUM_CHARGE_NARRATION";
+
+    public record RiskAcceptance(String acceptedBy, Instant acceptedAt, Instant acceptedUntil, String decisionRef,
+            com.aistudio.production.contract.ProductionMediaSupplier.RiskScope contract) {
         boolean complete() {
             return present(acceptedBy) && present(decisionRef) && acceptedBy.length() <= 120
                     && decisionRef.length() <= 120 && acceptedAt != null && acceptedUntil != null
@@ -97,10 +100,13 @@ public record ApprovedSku(boolean enabled, String namespace, String sku, Output 
             if (maximumChargeRisk == null) {
                 return "PROVIDER_MAX_CHARGE_UNVERIFIED";
             }
-            if (!riskAcceptable(namespace, sku, output)) {
+            if (!riskAcceptable(namespace, sku, output) || !sku.equals(endpoint)) {
                 return "PROVIDER_RISK_ACCEPTANCE_OUT_OF_SCOPE";
             }
-            if (!maximumChargeRisk.complete() || maximumChargeRisk.acceptedAt().isAfter(now)
+            var current = new com.aistudio.production.contract.ProductionMediaSupplier.RiskScope(
+                    namespace, endpoint, sku, priceVersion, validUntil, GEMINI_TTS_RISK_SCOPE);
+            if (!current.equals(maximumChargeRisk.contract()) || !maximumChargeRisk.complete()
+                    || maximumChargeRisk.acceptedAt().isAfter(now)
                     || !maximumChargeRisk.acceptedUntil().isAfter(now)
                     || maximumChargeRisk.acceptedUntil().isAfter(validUntil)) {
                 return "PROVIDER_RISK_ACCEPTANCE_INVALID";
