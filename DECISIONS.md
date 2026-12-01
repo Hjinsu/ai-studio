@@ -1,5 +1,33 @@
 # 결정 기록
 
+## IFNOVA 대본 작성 기법 적용: ifnova-strategy-2 (2026-12-02 KST, 사용자 지시 · 구현 완료, 배포 미승인)
+
+**사용자 지시.** IFNOVA를 다시 우선 진행한다. 검토한 외부 YouTube Agent Skill(`jakeschincariol/youtube-agent-skill` `a2feb21`, MIT)의 대본 작성·스토리텔링 기법을 IFNOVA 대본 생성에 활용한다. 요청 #2부터 적용하고, 요청 #1과 그 동결 입력은 바꾸지 않는다.
+
+구현:
+- 외부 Skill은 설치하지 않는다. 검토 기법을 IFNOVA Shorts 조건에 맞게 다시 써서 전략 팩 `ifnova-strategy-2`에 넣는다.
+- SCRIPT 단계: `script-strategy-2`, `script-craft-1`, `anti-patterns-2`.
+- 검수: `review-strategy-2`.
+- 새 요청이 생성 시점에 동결하므로 Claude 초안과 Codex 검수에 자동으로 적용된다.
+
+판정 원칙:
+- 외부 Skill의 휴리스틱 점수와 장편 규칙(15초 훅, 9~24단어)은 쓰지 않는다. IFNOVA 조건이 충돌하는 외부 규칙보다 우선한다.
+- 출력 계약(`worker-output-contract-2`)과 서버 검수 규칙은 그대로다.
+- 훅 선택은 `editorialIntent` 첫머리(`Hook: <패턴> — <이유>.`)에 기록한다.
+
+버전 보존:
+- 팩은 버전별로 번들하고 요청은 자신이 동결한 해시로 팩을 찾는다(`ContentStrategies.find(id, sha256)`).
+- `ifnova-strategy-1` SHA-256 `7aca9208…a64f9`(요청 #1 프로필 값과 일치)와 `ifnova-strategy-2` SHA-256 `03ac2424…ed913`을 테스트로 고정한다.
+- 이후 변경은 새 팩 버전으로만 한다.
+
+사용자 결정(2026-12-02): 구현 결과 수용, 커밋·푸시와 Draft PR·CI 승인.
+- 운영 배포, PR 병합, 운영 DB 변경, 요청 #1 변경, 신규 요청 생성, 유료 호출은 금지 범위로 남는다.
+- 독립 검수와 통합은 첫 번째 영상 제작 상황에 맞춰 별도로 진행한다.
+
+BACKLOG(향후 개선, 이번 범위 아님):
+- 동결 프로필 크기. v2 동결 프로필이 저장 한도 128KB 중 약 105KB를 쓴다(테스트는 90% 이하를 검사).
+- 개선 후보: 단계 공통 문서의 중복 저장 축소, 한도 정책 재검토.
+
 ## V2-05 Worker 출력 계약 최종 승인과 요청 #1 운영 결정 (2026-12-01 KST, 사용자 결정)
 
 **사용자 승인.** 제품 수정 커밋 `254977c4fb154a6ec6c2e97fffc13597ce07bbd3`의 구현을 APPROVED·DONE으로 기록한다.

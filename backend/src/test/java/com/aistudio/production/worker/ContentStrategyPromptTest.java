@@ -48,15 +48,17 @@ class ContentStrategyPromptTest {
         Map<ProductionStage, List<String>> own = Map.of(
                 ProductionStage.DISCOVER, List.of("discovery-strategy", "selection-strategy"),
                 ProductionStage.RESEARCH, List.of("research-strategy"),
-                ProductionStage.SCRIPT, List.of("script-strategy", "anti-patterns"),
-                ProductionStage.SCENES, List.of("direction-strategy", "audio-strategy", "anti-patterns"));
-        List<String> all = List.of("discovery-strategy", "selection-strategy", "research-strategy", "script-strategy",
-                "direction-strategy", "audio-strategy", "anti-patterns");
+                ProductionStage.SCRIPT, List.of("script-strategy-2", "script-craft-1", "anti-patterns-2"),
+                ProductionStage.SCENES, List.of("direction-strategy", "audio-strategy", "anti-patterns-2"));
+        // version 1 files stay bundled for frozen requests but are never composed into a new instruction
+        List<String> all = List.of("discovery-strategy", "selection-strategy", "research-strategy", "script-strategy-2",
+                "script-craft-1", "direction-strategy", "audio-strategy", "anti-patterns-2", "script-strategy",
+                "anti-patterns", "review-strategy");
         var ifnova = profile("en-US", ContentStrategies.IFNOVA);
         for (ProductionStage stage : WORKER) {
             var instruction = WorkerInstructions.forProfile(stage, ifnova);
             String text = instruction.text();
-            assertThat(instruction.version()).isEqualTo("worker-instructions-10+ifnova-strategy-1");
+            assertThat(instruction.version()).isEqualTo("worker-instructions-10+ifnova-strategy-2");
             assertThat(count(text, master)).as(stage + " master once").isEqualTo(1);
             assertThat(count(text, rules)).as(stage + " rules once").isEqualTo(1);
             for (String name : all) {

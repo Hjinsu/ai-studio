@@ -103,11 +103,12 @@ public final class WorkerInstructions {
         }
         ContentStrategies.Pack pack = null;
         if (profile.contentStrategy() != null) {
-            pack = ContentStrategies.find(profile.contentStrategy())
-                    .orElseThrow(() -> new StrategyChanged("WORKER_STRATEGY_UNAVAILABLE"));
-            if (!pack.sha256().equals(profile.contentStrategySha256())) {
-                throw new StrategyChanged("WORKER_STRATEGY_CHANGED");
+            if (ContentStrategies.find(profile.contentStrategy()).isEmpty()) {
+                throw new StrategyChanged("WORKER_STRATEGY_UNAVAILABLE");
             }
+            // the bundled version this profile froze; an unknown hash means the pack text changed
+            pack = ContentStrategies.find(profile.contentStrategy(), profile.contentStrategySha256())
+                    .orElseThrow(() -> new StrategyChanged("WORKER_STRATEGY_CHANGED"));
         }
         boolean creative = stage == ProductionStage.SCENES || stage == ProductionStage.SCRIPT;
         if (pack == null && !creative) {
