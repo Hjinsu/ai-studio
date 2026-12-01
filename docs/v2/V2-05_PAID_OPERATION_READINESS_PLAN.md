@@ -69,9 +69,9 @@
 
 | SKU | 최대액 공식(원통화) | 근거 | 남은 공백 |
 |---|---|---|---|
-| Gemini TTS | (입력 상한 × 입력 단가 + `max_output_tokens` 1,700 × 출력 단가) / 1M. 입력 상한 = 요청 UTF-8 바이트 + 256(토큰 수 ≤ 바이트 수) | `max_output_tokens`를 항상 지정한다. CAPTEST에서 상한 도달 시 `incomplete`와 청구 ≤ 상한을 1회 관측했다 | **공식 문서에 "청구 ≤ max_output_tokens" 보장 문구가 없다.** R1 청구 대조로 관측 근거를 보강한다. **사용자 결정(2026-12-01): 위험 미승인** → `maximumChargeVerified=false` 유지([준비 자료 §3](V2-05_PAID_READINESS_PREP.md)). 2026-12-01 공식 문서 재조사(가격·모델·음성 생성·토큰·청구)에서도 보장 문구 없음. 사용량·청구액은 계정 집계로 일치. 글자 단위 대체 SKU(Cloud TTS Chirp 3: HD) 연동은 보류 |
+| Gemini TTS | (입력 상한 × 입력 단가 + `max_output_tokens` 1,700 × 출력 단가) / 1M. 입력 상한 = 요청 UTF-8 바이트 + 256(토큰 수 ≤ 바이트 수) | `max_output_tokens`를 항상 지정한다. CAPTEST에서 상한 도달 시 `incomplete`와 청구 ≤ 상한을 1회 관측했다 | **공식 문서에 "청구 ≤ max_output_tokens" 보장 문구가 없다.** R1 청구 대조로 관측 근거를 보강한다. **사용자 결정(2026-12-01): 위험 미승인** → `maximumChargeVerified=false` 유지([준비 자료 §3](V2-05_PAID_READINESS_PREP.md)). 2026-12-01 공식 문서 재조사(가격·모델·음성 생성·토큰·청구)에서도 보장 문구 없음. 사용량·청구액은 계정 집계로 일치. 글자 단위 대체 SKU(Cloud TTS Chirp 3: HD) 연동은 보류. **사용자 결정(2026-12-01, 변경): 이 SKU에 한해 제한적 청구 위험을 수용**한다. 플래그는 `false` 그대로이고, 위험 수용은 별도 기록(`maximumChargeRisk*`)으로 발송을 허용한다(§4-1) |
 | FLUX schnell | $0.003 × ceil(가로×세로/1,000,000) | 공식 페이지의 올림 규칙 | 4xx 과금 여부 미명시(예약 최대액으로 정산) |
-| Wan I2V flash | $0.05 × 요청 초(5 또는 10) | 공식 초 단가, Spike 2회 | 확인(2026-12-01): 무음 영상(`generate_audio=false`)은 정가의 25%로 청구된다([API 탭](https://fal.ai/models/wan/v2.6/image-to-video/flash/api)). Spike 2.5초·$0.125와 일치. 운영 어댑터는 항상 `generate_audio=false`를 보낸다. **최대 예약은 할인 전 정가를 유지**(할인은 승인 가격에 포함되지 않음) |
+| Wan I2V flash | $0.05 × 생성 요청 초(5 또는 10만 허용) | 공식 초 단가, Spike 2회 | 확인(2026-12-01): 무음 영상(`generate_audio=false`)은 정가의 25%로 청구된다([API 탭](https://fal.ai/models/wan/v2.6/image-to-video/flash/api)). Spike 2.5초·$0.125와 일치. 운영 어댑터는 항상 `generate_audio=false`를 보낸다. **최대 예약은 할인 전 정가를 유지**(할인은 승인 가격에 포함되지 않음) |
 
 **환율·세금·수수료 규칙**:
 
@@ -90,13 +90,30 @@
 | Wan I2V 5초 | 약 488원 | 약 488원 |
 | Wan I2V 10초 | 약 975원 | 약 975원 |
 
-## 5. 영상당 3,000원 상한 보장
+## 4-1. Gemini TTS 제한적 청구 위험 수용 정책 (사용자 결정 2026-12-01)
+
+| 항목 | 내용 |
+|---|---|
+| 대상 | **Gemini `gemini-3.8-flash-tts`(NARRATION) 하나.** 기존 모델과 Puck 음성을 유지한다 |
+| 검증 플래그 | `maximumChargeVerified=false`를 유지한다. 위험 수용은 이 플래그를 바꾸지 않고 별도 기록으로 관리한다 |
+| 수용 기록 | SKU 설정의 `maximumChargeRiskAcceptedBy`, `maximumChargeRiskAcceptedAt`, `maximumChargeRiskAcceptedUntil`, `maximumChargeRiskDecisionRef`(이 결정의 `DECISIONS.md` 항목). 하나라도 없거나, 유효 기간 밖이거나, 가격 `validUntil`을 넘으면 발송이 차단된다(`PROVIDER_RISK_ACCEPTANCE_INVALID`) |
+| 범위 제한 | 다른 공급자·모델에 기록해도 효력이 없다(`PROVIDER_RISK_ACCEPTANCE_OUT_OF_SCOPE`). 대상 SKU는 코드에 고정돼 있다 |
+| 유지되는 통제 | 가격 유효 기간, 청구 대조(`billingReconciled`), 권리 기록, 요청별 보수적 예약(입력 상한 + `max_output_tokens` × 출력 단가), 입력·출력 토큰 제한, 영상당 3,000원 운영 예산, 자동 재호출 금지, UNKNOWN 자동 재발송 금지, 실제 사용량 기록, 예약 초과 시 후속 유료 발송 차단 |
+| 감사 기록 | 위험 수용에 기대어 보낸 TTS는 정산 증빙(원장 proof)에 `maximum charge unverified, user risk accepted (<decisionRef>)`를 남긴다. 결과 음성 자산의 계보에도 `maximumCharge: USER_RISK_ACCEPTED`와 결정 참조를 남긴다 |
+| 최초 운영 | 사용자 직접 승인 방식으로 제한한다: 사용자 실행 Worker, 발송 스위치·첫 영상 지출 승인, 짧은 수용 기간(제작 세션 단위 권장) |
+| 하지 않는 것 | Chirp 3: HD 등 대체 TTS 연동, 추가 유료 Spike |
+
+## 5. 영상당 3,000원 운영 예산
+
+**3,000원은 보수적으로 관리하는 운영 예산이며, 실제 비용의 절대 상한을 보장하지 않는다.** Gemini TTS는 공식 최대 청구 보장이 없으므로(§4), 공급자가 예약보다 많이 청구하면 실제 비용이 3,000원을 넘을 수 있다. 이 경우 실제 사용량이 비용으로 기록되고, 그 요청의 후속 유료 발송은 차단된다(아래 마지막 항목).
+
 
 - 요청 생성 시 한도는 `min(채널 예산, 3,000원)`이다(`ProductionMediaBudget.requestLimit`).
 - 발송마다 같은 요청 잠금 안에서 `인정 비용 + 미확정 노출(UNKNOWN 등) + 이번 최대액 ≤ 한도`를 확인한다(`permits`). 넘으면 발송하지 않는다.
 - 미디어 계획은 TTS 실측 뒤 남은 잔액 안에서 I2V·이미지 조합을 고른다. 적합한 조합이 없으면 발송 없이 `MEDIA_PLAN_HOLD`로 대기한다.
 - 실패나 4xx는 예약 최대액으로 정산된다. UNKNOWN은 예약을 유지한 채 격리되고 자동 재발송하지 않는다. 그 결과 남은 잔액이 줄어 후속 발송이 보수적으로 막힌다.
 - 재생성은 새 요청(새 3,000원 한도)이므로 건별 사용자 승인이 필요하다.
+- 정산 금액이 예약 최대액을 넘으면 그 요청의 지출이 즉시 차단된다(`spending_blocked`). 이후 같은 요청의 어떤 유료 단계도 예약·발송하지 않는다.
 
 ## 6. 최초 영어 IFNOVA 영상 제작 설정(R3)
 
@@ -113,6 +130,7 @@
 - `real-pipeline-enabled=true`
 - `real-dispatch-enabled=false`(R5에서만 true)
 - `providers.skus[]` 3개: 단가, `priceVersion`, `validUntil`, 권리 기록(`rightsLicense`·`rightsEvidenceRef`·`rightsVerifiedBy`·`rightsVerifiedAt`·`rightsConditions`)
+- Gemini TTS SKU에만 위험 수용 기록(§4-1): `maximumChargeRiskAcceptedBy`, `maximumChargeRiskAcceptedAt`, `maximumChargeRiskAcceptedUntil`(가격 `validUntil` 이전), `maximumChargeRiskDecisionRef`. `maximumChargeVerified`는 `false`로 둔다
 - `audio-library-root`
 - `research.verified-documents-root`
 - `GEMINI_API_KEY`, `FAL_KEY`(`key_id:key_secret` 형식)
@@ -151,7 +169,7 @@
 아래 조건을 모두 충족하고 사용자가 서면으로 승인해야 `real-dispatch-enabled=true`로 바꾼다.
 
 1. R1 청구 대조 완료. SKU별 `billingReconciled=true` 근거 문서화
-2. SKU별 최대 청구 근거 확정(§4)과 TTS 위험 수용 결정 → `maximumChargeVerified=true`
+2. 최대 청구: FLUX·Wan은 근거 확정 후 `maximumChargeVerified=true`. Gemini TTS는 `false`를 유지하고 사용자 위험 수용 기록(§4-1)으로 발송한다
 3. SKU별 권리 기록 완성(공급자 약관, 상업 사용 조건, 검증자, 검증일)
 4. 오늘 날짜 기준 유효한 `priceVersion`(2027-01-01 이후에는 TTS 2배 단가)과 72시간 이내 환율 등록(세금·수수료 포함)
 5. 음원 라이브러리(§7)와 검증 자료(§8) 준비. 보호 실행기 준비 검사 통과

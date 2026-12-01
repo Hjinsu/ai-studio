@@ -121,4 +121,66 @@ class MediaPlannerTest {
         assertThat(MediaPlanner.plan(List.of(scene("a", Media.IMAGE, List.of(), false, Priority.NORMAL, "", 31_000),
                 scene("b", Media.IMAGE, List.of(), false, Priority.NORMAL, "", 30_000)), PRICES, new BigDecimal("3000")).status()).isEqualTo(Status.HOLD);
     }
+
+    /**
+     * Wan accepts 5 and 10 second clips only. The generated (quoted, reserved, requested) length is the smallest
+     * accepted clip that covers the scene with the existing short-freeze rule; the edited length follows the scene.
+     */
+    @Test
+    void generatedClipLengthIsAnAcceptedSupplierValueAndTheEditFollowsTheScene() {
+        var prices = new Prices(new BigDecimal("6"), Map.of(5, new BigDecimal("463"), 10, new BigDecimal("926")), false);
+        int[] scenes = {2_300, 5_000, 5_100, 7_000, 10_000, 12_000};
+        // {generated seconds, edited clip ms, freeze ms, still tail ms}
+        int[][] expected = {{5, 2_300, 0, 0}, {5, 5_000, 0, 0}, {5, 5_000, 100, 0}, {10, 7_000, 0, 0},
+                {10, 10_000, 0, 0}, {10, 10_000, 1_500, 500}};
+        var inputs = new java.util.ArrayList<SceneInput>();
+        for (int i = 0; i < scenes.length; i++) {
+            inputs.add(scene("s" + i, Media.IMAGE_TO_VIDEO, List.of(), true, Priority.CRITICAL, "", scenes[i]));
+        }
+        var plan = MediaPlanner.plan(inputs, prices, new BigDecimal("100000"));
+        assertThat(plan.status()).isEqualTo(Status.READY);
+        for (int i = 0; i < scenes.length; i++) {
+            var choice = plan.choices().get(i);
+            assertThat(new int[] {choice.videoSeconds(), choice.clipMs(), choice.freezeMs(), choice.stillTailMs()})
+                    .as("scene %d ms", scenes[i]).containsExactly(expected[i]);
+            assertThat(ProviderInputs_VIDEO_SECONDS).contains(choice.videoSeconds());
+            // the reservation follows the generated length, not the edited one
+            assertThat(choice.costKrw()).isEqualByComparingTo(new BigDecimal("6")
+                    .add(prices.videoKrwBySeconds().get(choice.videoSeconds())));
+        }
+        // the edited timeline is valid for every scene (clip + freeze + still tail = narration)
+        var shots = Shots.timeline(plan.choices(), java.util.Collections.nCopies(scenes.length,
+                Direction.parse("", null)));
+        assertThat(shots).extracting(Shots.Plan::durationMs).containsExactly(2_300, 5_000, 5_100, 7_000, 10_000, 12_000);
+
+        // slow motion still lets a shorter clip cover a longer scene within the existing factor limit
+        var slowPlan = MediaPlanner.plan(List.of(scene("slow", Media.IMAGE_TO_VIDEO, List.of(), true, Priority.CRITICAL,
+                "[SLOW_MOTION]", 7_000), scene("rest", Media.IMAGE, List.of(), false, Priority.NORMAL, "", 40_000)),
+                prices, new BigDecimal("100000"));
+        assertThat(slowPlan.status()).isEqualTo(Status.READY);
+        var slow = slowPlan.choices().getFirst();
+        assertThat(slow.videoSeconds()).isEqualTo(5);
+        assertThat(slow.clipMs()).isEqualTo(5_000);
+        assertThat(slow.slowFactor()).isEqualTo(1.4);
+    }
+
+    static final List<Integer> ProviderInputs_VIDEO_SECONDS =
+            com.aistudio.production.media.provider.ProviderInputs.VIDEO_SECONDS;
+
+    /** A trimmed clip whose strongest motion lies in the cut-off part is not confirmed automatically. */
+    @Test
+    void motionEvidenceCountsOnlyForTheEditedFootage() {
+        var direction = Direction.parse("", null);
+        var trimmed = new Shots.Plan("s1", Shots.Kind.CLIP, direction, 0, 2_300, 2_300, 1.0, 0, 0, 0, null);
+        var inside = new MotionProbe.Result(60, 0.4, 0.9, 1_800, true, true);
+        var outside = new MotionProbe.Result(150, 0.4, 0.9, 4_200, true, true);
+        assertThat(RealMediaWork.usedFootage(inside, trimmed)).isSameAs(inside);
+        assertThat(RealMediaWork.usedFootage(outside, trimmed)).isNull();
+        // an untrimmed clip keeps its probe exactly as before
+        var full = new Shots.Plan("s1", Shots.Kind.CLIP, direction, 0, 5_000, 5_000, 1.0, 0, 0, 0, null);
+        assertThat(RealMediaWork.usedFootage(outside, full)).isSameAs(outside);
+        assertThat(RealMediaWork.usedFootage(null, trimmed)).isNull();
+        // with no confirmed probe the motion QC does not pass on its own (it goes to the existing motion review)
+        assertThat(RealQc.subjectMotion(new RealQc.SceneEvidence("s1", true, Shots.Kind.CLIP, null))).isFalse();
+    }
 }

@@ -240,7 +240,7 @@ public class RealMediaWork {
             if (profile.approvedSkus().contains(VIDEO_SKU) && suppliers.sku("fal", VIDEO_SKU).isPresent()) {
                 try {
                     var video = sku(profile, VIDEO_SKU);
-                    for (int seconds = 2; seconds <= 10; seconds++) {
+                    for (int seconds : ProviderInputs.VIDEO_SECONDS) {
                         // Quote only. The start-frame hash is resolved from an adopted image before the video item exists.
                         var quoteInput = new ProviderInputs.Video(ProviderInputs.SCHEMA, video.namespace(), video.sku(),
                                 video.priceVersion(), first.id(), "Price check", "", "0".repeat(64), seconds, "720p");
@@ -472,7 +472,7 @@ public class RealMediaWork {
             var sprite = images.get("sprite:" + shot.sceneId());
             var video = videos.get("video:" + shot.sceneId());
             byte[] clip = video == null ? null : support.read(context, video);
-            var probe = clip == null ? null : composer.probe("motion" + i + ".mp4", clip);
+            var probe = usedFootage(clip == null ? null : composer.probe("motion" + i + ".mp4", clip), shot);
             if (probe != null && probe.confidentPeak()) {
                 shot = shot.withHit(probe.peakMs());
             }
@@ -600,6 +600,19 @@ public class RealMediaWork {
                 FixtureCatalog.derived(java.time.Instant.now().toString()), "", List.of()));
         return new MediaEffectPort.Payload(role, role == Role.MP4 ? "video/mp4" : "application/json",
                 bytes.length, support.encodeText(lineage), rights, () -> new java.io.ByteArrayInputStream(bytes));
+    }
+
+    /**
+     * The clip's motion evidence for the edited footage only. A clip generated longer than its scene is trimmed to
+     * {@code clipMs}; when its strongest motion lies in the trimmed-off part, the action is not confirmed in what the
+     * viewer sees, so the shot is treated like a clip without a confident probe: subject motion and screen-event cues
+     * go to the existing motion and cue reviews instead of being confirmed automatically.
+     */
+    static MotionProbe.Result usedFootage(MotionProbe.Result probe, Shots.Plan shot) {
+        if (probe == null || shot.kind() != Shots.Kind.CLIP || probe.peakMs() <= shot.clipMs()) {
+            return probe;
+        }
+        return null;
     }
 
     private AudioLibrary.Loaded audioLibrary() {

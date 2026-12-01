@@ -143,6 +143,10 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
                 + "usage in=%s out=%s status=%s price=%s; console reconciliation pending".formatted(
                 usage.path("total_input_tokens").asString("?"), usage.path("total_output_tokens").asString("?"),
                 status, sku.priceVersion());
+        if (sku.dispatchesUnderRiskAcceptance()) {
+            // V2-05: the maximum charge is not verified; this send relied on the recorded user risk acceptance.
+            evidence += "; maximum charge unverified, user risk accepted (" + sku.maximumChargeRisk().decisionRef() + ")";
+        }
         if (!"completed".equals(status) || audio.size() != 1) {
             // H02: incomplete means truncated narration. It is an executed failure; nothing regenerates it.
             return failed(requestId, amount, evidence + "; " + (audio.size() != 1 ? "audio parts " + audio.size()
@@ -174,6 +178,10 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
         lineage.put("inputTokens", usage.path("total_input_tokens").asLong(-1));
         lineage.put("outputTokens", usage.path("total_output_tokens").asLong(-1));
         lineage.put("mode", http instanceof FakeProviderHttp ? "FAKE" : "REAL");
+        if (sku.dispatchesUnderRiskAcceptance()) {
+            lineage.put("maximumCharge", "USER_RISK_ACCEPTED");
+            lineage.put("maximumChargeDecisionRef", sku.maximumChargeRisk().decisionRef());
+        }
         var payload = new Payload(Role.SOURCE_AUDIO, "audio/wav", wav.length, json.writeValueAsString(lineage),
                 json.writeValueAsString(sku.rightsRecord(fileSha)), () -> new ByteArrayInputStream(wav));
         return new ProviderResult(new ExecutionProof(requestId, "audio-" + fileSha.substring(0, 32), amount,

@@ -146,7 +146,11 @@ public final class MediaPlanner {
         };
     }
 
-    /** Smallest approved clip length that covers the scene with at most a short freeze or allowed slow motion. */
+    /**
+     * Smallest approved clip length that covers the scene with at most a short freeze or allowed slow motion. The
+     * generated length ({@code videoSeconds}, what is quoted, reserved and requested) is separate from the edited
+     * length ({@code clipMs}): a clip longer than the scene is trimmed to the scene, so edit lengths stay free.
+     */
     private static Choice clip(SceneInput scene, Prices prices, Media media, BigDecimal startFrameKrw) {
         int ms = scene.narrationMs();
         boolean slow = scene.direction().edits().contains(Direction.Edit.SLOW_MOTION);
@@ -162,7 +166,11 @@ public final class MediaPlanner {
             if (gap <= MAX_FREEZE_MS || seconds == durations.getLast()) {
                 int freeze = Math.min(gap, MAX_FREEZE_MS);
                 int still = gap - freeze;
-                return new Choice(scene.intent().id(), media, media == Media.IMAGE_TO_VIDEO ? 1 : 0, seconds, clipMs,
+                int usedMs = covered > ms ? ms : clipMs; // factor is 1 here: slow motion only stretches short clips
+                if (usedMs < 1_000) {
+                    return null; // too short to edit as a clip
+                }
+                return new Choice(scene.intent().id(), media, media == Media.IMAGE_TO_VIDEO ? 1 : 0, seconds, usedMs,
                         factor, freeze, still, ms, true, true,
                         startFrameKrw.add(prices.videoKrwBySeconds().get(seconds)), false);
             }

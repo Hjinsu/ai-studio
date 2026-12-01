@@ -13,10 +13,16 @@ import com.aistudio.production.contract.ProductionMediaSupplier.Output;
  * One approved supplier SKU, loaded from configuration (never hard-coded in adapters). Dispatch also needs
  * documented evidence for the maximum charge, a reconciled real bill and verified usage rights; a missing piece of
  * evidence keeps the SKU quotable for display but blocks paid dispatch.
+ *
+ * <p>V2-05 policy: without a verified maximum charge, the one SKU listed in {@link #riskAcceptable} may still be
+ * dispatched under a recorded user risk acceptance ({@code maximumChargeRisk}). The verification flag itself stays
+ * {@code false}; every other gate (price window, reconciled bill, rights, per-request reservation and budget) still
+ * applies, and an acceptance on any other SKU never opens dispatch.
  */
 public record ApprovedSku(boolean enabled, String namespace, String sku, Output output, String endpoint,
         String priceVersion, String currency, Map<Unit, BigDecimal> unitPrices, Instant validUntil,
-        boolean maximumChargeVerified, boolean billingReconciled, Rights rights, String queueAppPath) {
+        boolean maximumChargeVerified, boolean billingReconciled, Rights rights, String queueAppPath,
+        RiskAcceptance maximumChargeRisk) {
     public enum Unit { INPUT_TOKEN_PER_MILLION, OUTPUT_TOKEN_PER_MILLION, MEGAPIXEL, SECOND }
 
     /** Usage-rights evidence for supplier output. All text fields are required for publication. */
@@ -27,7 +33,34 @@ public record ApprovedSku(boolean enabled, String namespace, String sku, Output 
         }
     }
 
+    /**
+     * A user's recorded decision to accept that the supplier documents no upper bound of the billed amount. It is
+     * valid from {@code acceptedAt} until {@code acceptedUntil}, and never beyond the SKU's price window, so a new
+     * price version needs a new decision. {@code decisionRef} points to the written decision (for example the
+     * DECISIONS.md entry) and is recorded with every settled operation that relied on it.
+     */
+    public record RiskAcceptance(String acceptedBy, Instant acceptedAt, Instant acceptedUntil, String decisionRef) {
+        boolean complete() {
+            return present(acceptedBy) && present(decisionRef) && acceptedBy.length() <= 120
+                    && decisionRef.length() <= 120 && acceptedAt != null && acceptedUntil != null
+                    && acceptedAt.isBefore(acceptedUntil);
+        }
+    }
+
+    /** The only SKU whose unverified maximum charge a user may accept (approved 2026-12-01). */
+    static boolean riskAcceptable(String namespace, String sku, Output output) {
+        return "gemini".equals(namespace) && "gemini-3.8-flash-tts".equals(sku) && output == Output.NARRATION;
+    }
+
     private static final Pattern IDENT = Pattern.compile("[a-z0-9][a-z0-9._/-]{0,95}");
+
+    /** An SKU without a user risk acceptance (every SKU before the V2-05 policy). */
+    public ApprovedSku(boolean enabled, String namespace, String sku, Output output, String endpoint,
+            String priceVersion, String currency, Map<Unit, BigDecimal> unitPrices, Instant validUntil,
+            boolean maximumChargeVerified, boolean billingReconciled, Rights rights, String queueAppPath) {
+        this(enabled, namespace, sku, output, endpoint, priceVersion, currency, unitPrices, validUntil,
+                maximumChargeVerified, billingReconciled, rights, queueAppPath, null);
+    }
 
     public ApprovedSku {
         Objects.requireNonNull(output);
@@ -61,7 +94,17 @@ public record ApprovedSku(boolean enabled, String namespace, String sku, Output 
             return "PROVIDER_PRICE_EXPIRED";
         }
         if (!maximumChargeVerified) {
-            return "PROVIDER_MAX_CHARGE_UNVERIFIED";
+            if (maximumChargeRisk == null) {
+                return "PROVIDER_MAX_CHARGE_UNVERIFIED";
+            }
+            if (!riskAcceptable(namespace, sku, output)) {
+                return "PROVIDER_RISK_ACCEPTANCE_OUT_OF_SCOPE";
+            }
+            if (!maximumChargeRisk.complete() || maximumChargeRisk.acceptedAt().isAfter(now)
+                    || !maximumChargeRisk.acceptedUntil().isAfter(now)
+                    || maximumChargeRisk.acceptedUntil().isAfter(validUntil)) {
+                return "PROVIDER_RISK_ACCEPTANCE_INVALID";
+            }
         }
         if (!billingReconciled) {
             return "PROVIDER_BILLING_UNRECONCILED";
@@ -70,6 +113,11 @@ public record ApprovedSku(boolean enabled, String namespace, String sku, Output 
             return "PROVIDER_RIGHTS_UNVERIFIED";
         }
         return null;
+    }
+
+    /** True when a dispatch allowed by {@link #dispatchBlocker} relies on the user's risk acceptance. */
+    public boolean dispatchesUnderRiskAcceptance() {
+        return !maximumChargeVerified && maximumChargeRisk != null;
     }
 
     /** Rights record in the shape the shared media store requires; only issued for a verified SKU. */

@@ -19,14 +19,21 @@ public record ProviderProperties(String geminiKeyEnv, String falKeyEnv, List<Sku
     public record Sku(Boolean enabled, String namespace, String sku, Output output, String endpoint,
             String priceVersion, String currency, Map<ApprovedSku.Unit, BigDecimal> unitPrices, Instant validUntil,
             Boolean maximumChargeVerified, Boolean billingReconciled, String rightsLicense, String rightsEvidenceRef,
-            String rightsVerifiedBy, Instant rightsVerifiedAt, String rightsConditions, String queueAppPath) {
+            String rightsVerifiedBy, Instant rightsVerifiedAt, String rightsConditions, String queueAppPath,
+            String maximumChargeRiskAcceptedBy, Instant maximumChargeRiskAcceptedAt,
+            Instant maximumChargeRiskAcceptedUntil, String maximumChargeRiskDecisionRef) {
         ApprovedSku approved() {
             ApprovedSku.Rights rights = rightsLicense == null ? null : new ApprovedSku.Rights(rightsLicense,
                     rightsEvidenceRef, rightsVerifiedBy, rightsVerifiedAt, rightsConditions);
+            // V2-05: a user risk acceptance is recorded separately; maximumChargeVerified is never derived from it.
+            boolean risk = maximumChargeRiskAcceptedBy != null || maximumChargeRiskAcceptedAt != null
+                    || maximumChargeRiskAcceptedUntil != null || maximumChargeRiskDecisionRef != null;
+            ApprovedSku.RiskAcceptance acceptance = risk ? new ApprovedSku.RiskAcceptance(maximumChargeRiskAcceptedBy,
+                    maximumChargeRiskAcceptedAt, maximumChargeRiskAcceptedUntil, maximumChargeRiskDecisionRef) : null;
             return new ApprovedSku(Boolean.TRUE.equals(enabled), namespace, sku, output, endpoint, priceVersion,
                     currency, unitPrices == null ? Map.of() : unitPrices, validUntil,
                     Boolean.TRUE.equals(maximumChargeVerified), Boolean.TRUE.equals(billingReconciled), rights,
-                    queueAppPath);
+                    queueAppPath, acceptance);
         }
     }
 

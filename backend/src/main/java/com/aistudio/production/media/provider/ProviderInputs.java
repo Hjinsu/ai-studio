@@ -83,6 +83,13 @@ public final class ProviderInputs {
         }
     }
 
+    /**
+     * Clip lengths the image-to-video model accepts and the app may request (seconds). The supplier schema of
+     * {@code wan/v2.6/image-to-video/flash} lists 5, 10 and 15; the first operation uses 5 and 10 only. The quote,
+     * the reservation, the frozen input and the request payload all use this generated length, never the edited one.
+     */
+    public static final java.util.List<Integer> VIDEO_SECONDS = java.util.List.of(5, 10);
+
     /** Maximum charge of the frozen input under the approved price, rounded up to the supplier's minor unit. */
     public static Quote quote(ApprovedSku sku, Object input, Instant now) {
         String blocked = sku.dispatchBlocker(now);
@@ -101,6 +108,11 @@ public final class ProviderInputs {
             }
             case Video v -> {
                 require(sku, Output.IMAGE_TO_VIDEO, v.providerNamespace(), v.sku(), v.priceVersion());
+                if (!VIDEO_SECONDS.contains(v.durationSeconds())) {
+                    // Blocked before any reservation; an older frozen input keeps parsing so its sent job recovers.
+                    throw new ProviderBlocked("PROVIDER_VIDEO_DURATION_UNSUPPORTED",
+                            "Requested clip length is not an accepted supplier duration");
+                }
                 yield sku.price(Unit.SECOND).multiply(BigDecimal.valueOf(v.durationSeconds()));
             }
             default -> throw new IllegalArgumentException("Unsupported supplier input");

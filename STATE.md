@@ -15,6 +15,23 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05-PAID-POLICY · TTS 제한적 위험 수용·Wan 5/10초 · IMPLEMENTED · 검수 대기 (2026-12-01 KST, 회사 PC)
+
+- Claude Code. 브랜치 `v2/05-paid-policy`, 기준 `review/v2-05-audio-final` `c58585f`에 운영 준비 문서 `5b9e528`을 병합했다(`c937678`). [수정 보고서](docs/reports/V2-05_PAID_POLICY_FIX_REPORT.md), 결정은 `DECISIONS.md`.
+- **Gemini TTS**: `maximumChargeVerified=false`를 유지한다. 사용자 위험 수용 기록(`maximumChargeRisk*`)이 있고 가격 기간 안일 때만 발송한다.
+  - 대상은 `gemini-3.8-flash-tts`로 코드에서 고정했다. 다른 SKU는 `OUT_OF_SCOPE`다.
+  - 원장 증빙과 자산 계보에 결정 참조를 남긴다.
+  - 예약 초과 정산 시 그 요청의 후속 유료 발송을 차단하는 기존 동작을 IT로 확인했다.
+  - 3,000원은 운영 예산이며 절대 상한이 아니라고 명시했다.
+- **Wan**: 생성 요청 길이를 5·10초로 제한했다(견적·예약·동결·payload 일치, 그 밖의 길이는 예약 전 차단). 생성 길이와 편집 길이를 분리했다.
+  - 잘린 부분에만 움직임이 있으면 기존 움직임·큐 검수로 보낸다.
+  - 5.1초 장면은 기존 정지 정책으로 5초 생성 + 0.1초 정지가 된다(사용자 확인 필요).
+- **테스트**: 격리 MariaDB 11.8.2, 보호 FFmpeg, `--rerun-tasks` 전체 회귀:
+  - 단위 418(건너뜀 2), 통합 314(건너뜀 1), 실패 0, bootJar 성공
+  - `PaidOperationPolicyTest` 13, `PlanningExecutionIT` 67, `ProductMediaIT` 20/20
+- 하지 않은 것: 유료 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker, 업로드, main/integration 병합, migration·OpenAPI 변경, Chirp 3: HD.
+- **다음**: CI 확인 → 독립 검수 → 사용자 승인.
+
 ### V2-05-AUDIO-PRECHECK · APPROVED · 사용자 최종 승인 (2026-12-01 KST)
 
 - 승인 기준 `review/v2-05-audio-final` `5f00151592347e4a859f5c1f772847ac4d16f8b0`. AP-R01~03 CLOSED, 실제 JVM 재시작 복구, 운영 카탈로그 Fake E2E 11단계, 미해결 예약 0건, 기준 CI 7/7을 수용했다. I2V 발송과 브라우저 재검수는 범위 밖이었다.

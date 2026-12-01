@@ -843,6 +843,46 @@ class PlanningExecutionIT {
         }
     }
 
+    /**
+     * V2-05 paid policy: the TTS maximum charge is not verified, so a bill above the reservation must be caught. The
+     * actual usage is recorded as the cost and the request's spending is blocked, so no later paid stage reserves or
+     * sends (the shared permit check, see ProductionCostIT#overrunsAreRecordedAndBlockSubsequentSpending).
+     */
+    @Test
+    void narrationBilledAboveItsReservationIsRecordedAndBlocksFurtherPaidDispatch() throws Exception {
+        long request = plannedForNarration(List.of(criticalImpact()));
+        Ports.narrationDuration.set(42);
+        Ports.narrationOutputTokens.set(5_000_000L); // far above the reserved max_output_tokens
+        try {
+            executor.runOnce("media-worker-overrun");
+        } finally {
+            Ports.narrationDuration.remove();
+            Ports.narrationOutputTokens.remove();
+        }
+        var tts = jdbc.queryForMap("""
+                SELECT r.estimate_original, r.recognized_cost_krw, r.reserved_remaining_krw FROM provider_operation o
+                JOIN production_step s ON s.id = o.production_step_id
+                JOIN budget_reservation r ON r.id = o.reservation_id
+                WHERE o.production_request_id = ? AND s.stage = 'TTS'
+                """, request);
+        BigDecimal reserved = (BigDecimal) tts.get("estimate_original");
+        BigDecimal recognized = (BigDecimal) tts.get("recognized_cost_krw");
+        // 100 x 10 / 1M + 5,000,000 x 10 / 1M KRW: the billed usage, not the reservation
+        assertThat(recognized).isGreaterThanOrEqualTo(new BigDecimal("50"));
+        assertThat(recognized).isGreaterThan(reserved);
+        assertThat((BigDecimal) tts.get("reserved_remaining_krw")).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(jdbc.queryForObject("SELECT spending_blocked FROM production_request WHERE id = ?", Boolean.class,
+                request)).isTrue();
+        // nothing after the narration reserves or sends
+        makeDue(request);
+        executor.runOnce("media-worker-after-overrun");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM provider_operation o JOIN production_step s ON s.id = o.production_step_id
+                WHERE o.production_request_id = ? AND s.stage <> 'TTS' AND s.stage IN ('IMAGE')
+                """, Integer.class, request)).isZero();
+        assertThat(count(OPERATIONS, request)).isEqualTo(1);
+    }
+
     private Map<String, Object> ttsStep(long request) {
         return jdbc.queryForMap("SELECT id, status, attempts, last_error_code, retry_at FROM production_step"
                 + " WHERE production_request_id = ? AND stage = 'TTS'", request);
@@ -1443,6 +1483,8 @@ class PlanningExecutionIT {
     @TestConfiguration
     static class Ports {
         private static final ThreadLocal<Integer> narrationDuration = new ThreadLocal<>();
+        /** Billed output tokens the fixture narration reports in its usage; unset means no usage block. */
+        private static final ThreadLocal<Long> narrationOutputTokens = new ThreadLocal<>();
 
         @Bean
         @Primary
@@ -1472,8 +1514,15 @@ class PlanningExecutionIT {
                 wav.putInt(0x61746164).putInt(dataBytes);
                 var audio = Map.of("type", "audio", "mime_type", "audio/wav",
                         "data", java.util.Base64.getEncoder().encodeToString(wav.array()));
-                return new ProviderHttp.Reply(200, "application/json", json.writeValueAsBytes(Map.of(
-                        "status", "completed", "steps", List.of(Map.of("content", List.of(audio))))));
+                var reply = new java.util.LinkedHashMap<String, Object>();
+                reply.put("status", "completed");
+                reply.put("steps", List.of(Map.of("content", List.of(audio))));
+                Long billedOutput = narrationOutputTokens.get();
+                if (billedOutput != null) {
+                    reply.put("usage", Map.of("total_input_tokens", 100, "total_output_tokens", billedOutput,
+                            "total_thought_tokens", 0));
+                }
+                return new ProviderHttp.Reply(200, "application/json", json.writeValueAsBytes(reply));
             };
             return new MediaSuppliers(List.of(sku, image), transport, () -> "x".repeat(24),
                     () -> "xxxx:xxxx", json, clock);
