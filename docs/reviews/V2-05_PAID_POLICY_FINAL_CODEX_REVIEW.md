@@ -2,6 +2,8 @@
 
 2026-12-01 KST · Codex · **수정 후 재검수, 승인 보류**
 
+> **최종 승인(2026-12-01, 사용자)**: PP-R01~R03 및 Wan 길이 계약의 제품 구현 APPROVED. 운영 기준 브랜치 `review/v2-05-paid-policy-final`, 승인 기준 SHA `a5110247065881689c275ed95e84fa7b7802c889`(제품 코드 `cb2837b`과 동일), CI 46583455926 7/7. 공급자 권리·유료 발송·운영 DB 변경 승인은 별도다.
+
 검수 대상 `origin/v2/05-paid-policy` `827dfac21a0f8a6b599b25bb2b5918cdfc8d3a55`, 구현 diff `c937678..827dfac`. Claude의 [수정 보고서](../reports/V2-05_PAID_POLICY_FIX_REPORT.md)와 승인 기준 `c58585f20507f39b0e30837f321d384094a1c2d8`를 대조했다. 원격 최신 SHA의 [CI 46560614418](https://github.com/Hjinsu/ai-studio/actions/runs/46560614418)은 **7/7 성공**이다.
 
 ## 필수 수정

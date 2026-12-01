@@ -27,6 +27,7 @@
 | V2-05A | Claude Code | **APPROVED (2026-12-01, `v2/05-final`에 통합)** | IFNOVA 고정 콘텐츠 전략(en-US). [구현 보고서](docs/reports/V2-05A_CONTENT_STRATEGY_REPORT.md) |
 | V2-05A-FIX | Claude Code | **APPROVED (2026-12-01, `v2/05-final`에 통합)** | A-H01~A-H03·A-M01·A-M02·A-L01 CLOSED. [1차](docs/reports/V2-05A_FIX_REPORT.md) · [2차 수정 보고서](docs/reports/V2-05A_FIX_ROUND2_REPORT.md) |
 | V2-05-AUDIO-PRECHECK | Claude Code 구현 · Codex 독립 검수 · 사용자 승인 | **APPROVED (2026-12-01)** | 기준 `5f00151`, AP-R01~03 CLOSED, JVM 복구·Fake E2E 11단계·미해결 예약 0건·CI 7/7. I2V 발송과 브라우저 재검수 범위 밖. [최종 승인](docs/reports/V2-05_AUDIO_PRECHECK_APPROVAL_AND_CATALOG_R2.md) |
+| V2-05-PAID-POLICY | Claude Code 구현 · Codex PP 수정 · Claude·Codex 독립 검수 · 사용자 승인 | **APPROVED (2026-12-01, 제품 구현)** · 공급자 권리·유료 발송·운영 DB 변경 승인은 별도 | 운영 기준 `review/v2-05-paid-policy-final`, 승인 기준 `a511024`(제품 `cb2837b`), CI 46583455926 7/7. PP-R01~R03 CLOSED, Wan 5·10초 길이 계약 충족, Gemini `maximumChargeVerified=false` 유지. [Claude 최종 검수](docs/reviews/V2-05_PAID_POLICY_FINAL_CLAUDE_REVIEW.md) · [DB 리허설](docs/reports/V2-05_COMPANY_DB_MIGRATION_REHEARSAL.md) |
 | V2-05-PAID-READINESS | 사용자 승인 / Claude Code·Codex 준비 | PLANNED · 사용자 승인 대기 | 실제 유료 운영 사전 검증. 신규 유료 호출·발송 스위치·운영 DB 변경 없음. [사전 검증 계획](docs/v2/V2-05_PAID_OPERATION_READINESS_PLAN.md) |
 
 [품질·수익화 요구사항](docs/v2/05_CONTENT_QUALITY_AND_MONETIZATION.md)은 V2-02~08의 단계별 인수 기준에 적용한다. V2-01은 검수·재생성까지 동일 제작 요청 비용 경계를 제공한다. FFmpeg·FFprobe 준비는 V2-04에 포함한다.

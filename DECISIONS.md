@@ -368,3 +368,26 @@ V10의 `ck_pd_response`는 DISCOVER 응답 존재와 유료 provider_operation �
 - 공식 가격과 요청 규격을 근거로 보수적 예약을 유지한다.
 - 실패·취소 과금이 불확실한 경우를 0원으로 간주하지 않는다(예약 최대액 정산).
 - 실제 공급자 활성화 승인은 별도다. 공급자 문의 문안과 공식 근거는 보존한다.
+
+## V2-05 유료 운영 정책 제품 구현 최종 승인 (2026-12-01 KST)
+
+**사용자 승인.** PP-R01~R03 및 Wan 길이 계약의 제품 구현을 APPROVED로 기록한다.
+
+- **운영 기준**: 브랜치 `review/v2-05-paid-policy-final`, 승인 기준 SHA `a5110247065881689c275ed95e84fa7b7802c889`.
+  - 제품 코드는 `cb2837b8d39efe70019d4df2817d8b79f97ac5ec`과 동일하다.
+  - CI run 46583455926 7/7 성공.
+- **근거**:
+  - [Claude 최종 독립 검수](docs/reviews/V2-05_PAID_POLICY_FINAL_CLAUDE_REVIEW.md): PP-R01~R03 CLOSED, 출시 차단 결함 없음
+  - [Codex 검수](docs/reviews/V2-05_PAID_POLICY_FINAL_CODEX_REVIEW.md), [PP 수정 보고서](docs/reports/V2-05_PAID_POLICY_PP_FIX_REPORT.md)
+- **Wan 길이 계약 충족**: 필요 5초 이하는 5초, 5초 초과 10초 이하는 10초를 생성한다. 정지는 명시 연출만 허용한다. 견적·예약·동결·payload가 일치하고, `generate_audio=false`와 정가 예약을 유지한다.
+- **운영 DB 리허설**: Codex `1c619d5`(`docs/v2-05-company-db-rehearsal`). 결과는 최종 제품에 유효하다.
+  - 리허설 제품 기준 `cb2837b`과 최종 기준 사이에 migration·운영 기동 관련 변경이 없다.
+  - 리허설 문서는 운영 기준 브랜치에 보존했다.
+- **유지**: 기존 V2-05·V2-05A·음원 사전 검증 APPROVED. Gemini `maximumChargeVerified=false`. 3,000원은 운영 예산이며 절대 상한이 아니다.
+- **별도 승인으로 남는 것**: 실제 공급자 권리 승인, 유료 발송(`real-dispatch-enabled`) 승인, 운영 DB migration 적용, FLUX·Wan `maximumChargeVerified`, 업로드, main/integration 병합.
+- **BACKLOG(출시 비차단, 보존)**:
+  1. 길이 계약 이전 Wan 동결 입력:
+     - 미발송 비허용 길이는 견적에서 차단(지출 0)되므로 새 요청으로 진행한다.
+     - 이미 접수된 레거시 길이 작업의 끝까지 복구하는 회귀를 보강한다.
+  2. 필요 5초를 넘는 슬로모션 장면은 사용 구간과 무관하게 10초를 생성·예약한다. 비용 효율 개선은 별도 정책 결정이다.
+  3. JVM 재시작 뒤 승인 감사 유지 시험을 저장소 안 회귀로 옮긴다.

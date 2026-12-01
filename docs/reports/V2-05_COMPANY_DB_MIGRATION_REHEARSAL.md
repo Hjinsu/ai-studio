@@ -1,6 +1,8 @@
 # V2-05 회사 PC 운영 DB 백업 및 migration 리허설
 
 2026-12-01 KST · Codex · **리허설 완료, 운영 적용 별도 승인 대기**
+
+> **최종 제품과의 관계(2026-12-01 확인)**: 이 리허설의 제품 기준 `cb2837b`과 최종 승인 기준 `a511024` 사이의 변경은 `.github/workflows/ci.yml`의 CI 대상 한 줄, `STATE.md`, 검수·미해결 조건 문서뿐이다. `backend/src/main`(migration V1~V18 포함), 빌드 설정, `infra`, 프런트 소스에는 변경이 없다. 따라서 이 리허설 결과(V6·V9~V18 적용, prod 기동)는 최종 제품에 그대로 유효하다. 운영 DB 적용은 별도 승인 대상이다.
 브랜치 v2/05-paid-policy-fix · 제품 기준 cb2837b8d39efe70019d4df2817d8b79f97ac5ec · PP-R01~03 독립 검수 대기
 
 [회사 PC 운영 준비 가이드](../guides/V2-05_COMPANY_OPERATIONS_PREPARATION.md)의 절차를 사용했다. DB 변경은 별도 임시 인스턴스로 제한했다. 운영용 MariaDB 서비스는 중단하지 않았다.

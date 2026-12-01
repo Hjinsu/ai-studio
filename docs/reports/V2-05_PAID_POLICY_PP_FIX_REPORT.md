@@ -2,6 +2,8 @@
 
 2026-12-01 KST · Codex · **IMPLEMENTED · Claude 독립 검수 대기**
 
+> **최종 승인(2026-12-01, 사용자)**: PP-R01~R03 및 Wan 길이 계약의 제품 구현 APPROVED. 운영 기준 브랜치 `review/v2-05-paid-policy-final`, 승인 기준 SHA `a5110247065881689c275ed95e84fa7b7802c889`(제품 코드 `cb2837b`과 동일), CI 46583455926 7/7. 공급자 권리·유료 발송·운영 DB 변경 승인은 별도다.
+
 기준 제품 `827dfac21a0f8a6b599b25bb2b5918cdfc8d3a55`, 독립 검수 `787af3d0c1299a188da62bec251336ec6c97398c`. 수정 브랜치 `v2/05-paid-policy-fix`. 기존 음원 사전 검증 및 V2-05·V2-05A 승인과 운영 준비 문서를 보존했다. [독립 검수](../reviews/V2-05_PAID_POLICY_FINAL_CODEX_REVIEW.md)
 
 ## 변경

@@ -2,6 +2,8 @@
 
 **IMPLEMENTED · 독립 검수 대기** · 2026-12-01 KST · 담당 Claude Code
 
+> **최종 승인(2026-12-01, 사용자)**: PP-R01~R03 및 Wan 길이 계약의 제품 구현 APPROVED. 운영 기준 브랜치 `review/v2-05-paid-policy-final`, 승인 기준 SHA `a5110247065881689c275ed95e84fa7b7802c889`(제품 코드 `cb2837b`과 동일), CI 46583455926 7/7. 공급자 권리·유료 발송·운영 DB 변경 승인은 별도다.
+
 | 항목 | 값 |
 |---|---|
 | 브랜치 | `v2/05-paid-policy`(별도 worktree) |

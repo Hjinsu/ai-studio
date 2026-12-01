@@ -2,6 +2,8 @@
 
 2026-12-01 KST · Codex · 기준 v2/05-paid-policy-fix, cb2837b8d39efe70019d4df2817d8b79f97ac5ec · Claude 독립 검수 대기
 
+> **최종 제품과의 관계(2026-12-01 확인)**: 이 리허설의 제품 기준 `cb2837b`과 최종 승인 기준 `a511024` 사이의 변경은 `.github/workflows/ci.yml`의 CI 대상 한 줄, `STATE.md`, 검수·미해결 조건 문서뿐이다. `backend/src/main`(migration V1~V18 포함), 빌드 설정, `infra`, 프런트 소스에는 변경이 없다. 따라서 이 리허설 결과(V6·V9~V18 적용, prod 기동)는 최종 제품에 그대로 유효하다. 운영 DB 적용은 별도 승인 대상이다.
+
 [유료 운영 계획](../v2/V2-05_PAID_OPERATION_READINESS_PLAN.md)과 [사용자 실행 Worker 절차](V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md)를 재사용한다. 이번 작업은 읽기 전용 DB 점검과 문서 작성으로 한정했다. 아래 명령은 승인 후 사용자가 실행한다.
 
 ## DB 현황과 migration

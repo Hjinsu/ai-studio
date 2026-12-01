@@ -15,6 +15,20 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05-PAID-POLICY · APPROVED · 제품 구현 최종 승인 (2026-12-01 KST)
+
+- **사용자 최종 승인**: PP-R01~R03 및 Wan 길이 계약 제품 구현. PP-R01~R03는 CLOSED를 유지하고, Wan 길이 계약 충족을 기록한다.
+- **운영 기준 브랜치**: `review/v2-05-paid-policy-final`. 승인 기준 SHA `a5110247065881689c275ed95e84fa7b7802c889`(제품 코드 = `cb2837b`), CI 46583455926 7/7.
+- 기존 V2-05·V2-05A·음원 사전 검증 APPROVED를 유지한다. 운영 음원은 `ifnova-audio-2026-12-ops-r2`, 155개다.
+- **운영 DB 리허설**: Codex `1c619d5`의 문서 2건을 이 브랜치에 병합해 보존했다.
+  - [리허설 보고서](docs/reports/V2-05_COMPANY_DB_MIGRATION_REHEARSAL.md): 백업, 격리 복원, V6·V9~V18 적용, prod 기동
+  - [회사 PC 운영 준비](docs/guides/V2-05_COMPANY_OPERATIONS_PREPARATION.md)
+  - 리허설 제품 `cb2837b`과 최종 기준 사이의 차이는 CI 대상·STATE·문서뿐이다. migration·`backend/src/main`·빌드·`infra`·프런트 변경은 0건이다.
+- **유지**: Gemini `maximumChargeVerified=false`.
+- **별도 승인**: 공급자 권리, 유료 발송, 운영 DB 변경, FLUX·Wan `maximumChargeVerified`, 업로드, main/integration 병합.
+- **BACKLOG 3건**: 레거시 Wan 길이 접수 건 복구 회귀, 슬로모션 10초 버킷 비용, JVM 재시작 감사 시험의 저장소 내 회귀화(`DECISIONS.md`).
+- 이번 기록은 문서만 변경했다. 제품 코드, 테스트 재실행, 운영 DB, 유료 호출, 공급자 활성화, 업로드, 병합은 없다.
+
 ### V2-05-PAID-POLICY · Claude 최종 독립 검수 · PP-R01~R03 CLOSED · 최종 승인 가능(사용자 승인 대기) (2026-12-01 KST)
 
 - 대상 `v2/05-paid-policy-fix` `cb2837b`(CI 46562969240, 7/7). [독립 검수](docs/reviews/V2-05_PAID_POLICY_FINAL_CLAUDE_REVIEW.md)
