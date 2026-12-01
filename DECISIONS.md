@@ -1,5 +1,36 @@
 # 결정 기록
 
+## V2-05 Worker 출력 계약 최종 승인과 요청 #1 운영 결정 (2026-12-01 KST, 사용자 결정)
+
+**사용자 승인.** 제품 수정 커밋 `254977c4fb154a6ec6c2e97fffc13597ce07bbd3`의 구현을 APPROVED·DONE으로 기록한다.
+
+승인 근거:
+- Claude 최종 독립 검수 `6f4aa73f3e1da048406ba3f3be4d8e36d50ad2ad`. 지정 6항목 적합, 신규 실질 결함 0건. [보고서](docs/reviews/V2-05_WORKER_OUTPUT_CONTRACT_FIX_FINAL_CLAUDE_REVIEW.md)
+- 표적 테스트: Codex 165/166 통과·1 건너뜀, Claude 재실행 실패 0
+- CI 7/7
+
+비차단 의견 처리:
+- **N1**: 운영 절차서에 운영 JAR 기준(`254977c` 포함 승인 브랜치)과 배포 전 `e53ca9c`의 메시지 차이를 명시했다.
+- **N2 (BACKLOG)**: 서버가 null 원소를 걸러 내는 관용이 계약에 `원소 null 가능`으로 노출된다(`hookSegmentIds[]`, `scriptClaimIds[]`, `claims[]` 등). 다음 계약 개정에서 "쓰지 않기를 권장" 문구나 관용 축소를 검토한다. 기존 서버 허용 범위를 바꾸므로 별도 설계 승인 대상이다.
+- **N3 (BACKLOG)**: 프로필이 없는 요청은 `forStage`로 매 발행 시 현재 번들을 구성한다. 버전이 바뀌면 지시문이 달라질 수 있다. 동결 대상 확대를 향후 검토한다.
+- 이번에는 제품 코드를 수정하지 않는다.
+
+기존 요청 #1 운영 결정:
+- 요청 #1과 저장된 후보 평가 8건을 유지한다. DISCOVER를 재실행하지 않고 SELECT부터 재개한다.
+- 동결 지시문 `worker-instructions-6+ifnova-strategy-1`과 그 해시, 출력 스키마 `worker-output-1`을 유지한다.
+- **출력 스키마에 한정한 보충 안내를 허용한다.**
+  - 승인 제품의 `worker-output-contract-2` 본문에 #1 전용 머리말을 붙였다.
+  - 본문과 SHA-256은 [#1 보충 안내](docs/guides/worker-supplements/ifnova-request-1/README.md)에 기록했다.
+    - RESEARCH `41cbf1a51e9575511e4190ec06002824b9d69417a6d8b867c8aef3f9333ab8cc`
+    - SCRIPT `cfbb6e94402cb89214bbc18382623fd51ef253d3db6dddedcbff38aa3abd607c`
+    - SCENES `3db478a5b780c1aa789356b5a8dad46d8acb3fcb87eb2eab471a500edb790bba`
+  - 새 콘텐츠 요구사항이나 전략 변경은 넣지 않았다.
+- SCENES의 `subtitleText`는 서버 계약에 따라 `narration`과 일치시킨다. IFNOVA 자체 자막 OFF와 실제 자막 미출력 정책은 유지한다.
+
+배포:
+- 집 PC 배포·서버 재시작·외부 봉투 도구 교체는 Codex에 인계한다([배포 인계](docs/handoffs/V2-05_WORKER_OUTPUT_CONTRACT_DEPLOY_HANDOFF.md)).
+- 유료 발송, 공급자 활성화, 운영 DB 변경, 업로드, main/integration 병합은 별도 승인 대상으로 유지한다.
+
 ## V2-05 음원 사전 검증 최종 승인 (2026-12-01 KST)
 
 사용자가 `review/v2-05-audio-final`의 `5f00151592347e4a859f5c1f772847ac4d16f8b0`를 기준으로 음원 사전 검증을 **APPROVED**로 승인했다. AP-R01~03 CLOSED, 실제 JVM 재시작 복구, 157개 카탈로그로 수행한 격리 Fake E2E 11단계, 미해결 예약 0건과 CI 7/7을 근거로 한다. I2V 발송과 브라우저 재검수는 범위 밖이었다. V2-05와 V2-05A의 기존 APPROVED 및 별도 유료 운영 승인 조건을 유지한다.

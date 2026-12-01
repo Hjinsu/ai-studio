@@ -6,6 +6,7 @@
   - [유료 운영 계획 §6·§8·§9·§11](../v2/V2-05_PAID_OPERATION_READINESS_PLAN.md)
   - [준비 자료 §6](../v2/V2-05_PAID_READINESS_PREP.md)
   - `WorkerCommandRunner`, `UserWorkerFlow`, `WorkerEnvelopes`
+- **운영 JAR 기준(2026-12-01 사용자 승인)**: Worker 단계는 출력 계약 수정 제품 `254977c4fb154a6ec6c2e97fffc13597ce07bbd3`을 포함한 승인 브랜치 `review/v2-05-worker-output-fix-final`로 빌드한 JAR로 실행한다. 배포 절차는 [배포 인계](../handoffs/V2-05_WORKER_OUTPUT_CONTRACT_DEPLOY_HANDOFF.md)를 따른다. 배포 전 운영 JAR `e53ca9c`에는 출력 계약 검사가 없어 `WORKER_OUTPUT_SCHEMA <경로>` 메시지가 나오지 않는다. 그 대신 `Worker payload must match its canonical stage schema` 등 경로 없는 거부만 나온다. 이 절차의 Worker 단계는 배포 확인 후 시작한다.
 - 이 절차는 **[미해결 조건](../v2/V2-05_PAID_OPERATION_OPEN_ITEMS.md)이 모두 해소되고 사용자가 서면 승인한 뒤에만** 실행한다.
 - 승인 전에는 실제 발송 스위치가 꺼져 있어 공급자 발송이 일어나지 않는다. 다음 리허설은 지출 없이 해 볼 수 있다:
   - Fake 모드(`supplierMode=FAKE`)의 격리 리허설
@@ -87,7 +88,7 @@
 6. **결과 확인**: 1번 명령이 결과를 출력하고 끝난다.
    - `ADOPTED`(0): 다음 단계로 간다.
    - `REJECTED`(2): 파일은 증거로 남는다. 사유를 확인한 뒤 사용자 판단으로 다시 실행한다.
-     - `WORKER_OUTPUT_SCHEMA <경로>: <문제>`는 출력 계약 위반이다. 예: `$.version: missing`, `$.candidates[0].evidencePlan[0]: must be an object`. 경로가 가리키는 필드를 계약대로 고친다.
+     - `WORKER_OUTPUT_SCHEMA <경로>: <문제>`는 출력 계약 위반이다(`254977c` 이후 JAR에서 표시). 예: `$.version: missing`, `$.candidates[0].evidencePlan[0]: must be an object`. 경로가 가리키는 필드를 계약대로 고친다.
      - `... not canonical JSON`은 payload를 봉투 도구 없이 넣은 경우다. 봉투 도구로 다시 만든다.
    - `TIMED_OUT`(3): 다시 `worker run`을 실행하면 새 요청 파일이 발행된다. 이전 파일은 그대로 둔다.
 7. **SELECT**: DISCOVER가 채택된 뒤 `worker run`을 한 번 실행한다. 서버가 선택하며 Claude·Codex 실행은 필요 없다. 수동 선택 요청이면 화면에서 후보를 고른 뒤 실행한다.
@@ -200,7 +201,7 @@ if ((Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash -cne (Get-FileHas
 
 회사 인수인계의 기준은 승인 제품 `e53ca9c`, Flyway V18, 채널 설정 r5, `DISCOVER SUCCEEDED`, 평가 8건, `SELECT PENDING`, 수동 선택이다. 운영 담당자가 복원된 화면과 보관 자료에서 이 상태를 확인한 뒤 진행한다. 요청을 새로 만들거나 DISCOVER를 다시 실행할 필요가 없다. 채택된 DISCOVER 결과와 기존 교환 파일을 보존한다.
 
-1. 사용자 결정으로 요청 #1의 저장된 후보를 화면에서 선택한 경우, 승인된 운영 JAR과 설정으로 아래 명령을 한 번 실행한다. `SELECTED SELECT`(0)를 확인한다. 이 단계에는 모델 CLI나 봉투가 필요 없다. 후보가 재검사에서 무효화되면 저장된 후보를 다시 확인하고 사용자가 결정한다.
+1. 사용자 결정으로 요청 #1의 저장된 후보를 화면에서 선택한 경우, 승인 제품 `254977c`을 포함한 배포 JAR(문서 머리말의 운영 JAR 기준)과 운영 설정으로 아래 명령을 한 번 실행한다. `SELECTED SELECT`(0)를 확인한다. 이 단계에는 모델 CLI나 봉투가 필요 없다. 후보가 재검사에서 무효화되면 저장된 후보를 다시 확인하고 사용자가 결정한다.
 2. RESEARCH 발행 전에 관리 계정이 선정 소재의 검증 원문을 등록한다. `ai-studio.production.research.verified-documents-root`를 연결하고 서버 계정의 읽기 권한과 Worker 계정의 쓰기 거부를 확인한다. 대본에 사용할 FACT에는 서버가 실제 보유한 `RETRIEVED/VERIFIED` 문서의 SHA-256, 일치하는 URL·제목, 본문 인용이 필요하다.
 3. 같은 명령을 한 번 더 실행해 RESEARCH 요청 봉투를 발행한다. 실제 발행된 `identity.requestId=1`, `identity.stage=RESEARCH`와 파일 이름을 확인한다. 요청 봉투의 `instructionsVersion`은 `worker-instructions-6+ifnova-strategy-1`이고, 동결된 본문과 `instructionsSha256`을 그대로 사용한다. 새 계약을 자동으로 덧붙이거나 기존 봉투를 다시 쓰지 않는다.
 4. §2의 구독·과금 차단을 확인한 뒤 §4의 **Claude 초안 → 초안 봉투 → Codex 검수 → 검수 봉투** 순서를 한 번 수행한다. Claude는 발행 파일의 `input`과 동결 `instructions`를 읽고, Codex는 같은 파일과 초안 `payload`를 읽는다. 각각 JSON만 교환 폴더 밖에 UTF-8로 저장한다. 봉투 인수의 `-Request`와 `-Draft`는 현재 시도의 같은 `jobId-attempt-epoch`를 가리킨다. §6에서 설치한 도구로 두 봉투를 쓴다.
@@ -221,4 +222,20 @@ $Draft = Join-Path (Split-Path (Split-Path $Request -Parent) -Parent) ('draftScr
 & $Tool -RequestId 1 -Request $Request -Kind result -Payload $CodexJson -Draft $Draft
 ```
 
-#1의 동결 지시문에는 상세 계약이 없고 SCENES에는 자막 요약 문구가 남아 있다. 기존 서버는 `subtitleText`와 `narration`에 같은 대본 문자열을 요구한다. §7을 Worker에게 추가로 전달하거나 이 충돌을 해소할 별도 문구를 넣는 실행은 사용자 결정이 필요하다. 결정 전에는 해당 단계의 Worker 시도를 시작하지 않는다. 봉투 도구 교체만으로 기존 지시문·본문·해시는 바뀌지 않는다.
+#1의 동결 지시문에는 상세 계약이 없고, SCENES에는 자막 요약 문구가 남아 있다. 기존 서버는 `subtitleText`와 `narration`에 같은 대본 문자열을 요구한다.
+
+**사용자 결정(2026-12-01)**: 동결 지시문과 해시는 그대로 두고, **출력 스키마에 한정한 요청 #1 전용 보충 안내**를 함께 제공한다.
+- `subtitleText`는 서버 계약대로 `narration`과 일치시킨다.
+- IFNOVA 자체 자막 OFF와 실제 자막 미출력 정책은 유지한다.
+- 새 콘텐츠 요구사항이나 전략 변경은 없다.
+
+| 단계 | 보충 안내 | SHA-256 |
+|---|---|---|
+| RESEARCH | [RESEARCH.md](worker-supplements/ifnova-request-1/RESEARCH.md) | `41cbf1a51e9575511e4190ec06002824b9d69417a6d8b867c8aef3f9333ab8cc` |
+| SCRIPT | [SCRIPT.md](worker-supplements/ifnova-request-1/SCRIPT.md) | `cfbb6e94402cb89214bbc18382623fd51ef253d3db6dddedcbff38aa3abd607c` |
+| SCENES | [SCENES.md](worker-supplements/ifnova-request-1/SCENES.md) | `3db478a5b780c1aa789356b5a8dad46d8acb3fcb87eb2eab471a500edb790bba` |
+
+- 각 단계의 Claude 초안과 Codex 검수 실행에 요청 파일과 **해당 단계의 보충 안내 파일 하나**를 함께 준다.
+- 실행 전에 [보충 안내 README](worker-supplements/ifnova-request-1/README.md)의 명령으로 SHA-256을 대조한다. 값이 다르면 실행하지 않는다.
+- 보충 안내는 요청 파일·봉투·DB에 기록되지 않는다. 사용한 파일명과 SHA-256을 실행 기록에 남긴다.
+- 봉투 도구 교체와 보충 안내 제공으로 기존 지시문·본문·해시는 바뀌지 않는다.

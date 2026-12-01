@@ -15,6 +15,37 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05-WORKER-OUTPUT-CONTRACT · APPROVED · DONE · 최종 승인 (2026-12-01 KST)
+
+- **사용자 최종 승인**: 제품 수정 `254977c4fb154a6ec6c2e97fffc13597ce07bbd3`(`fix/v2-05-worker-output-review`)의 구현. Claude 최종 독립 검수 `6f4aa73f3e1da048406ba3f3be4d8e36d50ad2ad`의 결과를 수용했다. [검수 보고서](docs/reviews/V2-05_WORKER_OUTPUT_CONTRACT_FIX_FINAL_CLAUDE_REVIEW.md)
+- **이력**: Claude 구현 `54cd9e1` → Codex 독립 검수 WO-R01~R03 → Codex 수정 `254977c` → Claude 최종 검수(신규 실질 결함 0, 비차단 N1~N3).
+- **테스트**:
+  - Codex 표적 166건 중 165 통과, 실패·오류 0, 건너뜀 1
+  - Claude 표적 재실행(worker·discovery·stage·`WorkerStageAdoptionContractTest`) 실패 0, 건너뜀 1
+  - 봉투 도구 테스트 통과
+- **CI**: `254977c` 7/7 성공.
+- **변경 없음**: migration·프런트엔드·빌드 설정 변경 0건(`e53ca9c` 대비).
+- **비차단 의견 처리**:
+  - N1은 [운영 절차서](docs/guides/V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md) 머리말과 §8에 반영했다(운영 JAR 기준 명시).
+  - N2·N3은 향후 개선으로 `DECISIONS.md`에 기록했다. 제품 코드는 수정하지 않았다.
+- **요청 #1 운영 결정**:
+  - #1과 저장된 평가 8건을 유지하고 DISCOVER는 재실행하지 않는다. SELECT부터 재개한다.
+  - 동결 지시문 `worker-instructions-6+ifnova-strategy-1`과 해시를 유지한다.
+  - 출력 스키마에 한정한 [#1 전용 보충 안내](docs/guides/worker-supplements/ifnova-request-1/README.md)를 쓴다. SHA-256은 다음과 같다.
+    - RESEARCH `41cbf1a5…ab8cc`
+    - SCRIPT `cfbb6e94…bd607c`
+    - SCENES `3db478a5…790bba`
+  - SCENES의 `subtitleText = narration`. IFNOVA 자체 자막 OFF를 유지한다.
+- **배포 상태**: **미배포**. 집 PC 운영은 아직 `e53ca9c`(백엔드 18085, 관리자 화면 5174)다. Codex가 집 PC 운영 환경과 ACL을 설정 중이므로, 배포·서버 재시작·외부 봉투 도구 교체는 [배포 인계](docs/handoffs/V2-05_WORKER_OUTPUT_CONTRACT_DEPLOY_HANDOFF.md)로 Codex에 넘겼다.
+- **다음 작업**:
+  1. Codex 배포와 배포 후 확인
+  2. 봉투 도구 교체
+  3. 사용자의 #1 소재 선택
+  4. SELECT
+  5. RESEARCH 검증 원문·권한 준비 후 RESEARCH
+- **별도 승인 유지**: 유료 발송, 공급자 활성화, 운영 DB 변경, 업로드, main/integration 병합.
+- 이번 기록에서 한 것: 문서와 보충 안내 추가만. 하지 않은 것: 제품 코드 수정, 전체 회귀, 운영 DB 변경, 유료 호출, 병합.
+
 ### V2-05-WORKER-OUTPUT-CONTRACT · IMPLEMENTED · Worker 출력 스키마 계약 결함 수정 (2026-12-01 KST)
 
 - **배경**: IFNOVA 요청 #1의 DISCOVER 결과가 서버 스키마 오류로 거부됐다(`version`·`coreTopic`·`assertions` 누락, `evidencePlan` 문자열 배열).
