@@ -112,7 +112,7 @@
 
 ### 3-3. CI
 
-이 브랜치를 CI 대상에 추가했다. 결과는 푸시 뒤 이 절과 `STATE.md`에 추가로 기록한다.
+이 브랜치를 CI 대상에 추가했다. 제품 커밋 `54cd9e1`의 CI run 46611355689가 **7/7 성공**했다(Backend Linux unit+integration, Backend Windows, Frontend ubuntu·windows, Frontend E2E, OpenAPI, gitleaks).
 
 ## 4. 운영 영향과 남은 일
 

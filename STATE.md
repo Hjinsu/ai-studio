@@ -29,6 +29,7 @@
   - 기존 요청의 동결 지시문
   - migration·OpenAPI 변경 없음
 - **테스트**: worker·discovery·stage 패키지와 `WorkerStageAdoptionContractTest`의 표적 실행에서 163건 성공, 실패 0, 건너뜀 1. PowerShell 5.1 봉투 도구와 서버 `CanonicalJson`의 바이트 일치를 로컬 1회 확인했다.
+- **CI**: 제품 커밋 `54cd9e1`, run 46611355689 7/7 성공. 집 PC 재개 절차는 [인수인계](docs/handoffs/V2-05_WORKER_SCHEMA_HOME_RESUME.md)에 있다.
 - **미배포**: 운영 앱과 요청 #1은 바꾸지 않았다. 설치된 봉투 도구 교체, 배포, 요청 #1 계속 여부는 사용자가 결정한다.
 - **다음**: Codex 독립 검수 → 사용자 승인 → 배포. 첫 제작 전에 RESEARCH용 서버 보유 검증 문서를 준비한다([보고서 §4](docs/reports/V2-05_WORKER_OUTPUT_CONTRACT_FIX_REPORT.md)).
 - 유료 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker 실행, 병합은 하지 않았다.
