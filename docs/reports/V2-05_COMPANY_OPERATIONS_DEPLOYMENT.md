@@ -1,6 +1,6 @@
 # V2-05 회사 PC 운영 적용 기록
 
-2026-12-01 KST. 작업 범위는 승인 제품의 운영 배포다. 운영 DB 접속 대상, V5 상태, 신규 백업, 실행 산출물 및 로컬 경로를 확인했다. Flyway 전용 접속 정보가 설정되지 않아 운영 migration과 서버 기동은 대기 중이다.
+2026-12-01 KST. 작업 범위는 승인 제품의 운영 배포다. Flyway 전용 계정 인증, 운영 DB V5 이력과 기존 백업 해시를 재확인했다. 별도 앱 DB 접속 정보가 배포 세션에 주입될 때까지 운영 migration과 서버 기동은 대기 중이다.
 
 ## 승인 기준 및 사전 확인
 
@@ -8,7 +8,9 @@
 - 리허설 제품 `cb2837b8d39efe70019d4df2817d8b79f97ac5ec`과 승인 기록 사이 `backend frontend gradle infra/mariadb .env.example`의 Git diff는 비어 있다. migration, Flyway와 DB 연결, 실행기 시작 및 공급자 제어 설정에 같은 리허설 결과를 적용할 수 있다. [운영 준비 가이드](../guides/V2-05_COMPANY_OPERATIONS_PREPARATION.md) · [격리 리허설](V2-05_COMPANY_DB_MIGRATION_REHEARSAL.md)
 - 운영 worktree는 기본 저장소와 같은 상위 폴더의 `ai-studio-v2-05-company-ops`, 문서 브랜치는 `docs/v2-05-company-ops`다.
 - 대상은 루프백의 MariaDB 3306에 있는 AI Studio 전용 `ai_studio` 스키마다. Flyway V1~V5 성공 5건, 실패 0건이다. 테이블 14개, 관리자 1건, 채널 1건, 채널 설정 3건, 예산 정책 6건, 비용과 예약 각각 0건을 확인했다. MariaDB 서비스와 8080의 기존 Java 프로세스는 계속 실행 중이다.
-- 운영 migration 전용 환경변수 `AI_STUDIO_DB_MIGRATION_USER` 및 `AI_STUDIO_DB_MIGRATION_PASSWORD`는 기존 로컬 설정 및 Process/User/Machine 환경에 비어 있었다. 해당 계정의 권한과 연결을 확인하기 전까지 적용을 보류한다.
+- 재개 시점에 운영 migration 전용 환경 변수 두 개가 프로세스에 설정되어 있었다. MariaDB 클라이언트로 루프백 3306의 `ai_studio`에 인증했고, 해당 스키마 범위의 `ALL PRIVILEGES`, binlog OFF, V1~V5 성공 5건을 읽기 전용으로 확인했다. 기존 배포 사전 점검 백업의 SHA-256도 기록과 일치했다.
+- 승인 SHA의 CI 기준은 사용자 제공 run `46591714558` 성공 7/7이다. 로컬 운영 브랜치 참조는 승인 SHA와 일치했고, 문서 브랜치와 승인 SHA의 차이는 이 배포 기록 파일이었다.
+- 앱 접속에 필요한 `AI_STUDIO_DB_URL`, `AI_STUDIO_DB_USER`, `AI_STUDIO_DB_PASSWORD`는 Process/User/Machine 범위에서 확인되지 않았다. 다음 단계는 별도 앱 접속 정보 주입과 동일 스키마 접속 확인이다. 그 직후 신규 백업부터 적용을 재개한다. 이번 확인에서 운영 DB 쓰기, migration, 기동 및 전체 회귀 테스트는 실행하지 않았다.
 
 ## 최신 백업
 
