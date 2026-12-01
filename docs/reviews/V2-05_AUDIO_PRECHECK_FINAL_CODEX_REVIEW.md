@@ -10,6 +10,10 @@
 | AP-R02 | **CLOSED.** `RealPaidItems.run`의 신규 견적·예약 경계에서 검사한다. operation 연결 항목은 `recoverReal`로 조회·정산하며 UNKNOWN도 신규 발송 경로에 들어가지 않는다. 혼합 단계의 기존 접수 정산은 `RealPaidItemsTest`와 접수 취소 통합 회귀로 확인했다. 동결 후 중단은 별도 두 JVM과 동일 격리 DB로 재현했다. |
 | AP-R03 | **CLOSED.** 시작 전은 추정 타임라인, 새 IMAGE 전은 실행 lease 아래 읽은 TTS 정렬의 실측 타임라인을 사용한다. 실측 장면 길이·시작과 SEGMENT 앵커, 배경음 길이를 공통 큐 해석에 반영한다. 레이아웃 불가 실측 길이가 `MEDIA_SHOT_INVALID`로 내려가는 단위 회귀, 이 검사가 실제 신규 IMAGE 경계에 연결된 통합 결과를 함께 확인했다. 후보 자격과 RENDER 음원 선택 정책은 기존 규칙을 유지한다. |
 
+## 사용자 최종 승인
+
+2026-12-01 KST 사용자 승인으로 기준 `review/v2-05-audio-final` `5f00151592347e4a859f5c1f772847ac4d16f8b0`의 음원 사전 검증을 **APPROVED**로 기록한다. I2V 발송과 브라우저 재검수는 이 검수 범위 밖이었다. [최종 승인 및 카탈로그 r2](../reports/V2-05_AUDIO_PRECHECK_APPROVAL_AND_CATALOG_R2.md)
+
 ## 운영 카탈로그 격리 Fake 검증
 
 - 카탈로그 `%USERPROFILE%/AI-Studio-Assets/audio-2026-12-ifnova`, `ifnova-audio-2026-12-ops`, 157개. `library.json` SHA-256 `0c6817cd1925bc924ced14d7682c1109d23e7fb41c5043a27134c7920c6e7f77`을 대조했다. 원본 폴더를 복제해 시험했고, 원본에는 변경을 가하지 않았다.

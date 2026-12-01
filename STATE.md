@@ -15,6 +15,12 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05-AUDIO-PRECHECK · APPROVED · 사용자 최종 승인 (2026-12-01 KST)
+
+- 승인 기준 `review/v2-05-audio-final` `5f00151592347e4a859f5c1f772847ac4d16f8b0`. AP-R01~03 CLOSED, 실제 JVM 재시작 복구, 운영 카탈로그 Fake E2E 11단계, 미해결 예약 0건, 기준 CI 7/7을 수용했다. I2V 발송과 브라우저 재검수는 범위 밖이었다.
+- 기존 V2-05·V2-05A APPROVED를 유지한다. 운영 카탈로그 r2에서 두 음원을 격리해 155개를 검증했다. 기존 카탈로그, 원본 및 증빙을 보존했다.
+- 운영 DB와 Flyway 변경 없음. Scratch 6개는 보존했다. 실제 운영 DB 준비 시 lease와 비용 예약을 재확인한다. 부족한 태그는 확정 SCENES에서 필요할 때 보완한다. [최종 승인 및 카탈로그 검증](docs/reports/V2-05_AUDIO_PRECHECK_APPROVAL_AND_CATALOG_R2.md)
+
 ### V2-05-AUDIO-PRECHECK · 최종 독립 재검수 및 검증 브랜치 통합 (2026-12-01 KST)
 
 - Codex. AP-R01~03 CLOSED. 사용자 지시로 별도 검증 브랜치에만 통합했다. V2-05와 V2-05A APPROVED 상태를 유지한다.

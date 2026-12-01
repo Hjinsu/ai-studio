@@ -1,5 +1,11 @@
 # 결정 기록
 
+## V2-05 음원 사전 검증 최종 승인 (2026-12-01 KST)
+
+사용자가 `review/v2-05-audio-final`의 `5f00151592347e4a859f5c1f772847ac4d16f8b0`를 기준으로 음원 사전 검증을 **APPROVED**로 승인했다. AP-R01~03 CLOSED, 실제 JVM 재시작 복구, 157개 카탈로그로 수행한 격리 Fake E2E 11단계, 미해결 예약 0건과 CI 7/7을 근거로 한다. I2V 발송과 브라우저 재검수는 범위 밖이었다. V2-05와 V2-05A의 기존 APPROVED 및 별도 유료 운영 승인 조건을 유지한다.
+
+운영 카탈로그 r2에서는 `oga-run-cloth`와 `oga-room-fridge`를 격리한다. 전자는 OGA-BY 3.0과 저작자 표기 의무를 기록하고 후자는 직접 청취 후 검토한다. 기존 157개와 증빙을 보존한다. [승인 및 정정 보고서](docs/reports/V2-05_AUDIO_PRECHECK_APPROVAL_AND_CATALOG_R2.md)
+
 ## V2-05 / V2-05A 구현 최종 승인 (2026-12-01 KST)
 
 **사용자 승인.** 제품 브랜치 `v2/05-final` **`b85e58e3015632ca26d0db98a9069cb5766221e8`**의 Fake 기반 구현을 APPROVED로 기록한다.
