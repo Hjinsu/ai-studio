@@ -15,6 +15,21 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05B-DESIGN · PROPOSED · Codex 2차 리뷰 대응 (2026-12-02 KST)
+
+- **기준·리뷰**: 설계 `46adef1`, Codex 2차 리뷰 `72a88db`(CHANGES REQUIRED, R2-01~06). 리뷰 브랜치는 병합하지 않았고 원문도 수정하지 않았다.
+- **수정**:
+  - 기준 절을 직접 고쳤다: §21(단계별 차단 조건 A~F), §23-4(청구 사건 정체성·차액 정정, B 비활성), §24, §25-4, §26, §27, §28
+  - ADR-092·093·095·097 행 갱신, R2 절 추가
+  - [2차 대응 보고서](docs/reviews/V2-05B_CLAUDE_REVIEW_RESPONSE_2.md)
+- **폐기한 1차 대응 내용**:
+  - 약한 operation 키 → 기존 effect 키·세대·요청 fence 재사용
+  - 해시 등식
+  - 100ms 확정 여유
+  - "기한 뒤 최대액 정산"
+- **미실행**: 제품 코드·테스트·CI·유료 호출·migration·원장 데이터·Drive·NOVA, 승인 상태 변경
+- **다음**: Codex 3차 재검토(비교 `46adef1..HEAD`) → 사용자 결정 → 단계 A 승인 → 단계 B(fake 구현).
+
 ### V2-05B-DESIGN · PROPOSED · Codex 독립 리뷰 대응 (2026-12-02 KST)
 
 - **기준·리뷰**: 설계 `ca27f5a`, Codex 리뷰 `8b8c7ee`(CHANGES REQUIRED, H6/M4/L1). 리뷰 브랜치는 병합하지 않았고 원문도 수정하지 않았다.
