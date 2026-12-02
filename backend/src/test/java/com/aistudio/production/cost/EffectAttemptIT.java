@@ -438,7 +438,29 @@ class EffectAttemptIT {
                 .isNotEqualTo(EffectKey.forAttempt(1, ProductionStage.IMAGE, "image:S1", 2, 1));
     }
 
+    @Test
+    void noEffectAfterScriptIsReservedWithoutAnApprovedScript() throws Exception {
+        StepOwner owner = owner();
+        jdbc.update("DELETE FROM production_script_approval WHERE production_request_id = ?", owner.requestId());
+        assertThat(run(owner, IMAGE, executed()).status()).isEqualTo(Status.REJECTED);
+        assertThat(sends).hasValue(0);
+        assertThat(count("provider_operation", owner)).isZero();
+    }
+
     // ---------------------------------------------------------------- helpers
+    private void approveScript(long id) {
+        jdbc.update("INSERT INTO production_script_revision (production_request_id, production_step_id, revision_no, "
+                + "body_json, body_sha256, evidence_sha256, state) SELECT production_request_id, id, 1, '{}', "
+                + "SHA2('{}', 256), SHA2('{}', 256), 'APPROVED' FROM production_step WHERE production_request_id = ? "
+                + "AND stage = 'SCRIPT'", id);
+        jdbc.update("INSERT INTO production_script_verdict (script_revision_id, policy_version, reviewer, decision, score, "
+                + "payload_json, payload_sha256) SELECT id, 'p', 'r', 'APPROVED', 95, '{}', SHA2('{}', 256) "
+                + "FROM production_script_revision WHERE production_request_id = ?", id);
+        jdbc.update("INSERT INTO production_script_approval (production_request_id, script_revision_id, verdict_id, "
+                + "body_sha256) SELECT r.production_request_id, r.id, v.id, r.body_sha256 FROM production_script_revision r "
+                + "JOIN production_script_verdict v ON v.script_revision_id = r.id WHERE r.production_request_id = ?", id);
+    }
+
     private Observation executed() {
         return new Observation.Executed("prov-ok", "COMPLETED", "ref", "8".repeat(64), TEN, PROOF, "result verified");
     }
@@ -558,6 +580,7 @@ class EffectAttemptIT {
                 Long.class, id);
         jdbc.update("UPDATE production_step SET status = 'RUNNING' WHERE id = ?", step);
         var owner = new StepOwner(id, step, "test-worker", 1);
+        approveScript(id);
         attempts.pointTo(owner, REVISION, "vision-1");
         return owner;
     }

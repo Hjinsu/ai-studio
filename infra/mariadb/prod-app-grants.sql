@@ -49,3 +49,7 @@ GRANT SELECT, INSERT ON @DB@.production_effect_authorization TO '@APP_USER@'@'@A
 GRANT SELECT, INSERT ON @DB@.production_effect_verdict TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT, INSERT ON @DB@.production_effect_pointer TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (revision_sha256, reviewer, version) ON @DB@.production_effect_pointer TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_script_revision TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (state) ON @DB@.production_script_revision TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_script_verdict TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_script_approval TO '@APP_USER@'@'@APP_HOST@';

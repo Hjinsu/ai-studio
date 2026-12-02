@@ -20,6 +20,7 @@ import com.aistudio.production.contract.EffectKey;
 import com.aistudio.production.contract.ProductionCostPort.Evidence;
 import com.aistudio.production.contract.ProductionCostPort.Outcome;
 import com.aistudio.production.contract.ProductionCostPort.StepOwner;
+import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.contract.ProductionMediaBudget;
 import com.aistudio.production.cost.EffectAttemptMapper.Attempt;
 import com.aistudio.production.cost.EffectAttemptMapper.Authorization;
@@ -447,7 +448,9 @@ public class EffectAttemptService {
         }
         Authorization authorization = null;
         if (request.cancelled() || request.spendingBlocked() || !valid(owner, request, call)
-                || !"RUNNING".equals(step.status()) || !costs.outstanding(request.id()).isEmpty() || mapper.undetermined(request.id()) > 0) {
+                || !"RUNNING".equals(step.status()) || !costs.outstanding(request.id()).isEmpty()
+                || mapper.undetermined(request.id()) > 0
+                || (step.stage().compareTo(ProductionStage.SCRIPT) > 0 && !mapper.scriptApproved(request.id()))) {
             return null;
         }
         if (target.generation() != 1 || target.retry() != 1) {

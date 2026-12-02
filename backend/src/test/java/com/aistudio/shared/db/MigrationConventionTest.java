@@ -46,7 +46,9 @@ class MigrationConventionTest {
             Map.entry("V15__production_result_ownership.sql", "bbb72cfad8e82df493460e75450bac758ec0176afc45e9690db2e60fc422b0d4"),
             Map.entry("V16__media_cue_review.sql", "c483a63c811e62c0e2d51894ca85254e278783eaa8c5ebe68980e817968d2eb9"),
             Map.entry("V17__production_provider_binding.sql", "f17575252bba7828c34dad9e45b17866c51095799cab98c2d57db9a196560179"),
-            Map.entry("V18__media_motion_review.sql", "05bd4104191b8161544c0f9bf3fec6f11b60c5c952d2ad0bda6ca6d21ae8d97a"));
+            Map.entry("V18__media_motion_review.sql", "05bd4104191b8161544c0f9bf3fec6f11b60c5c952d2ad0bda6ca6d21ae8d97a"),
+            Map.entry("V19__effect_attempt_contract.sql", "d85bd978233a1a32875966f426ff5babd501f297840a1cc5a70df0bdcf120582"),
+            Map.entry("V20__script_approval.sql", "234291a44f660f7bf96a498b03b5eddf81c08acda9e2fae7493351758b3c6094"));
 
     /** V1은 ADR-014 이전 기준선이므로 collation 규칙 검사에서 제외한다 (수정 금지). */
     private static final List<String> COLLATION_RULE_EXEMPT = List.of("V1__initial_baseline.sql");
@@ -124,10 +126,17 @@ class MigrationConventionTest {
             "provider_operation.request_hash",
             "provider_operation.evidence_hash",
             "production_stage_result.input_hash",
-            "production_stage_result.body_hash");
+            "production_stage_result.body_hash",
+            // V2-05B(V19): logical effect targets and provider identities are case sensitive
+            "production_effect_authorization.logical_target",
+            "production_effect_authorization.basis_id",
+            "production_effect_verdict.reviewer",
+            "production_effect_pointer.reviewer",
+            "provider_operation.logical_target",
+            "provider_operation.provider_request_id");
 
-    private static final Pattern CREATE_TABLE = Pattern.compile("create\\s+table\\s+(\\w+)");
-    private static final Pattern COLUMN_COLLATE = Pattern.compile("^\\s*(\\w+)\\s+[^\\n]*?\\bcollate\\s*=?\\s*(\\w+)");
+    private static final Pattern CREATE_TABLE = Pattern.compile("(?:create|alter)\\s+table\\s+(\\w+)");
+    private static final Pattern COLUMN_COLLATE = Pattern.compile("^\\s*(?:add\\s+(?:column\\s+)?)?(\\w+)\\s+[^\\n]*?\\bcollate\\s*=?\\s*(\\w+)");
 
     @Test
     void columnCollationsAreUnicodeCiOrAllowedBinary() throws IOException {
@@ -160,7 +169,15 @@ class MigrationConventionTest {
                                 "production_worker_exchange.input_sha256", "production_worker_exchange.selection_sha256",
                                 "production_worker_exchange.draft_sha256", "production_worker_exchange.result_sha256",
                                 "production_provider_job.provider_namespace", "production_provider_job.provider_job_id",
-                                "production_provider_job.submission_sha256");
+                                "production_provider_job.submission_sha256",
+                                "production_effect_authorization.input_sha256",
+                                "production_effect_authorization.basis_sha256",
+                                "production_effect_authorization.revision_sha256",
+                                "production_effect_verdict.result_sha256", "production_effect_verdict.revision_sha256",
+                                "production_effect_verdict.detail_sha256", "production_effect_pointer.revision_sha256",
+                                "provider_operation.input_sha256", "provider_operation.basis_sha256",
+                                "production_script_revision.body_sha256", "production_script_revision.evidence_sha256",
+                                "production_script_verdict.payload_sha256", "production_script_approval.body_sha256");
                     } else {
                         assertThat(collation).as("%s: %s collation", name, qualified).isEqualTo("utf8mb4_unicode_ci");
                     }

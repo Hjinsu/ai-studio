@@ -9,6 +9,10 @@ import org.apache.ibatis.annotations.Update;
 /** All writes happen under the request lock (or, for the policy generation, under budget_control X). */
 @Mapper
 interface EffectAttemptMapper {
+    /** ADR-094: no effect after SCRIPT is reserved before the script of the request is approved. */
+    @Select("SELECT COUNT(*) > 0 FROM production_script_approval WHERE production_request_id = #{requestId}")
+    boolean scriptApproved(long requestId);
+
     record Pointer(String revisionSha256, String reviewer) {}
 
     record Authorization(long id, String kind, int fromGeneration, int fromRetry, int toGeneration, int toRetry,
