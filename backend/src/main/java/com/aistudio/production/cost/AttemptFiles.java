@@ -38,14 +38,17 @@ class AttemptFiles {
     record Proof(String requestHash, String providerRequestId, String amount, String proof, String proofSha256) {}
 
     private final MediaCostMapper media;
+    private final EffectAttemptMapper attempts;
     private final ProductionCostMapper costs;
     private final LockRetryingTransactions transactions;
     private final JsonMapper json;
     private final String root;
 
-    AttemptFiles(MediaCostMapper media, ProductionCostMapper costs, LockRetryingTransactions transactions, JsonMapper json,
+    AttemptFiles(MediaCostMapper media, EffectAttemptMapper attempts, ProductionCostMapper costs,
+            LockRetryingTransactions transactions, JsonMapper json,
             @Value("${ai-studio.production.media.storage-root:}") String root) {
         this.media = media;
+        this.attempts = attempts;
         this.costs = costs;
         this.transactions = transactions;
         this.json = json;
@@ -87,6 +90,7 @@ class AttemptFiles {
         if (item.executionProofSha256() != null) {
             if (!item.executionProofSha256().equals(encoded.hash())) {
                 costs.blockSpending(attempt.requestId()); // two different proofs of one execution
+                attempts.holdCostEvidence(attempt.requestId());
             }
             return;
         }

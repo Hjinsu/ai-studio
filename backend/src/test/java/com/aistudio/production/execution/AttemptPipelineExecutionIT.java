@@ -1,6 +1,7 @@
 package com.aistudio.production.execution;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -40,6 +41,8 @@ import com.aistudio.budget.BudgetControlService;
 import com.aistudio.budget.BudgetPolicyService;
 import com.aistudio.channel.ChannelService;
 import com.aistudio.production.contract.AttemptStageWork;
+import com.aistudio.production.contract.MediaEffectPort.Payload;
+import com.aistudio.production.contract.MediaStore.Role;
 import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.contract.ProductionCostPort.StepOwner;
 import com.aistudio.production.contract.ProductionPlanning.Script;
@@ -97,13 +100,12 @@ class AttemptPipelineExecutionIT {
         registry.add("spring.datasource.password", () -> APP_PASSWORD);
         registry.add("spring.flyway.user", () -> DB.server().user());
         registry.add("spring.flyway.password", () -> DB.server().password());
-        registry.add("ai-studio.production.media.storage-root", () -> {
-            try {
-                return java.nio.file.Files.createTempDirectory("ai-studio-attempt-it-").toRealPath().toString();
-            } catch (java.io.IOException e) {
-                throw new java.io.UncheckedIOException(e);
-            }
-        });
+        try {
+            String root = java.nio.file.Files.createTempDirectory("ai-studio-attempt-it-").toRealPath().toString();
+            registry.add("ai-studio.production.media.storage-root", () -> root);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -130,13 +132,14 @@ class AttemptPipelineExecutionIT {
         }
 
         @Bean
-        AttemptStageWork attemptStageWork(EffectAttemptService attempts, ScriptApprovalService scripts) {
+        AttemptStageWork attemptStageWork(EffectAttemptService attempts, ScriptApprovalService scripts,
+                ProductionHolds holds, com.aistudio.production.media.product.AttemptMedia media) {
             return new AttemptMediaWork(attempts, scripts, id -> {
                 ProductionSpec spec = specs.get(id);
                 return new AttemptMediaWork.Plan(SCRIPT, PlanningJson.encode(SCRIPT).hash(), spec,
                         PlanningJson.encode(spec).hash(), CATALOG, 0);
             }, suppliers, new AttemptMediaWork.Prices(new BigDecimal("100"), new BigDecimal("100"),
-                    new BigDecimal("30"), new BigDecimal("10")));
+                    new BigDecimal("30"), new BigDecimal("10")), holds, media);
         }
     }
 
@@ -148,6 +151,7 @@ class AttemptPipelineExecutionIT {
     @Autowired ScriptApprovalService scripts;
     @Autowired ProductionExecutor executor;
     @Autowired EffectAttemptService attempts;
+    @Autowired ProductionHolds holds;
     private final JdbcTemplate jdbc = new JdbcTemplate(DB.dataSource());
 
     @BeforeAll
@@ -276,13 +280,125 @@ class AttemptPipelineExecutionIT {
         assertThat(steps(id)).containsEntry("IMAGE", "RECOVERY_REQUIRED");
         due(id);
         suppliers.polls = op -> suppliers.executed(op, "video:A", "job-" + op);
-        suppliers.failFramesOnce = true; // the process stops after settlement, before the review
+        suppliers.stopBeforeReview = true; // the process stops after settlement, before the review
         run();
         due(id);
         run();
         assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
         assertThat(suppliers.sent).hasSize(9).doesNotHaveDuplicates();
         assertThat(recognized(id)).isEqualByComparingTo("640");
+    }
+
+    /** §28: proved once, its files fetched again without a call; the 24 hour deadline is never moved. */
+    @Test
+    void filesOfAProvedExecutionAreRecoveredWithoutASecondSendUntilTheFixedDeadline() throws Exception {
+        long id = request("3000", spec(null));
+        suppliers.failWrites = true;
+        run(); // the narration is proved, its download fails, and the query delivers nothing
+        assertThat(steps(id)).containsEntry("TTS", "RECOVERY_REQUIRED");
+        assertThat(suppliers.sent).containsExactly("tts");
+        var deadline = deadline(id);
+        assertThat(deadline).isNotNull();
+        due(id);
+        suppliers.polls = op -> suppliers.executed(op, "tts"); // delivered again, still unreadable
+        run();
+        assertThat(deadline(id)).isEqualTo(deadline);
+        assertThat(open(id)).isEqualTo(1);
+        due(id);
+        suppliers.failWrites = false;
+        run();
+        assertThat(suppliers.sent.stream().filter("tts"::equals)).hasSize(1);
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(recognized(id)).isEqualByComparingTo("640");
+
+        suppliers.reset();
+        long late = request("3000", spec(null));
+        suppliers.failWrites = true;
+        // the database fixes the deadline with the proof and refuses to move it, so an elapsed one is planted there
+        jdbc.execute("CREATE OR REPLACE TRIGGER trg_test_elapsed BEFORE UPDATE ON production_media_item FOR EACH ROW FOLLOWS "
+                + "trg_pmi_update BEGIN IF OLD.recovery_deadline_at IS NULL AND NEW.recovery_deadline_at IS NOT NULL THEN "
+                + "SET NEW.recovery_deadline_at = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND; END IF; END");
+        try {
+            run();
+        } finally {
+            jdbc.execute("DROP TRIGGER trg_test_elapsed");
+        }
+        assertThat(suppliers.sent).containsExactly("tts");
+        assertThat(code(late, "TTS")).isEqualTo("MEDIA_EXECUTED_FAILED"); // charged as proved; a person decides
+        assertThat(recognized(late)).isEqualByComparingTo("100");
+        assertThat(open(late)).isZero();
+    }
+
+    /** A receipt whose files were stored but not yet applied is finished from the stored files, without any supplier. */
+    @Test
+    void aSettledReceiptIsReusedAfterAStopBetweenSettlementAndItsUse() throws Exception {
+        long id = request("3000", spec(null));
+        jdbc.execute("CREATE OR REPLACE TRIGGER trg_test_no_apply BEFORE UPDATE ON provider_operation FOR EACH ROW FOLLOWS "
+                + "trg_provider_operation_immutable BEGIN IF NEW.applied_at IS NOT NULL AND OLD.applied_at IS NULL THEN "
+                + "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test stop before use'; END IF; END");
+        try {
+            run();
+        } finally {
+            jdbc.execute("DROP TRIGGER trg_test_no_apply");
+        }
+        assertThat(suppliers.sent).containsExactly("tts");
+        assertThat(recognized(id)).isEqualByComparingTo("100");
+        due(id);
+        run();
+        assertThat(suppliers.sent.stream().filter("tts"::equals)).hasSize(1);
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(recognized(id)).isEqualByComparingTo("640");
+    }
+
+    private Object deadline(long id) {
+        return jdbc.queryForObject("SELECT recovery_deadline_at FROM production_media_item WHERE production_request_id = ? "
+                + "AND kind = 'TTS'", Object.class, id);
+    }
+
+    /** A person decides about exactly what is held; the decision never counts for another subject or twice. */
+    @Test
+    void aHeldSubjectIsDecidedByAPersonAndOnlyThenContinues() throws Exception {
+        long uncertain = request("3000", spec(null));
+        suppliers.reviews("image:A", "maybe");
+        run();
+        var hold = holds.view(uncertain);
+        assertThat(hold.code()).isEqualTo("MEDIA_REVIEW_UNCERTAIN");
+        assertThat(hold.approvable()).isTrue();
+        assertThatThrownBy(() -> holds.resolve(uncertain, actorId(uncertain), hold.code(), "0".repeat(64), true, "other"))
+                .isInstanceOf(com.aistudio.shared.api.ApiException.class);
+        holds.resolve(uncertain, actorId(uncertain), hold.code(), hold.subjectSha256(), true, "looks right to me");
+        run();
+        assertThat(steps(uncertain)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(suppliers.sent.stream().filter("image:A"::equals)).hasSize(1);
+        assertThat(suppliers.sent.stream().filter("review:image:A"::equals)).hasSize(1);
+        assertThatThrownBy(() -> holds.resolve(uncertain, actorId(uncertain), hold.code(), hold.subjectSha256(), true, "x"))
+                .isInstanceOf(com.aistudio.shared.api.ApiException.class);
+
+        suppliers.reset();
+        long failed = request("3000", spec(null));
+        suppliers.failed.add("image:A");
+        run();
+        var second = holds.view(failed);
+        suppliers.failed.clear();
+        holds.resolve(failed, actorId(failed), second.code(), second.subjectSha256(), true, "pay once more");
+        run();
+        assertThat(suppliers.sent.stream().filter("image:A"::equals)).hasSize(2);
+        assertThat(steps(failed)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(recognized(failed)).isEqualByComparingTo("740"); // the failed image stays charged
+
+        suppliers.reset();
+        long risky = request("3000", spec(List.of("injury")));
+        run();
+        var third = holds.view(risky);
+        holds.resolve(risky, actorId(risky), third.code(), third.subjectSha256(), false, "not this one");
+        run();
+        assertThat(suppliers.sent).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT status FROM production_request WHERE id = ?", String.class, risky))
+                .isEqualTo("FAILED");
+    }
+
+    private long actorId(long request) {
+        return jdbc.queryForObject("SELECT requested_by FROM production_request WHERE id = ?", Long.class, request);
     }
 
     @Test
@@ -440,7 +556,8 @@ class AttemptPipelineExecutionIT {
         private Function<Long, Observation> polls;
         private Runnable onReview = () -> { };
         private int frames;
-        private boolean failFramesOnce;
+        private boolean stopBeforeReview;
+        private boolean failWrites;
 
         void reset() {
             sent.clear();
@@ -451,7 +568,8 @@ class AttemptPipelineExecutionIT {
             failed.clear();
             polls = op -> new Observation.Unknown(null, "UNREACHABLE");
             frames = 150;
-            failFramesOnce = false;
+            stopBeforeReview = false;
+            failWrites = false;
             onReview = () -> { };
         }
 
@@ -465,7 +583,42 @@ class AttemptPipelineExecutionIT {
 
         Observation executed(long op, String name, String providerId) {
             BigDecimal amount = name.startsWith("video:") ? new BigDecimal("150") : new BigDecimal("100");
-            return new Observation.Executed(providerId, "COMPLETED", name, sha(name + op), amount, sha("proof" + op), "fake");
+            List<Payload> files = name.equals("tts") ? List.of(file(Role.SOURCE_AUDIO, "audio/wav", "{}", wav(narration)),
+                    file(Role.PCM_AUDIO, "audio/wav", "{}", wav(narration)), file(Role.ALIGNMENT, "application/json", "{}",
+                            "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                    : name.startsWith("video:") ? List.of(file(Role.SOURCE_VIDEO, "video/mp4", "{}", bytes(name + op)),
+                            file(Role.NORMALIZED_VIDEO, "video/mp4", "{\"frames\":" + frames + "}", bytes("n" + name + op)))
+                    : List.of(file(Role.SOURCE_IMAGE, "image/png", "{}", bytes(name + op)),
+                            file(Role.NORMALIZED_IMAGE, "image/png", "{}", bytes("n" + name + op)));
+            return new Observation.Produced(providerId, "COMPLETED", amount, sha("proof" + op), "fake", files);
+        }
+
+        private Payload file(Role role, String mime, String lineage, byte[] content) {
+            return new Payload(role, mime, content.length, lineage, """
+                    {"source":"fixture","provider":"FAKE","license":"test-only","evidenceRef":"fixture",
+                    "commercialUse":true,"publish":true,"redistribution":false,"conditions":"",
+                    "verifiedBy":"itest","verifiedAt":"2026-12-02T00:00:00Z"}
+                    """, () -> {
+                        if (failWrites) {
+                            throw new java.io.IOException("the download broke off");
+                        }
+                        return new java.io.ByteArrayInputStream(content);
+                    });
+        }
+
+        private static byte[] bytes(String text) {
+            return text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        }
+
+        private static byte[] wav(short[] pcm) {
+            var buffer = java.nio.ByteBuffer.allocate(44 + pcm.length * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            buffer.put(bytes("RIFF")).putInt(36 + pcm.length * 2).put(bytes("WAVEfmt ")).putInt(16).putShort((short) 1)
+                    .putShort((short) 1).putInt(RATE).putInt(RATE * 2).putShort((short) 2).putShort((short) 16)
+                    .put(bytes("data")).putInt(pcm.length * 2);
+            for (short sample : pcm) {
+                buffer.putShort(sample);
+            }
+            return buffer.array();
         }
 
         private Observation send(long op, String name) {
@@ -484,25 +637,28 @@ class AttemptPipelineExecutionIT {
 
         @Override
         public String reviewer() {
+            if (stopBeforeReview && sent.contains("video:A")) {
+                stopBeforeReview = false;
+                throw new IllegalStateException("process stopped");
+            }
             return "fake-vision-1";
         }
 
         @Override
-        public Observation narrate(long op, Script script) {
-            sent.add("tts");
-            return new Observation.Executed("prov-" + op, "COMPLETED", "pcm", AttemptMediaWork.pcmHash(narration),
-                    new BigDecimal("100"), sha("proof" + op), "fake");
+        public Observation narrate(AttemptMediaWork.Job job, Script script, String scriptHash) {
+            return send(job.operationId(), "tts");
         }
 
         @Override
-        public Observation image(long op, Shot shot, List<String> referenceSha256) {
+        public Observation image(AttemptMediaWork.Job job, Shot shot, List<String> referenceSha256) {
             references.put(shot.id(), referenceSha256);
-            return send(op, "image:" + shot.id());
+            return send(job.operationId(), "image:" + shot.id());
         }
 
         @Override
-        public Observation clip(long op, Shot shot, String imageSha256, int seconds) {
-            return send(op, "video:" + shot.id());
+        public Observation clip(AttemptMediaWork.Job job, Shot shot, byte[] startImage, int seconds) {
+            assertThat(new String(startImage, java.nio.charset.StandardCharsets.UTF_8)).startsWith("nimage:" + shot.id());
+            return send(job.operationId(), "video:" + shot.id());
         }
 
         @Override
@@ -528,24 +684,6 @@ class AttemptPipelineExecutionIT {
             return polls.apply(op);
         }
 
-        @Override
-        public short[] pcm(String resultSha256) {
-            return narration;
-        }
-
-        @Override
-        public int sampleRate() {
-            return RATE;
-        }
-
-        @Override
-        public int clipFrames(String resultSha256) {
-            if (failFramesOnce) {
-                failFramesOnce = false;
-                throw new IllegalStateException("process stopped");
-            }
-            return frames;
-        }
 
         private static String sha(String text) {
             return com.aistudio.content.command.CanonicalJson.sha256Hex(text);

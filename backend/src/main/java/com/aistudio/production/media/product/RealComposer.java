@@ -28,6 +28,13 @@ final class RealComposer {
     /** Media of one shot. {@code sprite} only for SPRITE shots, {@code clip} only for CLIP shots. */
     record ShotMedia(Shots.Plan plan, byte[] image, byte[] sprite, byte[] clip) {}
 
+    /** A clip cut to exactly {@code before + frames + after} frames; overlaps are shared with the neighbouring shots. */
+    record ExactShot(byte[] clip, int frames, int before, int after) {
+        int rendered() {
+            return before + frames + after;
+        }
+    }
+
     record Output(byte[] mp4, String mp4Sha256, Map<String, Object> report) {}
 
     private final MediaTools tools;
@@ -54,9 +61,80 @@ final class RealComposer {
         List<Shots.Plan> plans = shots.stream().map(ShotMedia::plan).toList();
         int totalMs = plans.getLast().startMs() + plans.getLast().durationMs();
         int frames = Math.round(totalMs * Shots.FPS / 1000f);
-        long samples = frames * (long) (MixGraphs.RATE / Shots.FPS);
         renderShots(shots);
         assemble(plans);
+        return finish(narrationPcm, cues, library, frames, totalMs);
+    }
+
+    /** v2-media-3: clips are trimmed to their planned frames and joined; nothing is stretched, frozen or padded. */
+    Output composeExact(List<ExactShot> shots, byte[] narrationPcm, CueSheet.Resolution cues, AudioLibrary.Loaded library,
+            int frames) {
+        if (cues.awaitingReview()) {
+            throw MediaFailure.blocked("MEDIA_CUE_REVIEW_REQUIRED", "A critical cue waits for review");
+        }
+        if (shots.stream().mapToInt(ExactShot::frames).sum() != frames) {
+            throw MediaFailure.blocked("MEDIA_SHOT_PLAN_INSUFFICIENT", "Shots do not add up to the narration");
+        }
+        List<String> args = new ArrayList<>(List.of("-hide_banner"));
+        StringBuilder graph = new StringBuilder();
+        for (int i = 0; i < shots.size(); i++) {
+            String name = "shot%02d.mp4".formatted(i + 1);
+            tools.write("src-" + name, require(shots.get(i).clip()));
+            args.addAll(List.of("-an", "-i", "src-" + name));
+            graph.append("[").append(i).append(":v]setpts=PTS-STARTPTS,scale=1080:1920:force_original_aspect_ratio=increase:")
+                    .append("flags=lanczos,crop=1080:1920,setsar=1,fps=30,trim=end_frame=").append(shots.get(i).rendered())
+                    .append(",settb=1/30,setpts=PTS-STARTPTS,format=yuv420p[s").append(i).append("];\n");
+        }
+        String current = "s0";
+        int length = shots.getFirst().rendered();
+        for (int i = 1; i < shots.size(); i++) {
+            int overlap = shots.get(i - 1).after() + shots.get(i).before();
+            String next = "j" + i;
+            graph.append("[").append(current).append("][s").append(i).append("]");
+            if (overlap == 0) {
+                graph.append("concat=n=2:v=1:a=0,settb=1/30[");
+            } else {
+                graph.append("xfade=transition=fade:duration=").append(seconds(overlap)).append(":offset=")
+                        .append(seconds(length - overlap)).append(",settb=1/30[");
+            }
+            graph.append(next).append("];\n");
+            length += shots.get(i).rendered() - overlap;
+            current = next;
+        }
+        if (length != frames) {
+            throw MediaFailure.blocked("MEDIA_SHOT_PLAN_INSUFFICIENT", "Transitions do not match the shot plan");
+        }
+        graph.append("[").append(current).append("]trim=end_frame=").append(frames)
+                .append(",scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,")
+                .append("setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[vout]\n");
+        tools.write("assemble.txt", graph.toString().getBytes(StandardCharsets.UTF_8));
+        args.addAll(List.of("-/filter_complex", "assemble.txt", "-map", "[vout]", "-an", "-c:v", "libx264",
+                "-preset", "medium", "-crf", "20", "-profile:v", "high", "-pix_fmt", "yuv420p", "-color_range", "tv",
+                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-r", "30", "-fps_mode",
+                "cfr", "-g", "60", VIDEO));
+        tools.ffmpeg(Purpose.RENDER, args);
+        int actual = frames(VIDEO);
+        if (actual != frames) {
+            throw MediaFailure.blocked("MEDIA_OUTPUT_FRAMES", "Rendered " + actual + " of " + frames + " frames");
+        }
+        return finish(narrationPcm, cues, library, frames, AttemptRender.ms(frames));
+    }
+
+    /** Decoded video frames of a scratch file. */
+    int frames(String alias) {
+        String count = tools.ffprobe(List.of("-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
+                "stream=nb_read_frames", "-of", "csv=p=0", alias)).output().strip().replaceAll("[^0-9].*", "");
+        return count.isEmpty() ? 0 : Integer.parseInt(count);
+    }
+
+    private static String seconds(int frames) {
+        return java.math.BigDecimal.valueOf(frames).divide(java.math.BigDecimal.valueOf(Shots.FPS), 6,
+                java.math.RoundingMode.HALF_UP).toPlainString();
+    }
+
+    private Output finish(byte[] narrationPcm, CueSheet.Resolution cues, AudioLibrary.Loaded library, int frames,
+            int totalMs) {
+        long samples = frames * (long) (MixGraphs.RATE / Shots.FPS);
         Map<String, Object> loudness = mix(narrationPcm, cues, library, samples);
         tools.ffmpeg(Purpose.RENDER, List.of("-hide_banner", "-i", VIDEO, "-i", NORMALIZED, "-map", "0:v:0",
                 "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-profile:a", "aac_low", "-b:a", "192k", "-ar", "48000",
@@ -131,7 +209,9 @@ final class RealComposer {
         List<MixGraphs.Layer> layers = new ArrayList<>();
         List<MixGraphs.Silence> silences = new ArrayList<>();
         Map<String, AudioLibrary.Sound> byId = new LinkedHashMap<>();
-        library.library().sounds().forEach(s -> byId.put(s.id(), s));
+        if (library != null) { // a plan without sound events needs no library
+            library.library().sounds().forEach(s -> byId.put(s.id(), s));
+        }
         for (CueSheet.Cue cue : cues.placed()) {
             long start = (long) cue.startMs() * MixGraphs.RATE / 1000;
             if (cue.category() == Category.SILENCE) {

@@ -539,8 +539,9 @@ public class EffectAttemptService {
         });
     }
 
-    /** An applied, adopted result. */
-    public record Adopted(long operationId, String inputSha256, String resultRef, String resultSha256, Long itemId) {}
+    /** An applied, adopted result. @param target identity of its attempt, also the target key of its media item */
+    public record Adopted(long operationId, String inputSha256, String resultRef, String resultSha256, Long itemId,
+            String target) {}
 
     public Adopted adopted(StepOwner owner, long operationId) {
         return adopted(requireAttempt(owner, operationId));
@@ -559,7 +560,7 @@ public class EffectAttemptService {
         Evidence evidence = json.readValue(costs.operation(attempt.id()).evidenceJson(),
                 ProductionCostService.EvidenceRecord.class).evidence();
         return new Adopted(attempt.id(), attempt.inputSha256(), evidence.resultRef(), evidence.resultHash(),
-                files.item(attempt.id()));
+                files.item(attempt.id()), attempt.logicalTarget() + "@" + attempt.inputGeneration() + "." + attempt.retryNo());
     }
 
     /** An effect of the step that is not settled and applied yet. */
@@ -570,8 +571,8 @@ public class EffectAttemptService {
     }
 
     /**
-     * Ends a reservation that was never sent and can no longer be: not the current attempt, or reserved under an earlier
-     * policy or permission. One that is still valid is left for its own execution.
+     * Ends a reservation that was never sent and can no longer be: the request is cancelled, it is not the current attempt,
+     * or it was reserved under an earlier policy or permission. One that is still valid is left for its own execution.
      *
      * @return true when the reservation was closed as not executed and applied
      */
@@ -584,11 +585,11 @@ public class EffectAttemptService {
             var target = new Target(attempt.logicalTarget(), attempt.inputGeneration(), attempt.retryNo());
             var pointer = mapper.pointer(owner.requestId());
             if (attempt.dispatched() || attempt.evidenceHash() != null || !"RESERVED".equals(attempt.status())
-                    || pointer == null || (attempt.policyGeneration() == mapper.policyGeneration()
+                    || pointer == null || (!request.cancelled() && attempt.policyGeneration() == mapper.policyGeneration()
                             && target.equals(current(owner, target.key())) && permitted(owner, target, pointer))) {
                 return false;
             }
-            closeUnsent(request, attempt, "SUPERSEDED_BEFORE_DISPATCH");
+            closeUnsent(request, attempt, request.cancelled() ? "CANCELLED_BEFORE_DISPATCH" : "SUPERSEDED_BEFORE_DISPATCH");
             files.applied(owner, mapper.byId(operationId), request.cancelled());
             costs.apply(operationId);
             return true;
@@ -752,6 +753,7 @@ public class EffectAttemptService {
         if (attempt.evidenceHash() != null) {
             if (!attempt.evidenceHash().equals(hash)) {
                 costs.blockSpending(attempt.requestId());
+                mapper.holdCostEvidence(attempt.requestId());
             }
             return;
         }
@@ -780,6 +782,7 @@ public class EffectAttemptService {
                     evidence.proof(), null, Actor.system()), evidence.outcome() == Outcome.NOT_EXECUTED);
             if (evidence.amount().compareTo(operation.estimateOriginal()) > 0) {
                 costs.blockSpending(request.id());
+                mapper.holdCostEvidence(request.id());
             }
             costs.settle(attempt.id(), evidence.outcome().name(), event);
             return new Result(Status.SETTLED, attempt.id(), evidence.outcome());

@@ -13,6 +13,13 @@ interface EffectAttemptMapper {
     @Select("SELECT COUNT(*) > 0 FROM production_script_approval WHERE production_request_id = #{requestId}")
     boolean scriptApproved(long requestId);
 
+    /** Why spending of the request is blocked; a rollback release never lifts this cause (V2-05B §25-5). */
+    @Insert("""
+            INSERT IGNORE INTO production_spending_hold (production_request_id, cause, rollback_id, previous_blocked)
+            VALUES (#{id}, 'COST_EVIDENCE', '', TRUE)
+            """)
+    int holdCostEvidence(long id);
+
     record Pointer(String revisionSha256, String reviewer) {}
 
     record Authorization(long id, String kind, int fromGeneration, int fromRetry, int toGeneration, int toRetry,

@@ -525,12 +525,22 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
 
     // ------------------------------------------------------------------ V2-05B effect attempts
 
-    /** Only the paid media stages are implemented; every other stage of the pipeline waits. */
+    /** Paid media stages; the planning stages belong to the user-run Worker. */
     private boolean runAttempts(Lease lease, RequestRow request, StepRow step, int increment) {
         if (step.stage() != ProductionStage.TTS && step.stage() != ProductionStage.IMAGE) {
             release(lease);
             return false;
         }
+        try {
+            return runAttemptStage(lease, request, step, increment);
+        } finally {
+            if (media != null) {
+                media.finishStage(lease.requestId());
+            }
+        }
+    }
+
+    private boolean runAttemptStage(Lease lease, RequestRow request, StepRow step, int increment) {
         int attempt = start(lease, step, increment);
         AttemptStageWork.Outcome outcome;
         try {
@@ -540,6 +550,9 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
                     : fenced(lease, locked -> media.attemptContext(locked, lease.stepOwner(step.id()), step.stage(), attempt,
                             mediaCancellation(lease)));
             outcome = withHeartbeat(lease, () -> attempts.run(context));
+            if (media != null) {
+                media.finishStage(lease.requestId()); // before the lease is free: a resumed hold reuses this attempt
+            }
         } catch (LeaseLostException lost) {
             throw lost;
         } catch (RuntimeException e) {
@@ -577,9 +590,6 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
         if (!settled) {
             park(lease, step, outcome.code() == null ? "MEDIA_APPLY_PENDING" : outcome.code());
             return false;
-        }
-        if (media != null) {
-            media.finishStage(lease.requestId());
         }
         if (outcome.state() == AttemptStageWork.State.HOLD) {
             log.warn("Production step {} {} waits for a person: {}", step.id(), step.stage(), outcome.code());

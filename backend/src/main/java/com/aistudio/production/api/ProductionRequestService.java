@@ -65,6 +65,7 @@ class ProductionRequestService {
     private final boolean realPipelineEnabled;
     private final boolean attemptPipelineEnabled;
     private final int dailyRequestLimit;
+    private final boolean attemptFakeSuppliers;
     private final com.aistudio.production.execution.ProductionHolds holds;
     private final com.aistudio.production.media.product.CharacterReferences references;
 
@@ -75,10 +76,12 @@ class ProductionRequestService {
             RealMediaWork realMedia, @Value("${ai-studio.production.media.real-pipeline-enabled:false}") boolean realPipelineEnabled,
             @Value("${ai-studio.production.media.attempt-pipeline-enabled:false}") boolean attemptPipelineEnabled,
             @Value("${ai-studio.production.media.daily-request-limit:1}") int dailyRequestLimit,
+            @Value("${ai-studio.production.media.attempt-fake-suppliers:false}") boolean attemptFakeSuppliers,
             com.aistudio.production.execution.ProductionHolds holds,
             com.aistudio.production.media.product.CharacterReferences references) {
         this.holds = holds;
         this.references = references;
+        this.attemptFakeSuppliers = attemptFakeSuppliers;
         if (dailyRequestLimit < 1) {
             throw new IllegalArgumentException("The daily request limit must be positive");
         }
@@ -193,7 +196,9 @@ class ProductionRequestService {
                     if (real || attempts) {
                         var base = RealMediaProfile.fromChannel(configId, channel.language(), "Puck",
                                 realMedia.priceVersion(), RealMediaProfile.ExecutionMode.USER_FILE_WORKER,
-                                realMedia.approvedSkus(), ChannelMediaOptions.from(options), realMedia.supplierMode());
+                                realMedia.approvedSkus(), ChannelMediaOptions.from(options),
+                                attempts && attemptFakeSuppliers ? RealMediaProfile.SupplierMode.FAKE
+                                        : realMedia.supplierMode());
                         // A-H02: the final Worker instructions and TTS styles of this request are frozen now.
                         profile = attempts
                                 ? base.withPrompts(com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base))

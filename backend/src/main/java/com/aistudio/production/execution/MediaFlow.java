@@ -39,11 +39,14 @@ class MediaFlow {
     private final LocalMediaAssets assets;
     private final MediaEffectPort effects;
     private final RealMediaWork real;
+    private final com.aistudio.production.media.product.AttemptRender attemptRender;
 
 
     MediaFlow(MediaAvailability availability, ObjectProvider<MediaStageWork> work, MediaProfileMapper profiles,
             MediaWorkMapper items, PlanningResultMapper planning, JsonMapper json, LocalMediaAssets assets,
-            MediaEffectPort effects, RealMediaWork real) {
+            MediaEffectPort effects, RealMediaWork real,
+            com.aistudio.production.media.product.AttemptRender attemptRender) {
+        this.attemptRender = attemptRender;
         this.availability = availability;
         this.work = work;
         this.profiles = profiles;
@@ -184,7 +187,7 @@ class MediaFlow {
 
     /** Local stages of v2-media-3: the adopted clips and narration of the attempts become the final file. */
     MediaStageWork.Result runAttempts(MediaStageWork.Context context) {
-        return new MediaStageWork.Result(MediaStageWork.Outcome.RETRY, "MEDIA_STAGE_UNAVAILABLE");
+        return attemptRender.run(context);
     }
 
     MediaStageWork.Context attemptContext(ExecutionMapper.RequestRow request, StepOwner owner, ProductionStage stage,

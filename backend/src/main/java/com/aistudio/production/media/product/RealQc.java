@@ -54,6 +54,13 @@ final class RealQc {
 
     static Report check(MediaTools tools, RealComposer composer, String mp4Alias, int expectedMs,
             List<SceneEvidence> scenes, CueSheet.Resolution cues, java.util.Set<String> approvedMotion) {
+        return check(tools, composer, mp4Alias, expectedMs, MediaPlanner.MIN_NARRATION_MS,
+                MediaPlanner.MAX_NARRATION_MS + 500, scenes, cues, approvedMotion);
+    }
+
+    /** @param minMs shortest and @param maxMs longest length the request's pipeline delivers */
+    static Report check(MediaTools tools, RealComposer composer, String mp4Alias, int expectedMs, int minMs, int maxMs,
+            List<SceneEvidence> scenes, CueSheet.Resolution cues, java.util.Set<String> approvedMotion) {
         List<String> failures = new ArrayList<>();
         Map<String, Object> measured = new LinkedHashMap<>();
         try {
@@ -61,7 +68,7 @@ final class RealQc {
         } catch (MediaFailure e) {
             failures.add("QC_OUTPUT_SPEC");
         }
-        if (expectedMs < MediaPlanner.MIN_NARRATION_MS || expectedMs > MediaPlanner.MAX_NARRATION_MS + 500) {
+        if (expectedMs < minMs || expectedMs > maxMs) {
             failures.add("QC_DURATION_OUT_OF_RANGE");
         }
         var loudness = tools.ffmpeg(Purpose.DECODE_QC, List.of("-hide_banner", "-nostats", "-i", mp4Alias, "-map", "0:a:0",

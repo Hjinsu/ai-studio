@@ -31,7 +31,7 @@ final class MixGraphs {
     private MixGraphs() {}
 
     static String mix(long totalSamples, List<Layer> layers, List<Silence> silences) {
-        if (totalSamples < RATE || totalSamples > 70L * RATE) {
+        if (totalSamples < RATE || totalSamples > 181L * RATE) { // each pipeline's own QC bounds the delivered length
             throw MediaFailure.blocked("MEDIA_MIX_INVALID", "Mix length is out of range");
         }
         StringBuilder g = new StringBuilder();
