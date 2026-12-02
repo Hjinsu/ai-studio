@@ -15,6 +15,22 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05B-IMPL-FIX2 · IMPLEMENTED · 재검토 전 (2026-12-02 KST)
+
+- **브랜치**: `feat/v2-05b-fake-core`(기준 `7dde3f8`). Codex 2차 구현 리뷰(`9c3f991`) II-RV-01~05 수정, NOVA 1.1 등록, 실제 브라우저 시험.
+- **결함**
+  - II-RV-01 `728f1a5`: 움직임 판정과 효과음 위치를 편집에 실제로 쓰는 샷 자신의 프레임(`before`부터 `frames`개)으로만 계산한다. 이웃 샷과 겹치는 전환 여분은 근거로 쓰지 않는다. 회귀: `RealComposerFfmpegTest`, `AttemptProductionE2eIT.motionThatTheEditRemovesIsNotTheRequiredMotion`(수정 전 코드에서 실패 확인).
+  - II-RV-02 `939f3de`: 정산 뒤 파일 유실. 내용이 다르거나 시도 폴더는 있는데 파일이 없으면 확정 유실, 저장소에 닿지 않으면 최초 24시간 기한까지 대기한다. 확정 유실은 receipt·비용을 유지하고 item만 FAILED, `MEDIA_RESULT_UNRECOVERABLE` 보류로 사람이 결정한다(승인하면 새 예약으로 재생성). 취소는 파일 검증 없이 종료한다.
+  - II-RV-03 `939f3de`: 기한이 지난 뒤 도착하거나 기한을 넘겨 끝난 다운로드는 채택하지 않는다(기한 시각 자체 포함). 기한 안에 staging한 파일과 발급된 receipt는 계속 쓴다.
+  - II-RV-04 `939f3de`: `subtitlesEnabled=true` 채널의 `v2-media-3` 접수를 `POLICY_VIOLATION`으로 거부한다. 다른 파이프라인은 바꾸지 않았다.
+  - II-RV-05 `e0cf9c4`: V21이 기존 revision에 `v20:<id>`를 채운 뒤 고유 키를 만든다. V21은 운영 미적용이라 직접 고치고 해시를 재등록했다. **옛 V21을 적용한 격리 DB는 `flyway repair`(checksum 갱신)가 필요하다**(스키마는 같음). UI 시험 DB(3318)의 checksum 한 행을 갱신했다.
+- **NOVA 1.1**(`9f4c2c1`): manifest `docs/guides/nova-1.1-references.json`. 원본 `%USERPROFILE%\AI-Studio-Assets\characters\nova\1.1`(무수정), 등록 `C:\Users\rlead\AI-Studio-UI-Test\characters\nova\1.1`. 신규 요청의 기본이며 1.0 기록은 유지한다. 다른 PC 등록은 `CHARACTER_LIBRARY_GUIDE.md` §0. 원본 특이점: 226×433 저해상도·회색 배경, `back_three_quarter.png` 왼쪽 끝에 이웃 그림 조각, 통합 시트는 JPG.
+- **실제 앱**: 요청 4(격리 DB 3318, 보호 실행기 `S:`, Edge, 가짜 공급자)가 대본 보류·화면 승인·제작·재생·다운로드까지 통과. H.264 1080×1920 30fps 38.77초, AAC 48kHz 2ch, 디코딩 오류 0, 다운로드 해시=저장 해시, 확정 ₩1,680=원장 합계, 남은 예약 0. 6개 샷 모두 NOVA 1.1 파일·해시가 이미지·클립 계보에 남았다. 이전 요청 1~3은 STANDIN 1.0 그대로다. 증거 `C:\Users\rlead\AI-Studio-UI-Test\evidence\nova-1.1-1`. 가짜 제작의 성공은 실제 AI 품질 검증이 아니다.
+- **테스트**: 단위 479(실패 0, skip 2: Linux 전용 1, 수동 도구 1), 보호 렌더 `RealComposerFfmpegTest` 7/7, 통합 378(실패 0, skip 1: Live Edge; `ProductMediaIT` 20/20 포함). 첫 전체 실행은 fixture 경로를 잘못 줘 단위 2·통합 20건이 `MEDIA_FIXTURE_UNAVAILABLE`로 실패했고 경로를 고쳐 전체를 재실행했다. 프론트 lint·typecheck·test 113·build, OpenAPI lint(오류 0, 경고 2)·생성 타입, gitleaks 0건.
+- **미실행**: CI(이 브랜치는 push 대상이 아니고 PR이 없다), 실제 공급자·구독 Worker, §25-5 이전 앱 롤백 리허설, 효과음이 배치된 `v2-media-3` 브라우저 제작(이번 요청의 효과음 0개).
+- **남은 관찰**: `WorkspaceMediaStore.stage`는 쓰기가 중간에 끊기면 `.partial`을 남기고 다음 시도가 `CREATE_NEW`에서 막힌다(24시간 뒤 실패 정산으로 끝남). 이번 5건 밖이라 고치지 않았다.
+- **다음**: 사용자 화면 확인, Codex 재검토(`eb335d4..HEAD`). V2-05C와 LEGACY 비용 안전성은 별도 작업이다.
+
 ### V2-05B-UI-TEST · IMPLEMENTED · NOVA 파일 대기 (2026-12-02 KST)
 
 - **브랜치**: `feat/v2-05b-fake-core`. 기준 `eb335d4`(Codex 리뷰 대상, 변경 없음) 위의 후속 커밋. 작업은 별도 worktree `ai-studio-v2-05b-ui-test`에서 했다.
