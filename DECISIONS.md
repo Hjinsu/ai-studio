@@ -529,3 +529,47 @@ V10의 `ck_pd_response`는 DISCOVER 응답 존재와 유료 provider_operation �
 - U15 일일 1편 방식
 - U16 Wan 무음 단가 실청구 검증: 3,000원 실현성의 핵심. 정가 기준으로는 재시도 없이 약 25초까지다.
 - U17 채널 길이 범위
+
+### V2-05B Codex 독립 리뷰 대응 (2026-12-02 KST)
+
+**상태: PROPOSED.**
+
+- 대상 리뷰: Codex `8b8c7ee`(`review/v2-05b-codex`), CHANGES REQUIRED, HIGH 6 / MEDIUM 4 / LOW 1
+- 대응 상세는 [V2-05B 설계 §23~§31](docs/v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md), 대응 매트릭스는 [리뷰 대응 보고서](docs/reviews/V2-05B_CLAUDE_REVIEW_RESPONSE.md)에 있다.
+- HIGH 6건의 해결 여부는 Codex가 재검토한다.
+
+| ADR | 결정(제안) | 기존 계약 영향 |
+|---|---|---|
+| ADR-092 | **비용 증거와 정산 정정**: 일곱 가지 금액을 구분하고 시나리오 A(현행)·B(정가 예약 + 요청별 증거 기반 정정)·C(할인 예약)를 분리한다. 요청별 증거가 없으면 예약 최대액으로 정산하고 `UNRECONCILED`로 기록한다. 증거가 확보되면 기존 `REFUND`/`ADJUSTMENT`로 멱등 정정한다(`billing-reconcile:{provider}:{requestId}:{evidenceSha256}`). 집계 증거는 요청에 배분하지 않는다. B와 C는 별도 승인이다 | **T02 원장 계약 변경 없음**(CONFIRM·REFUND·ADJUSTMENT·지연 과금·BUDGET_OVERRUN 재사용). V2-05 제작 경로에 증거 입력과 정정 작업 추가 |
+| ADR-093 | **유료 호출 operation 계약**: 논리 작업 ID + 입력 해시 + 시도로 operation 키를 만든다. 원자 예약, `DISPATCHED` 선커밋, 공급자 ID 영속, 증거 선커밋, 조회 전용 reconcile, `UNKNOWN` 격리(자동 재발송 없음)를 따른다. 구독 Worker 호출은 API 예약과 분리한다. 예산 게이트는 열린 예약을 중복 합산하지 않고, 선택 호출 전에 필수 후속 비용을 보존한다 | V2-04 비용 엔진 상태 재사용, 새 공급자에 확장 |
+| ADR-094 | **SCRIPT 승인 영속화와 계약 버전**: `script_revision`·`script_verdict`·하위 상태와 CAS를 둔다. SCRIPT 성공 조건은 `APPROVED`다. 판정 계약 이름은 `script-verdict-1`이다. 봉투 1 유지, 결과 묶음 `worker-output-2`(SCENES `scenes-plan-2`), 실측 샷 배분 `shot-plan-1`. 동결 `outputSchema`로 검증기를 고른다 | 새 프로필의 SCRIPT 단계 종료 조건 변경, 새 migration |
+| ADR-095 | **타임라인 모드와 샷 배분**: `WHOLE_SCRIPT_TTS`(대본 단위 재합성), 추정 경계 표시, 절대 프레임 양자화(30 fps), 허용 오차 1프레임, 버킷 여유 100ms, 경계 사례 규칙, 재명세 상한 1회. 새 프로필에서 보정 분기(stillTail·slow·tpad·IMAGE 단독·절차 애니메이션)를 차단한다 | 새 프로필의 렌더 프레임 계산 변경. 기존 요청은 현행 유지 |
+| ADR-096 | **의존성·무효화**: 노드·세대 포인터를 둔다. 결과 재사용과 승인 재사용 조건을 분리한다(정책·모델이 바뀌면 재검수). 발송·채택 직전에 재검사한다. 최종 사람 승인은 렌더 revision·manifest 해시에 귀속한다. 7열 무효화 매트릭스를 쓴다 | 신규 |
+| ADR-097 | **공급자 성공 후 보존·복구**: 증거 선커밋 → staging → FINAL + 채택. URL 만료·삭제는 `RESULT_UNRECOVERABLE`로 격리하고 비용 증거·정산은 유지한다. 재다운로드와 새 생성을 구분한다. 보존 기간과 24시간 복구 기한을 맞춘다 | V2-04 복구 순서 유지, 상태 추가 |
+
+**보완**:
+
+| ADR | 보완 내용 |
+|---|---|
+| ADR-078 보완 | 참조 상한, 원자 등록, 모든 권리를 포함하는 공개 가능 표시, 안테나·별 배지 검수 항목(RV-09) |
+| ADR-082 보완 | 지침 팩 manifest(전체 blob ID), NOTICE, 도구 실행 지시 제외(RV-11) |
+| ADR-083·084 보완 | GPT 입력을 데이터로 전달, 서버의 점수·BLOCK 검증, U8 측정 절차(RV-07) |
+| ADR-087 보완 | 장면 단위 60초 상한 재확인 |
+| ADR-088 보완 | **3차의 "정가 약 25초 / 무음 검증 시 약 45초" 판단 철회**. 3,000원 가능 길이 미확정 |
+| ADR-090 보완 | manifest 채택과 내보내기 작업 키(RV-08) |
+| ADR-091 보완 | 중간 단계 일괄 해제가 아니며, 채널별 명시 승인 필요(RV-10) |
+
+**Wan 청구 증거 조사**(2026-12-02, 읽기 전용):
+
+- Spike 요청 2건(요청 ID 기록, 720p·5초·무음)을 확인했다.
+- 콘솔 CSV는 일·모델 집계(request_id 없음, 수량 2.5, $0.125)이고, 응답에는 비용 필드가 없다.
+- **요청별 귀속은 불가하다. U16 OPEN.**
+
+**결정 필요**:
+
+- U16a~d(실청구 확인 → 실비 정산 → 할인 예약 → SKU 가격, 각각 별도)
+- U18 버킷 여유
+- U19 보존 기간
+- U20 참조 상한
+- U21 채널별 자동 운영 승인
+- U22 경계 방식
