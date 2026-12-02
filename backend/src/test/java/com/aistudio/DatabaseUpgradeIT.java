@@ -66,6 +66,83 @@ class DatabaseUpgradeIT {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_stage_result", Integer.class)).isZero();
     }
 
+    /** II-RV-05: script revisions, verdicts and the approval stored under V20 survive the new exchange identity. */
+    @Test
+    void upgradesV20ScriptRevisionsWithTheirHistory() {
+        var old = TestDatabases.create();
+        Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
+                .cleanDisabled(true).target("20").load().migrate();
+        var jdbc = new JdbcTemplate(old.dataSource());
+        var fixtures = new ContentFixtures(jdbc);
+        long channel = fixtures.channel();
+        long config = fixtures.config(channel, 1);
+        for (String key : List.of("v20-a", "v20-b")) {
+            jdbc.update("""
+                    INSERT INTO production_request (channel_id, channel_config_id, requested_by, content_type,
+                        pipeline_version, request_key, request_hash, limit_krw, status, created_at)
+                    VALUES (?, ?, ?, 'SHORTS', 'v2-media-3', ?, SHA2(?, 256), 2000, 'RUNNING', UTC_TIMESTAMP(6))
+                    """, channel, config, fixtures.admin(), key, key);
+            long request = jdbc.queryForObject("SELECT id FROM production_request WHERE request_key = ?", Long.class, key);
+            jdbc.update("INSERT INTO production_step (production_request_id, stage, status) VALUES (?, 'SCRIPT', 'RUNNING')",
+                    request);
+            long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ?", Long.class,
+                    request);
+            Long cause = null;
+            for (int no = 1; no <= 3; no++) {
+                String body = "{\"text\":\"draft " + no + "\"}";
+                jdbc.update("""
+                        INSERT INTO production_script_revision (production_request_id, production_step_id, revision_no,
+                            body_json, body_sha256, evidence_sha256, cause_verdict_id, state)
+                        VALUES (?, ?, ?, ?, SHA2(?, 256), SHA2('evidence', 256), ?, 'CANDIDATE')
+                        """, request, step, no, body, body, cause);
+                long revision = jdbc.queryForObject("SELECT MAX(id) FROM production_script_revision", Long.class);
+                jdbc.update("""
+                        INSERT INTO production_script_verdict (script_revision_id, policy_version, reviewer, decision, score,
+                            payload_json, payload_sha256) VALUES (?, 'p1', 'codex', ?, 90, '{}', SHA2('{}', 256))
+                        """, revision, no < 3 ? "REVISION_REQUIRED" : "APPROVED");
+                cause = jdbc.queryForObject("SELECT MAX(id) FROM production_script_verdict", Long.class);
+                jdbc.update("UPDATE production_script_revision SET state = ? WHERE id = ?",
+                        no < 3 ? "REVISION_REQUIRED" : "APPROVED", revision);
+                if (no == 3) {
+                    jdbc.update("INSERT INTO production_script_approval (production_request_id, script_revision_id, "
+                            + "verdict_id, body_sha256) VALUES (?, ?, ?, SHA2(?, 256))", request, revision, cause, body);
+                }
+            }
+        }
+        String columns = "SELECT id, production_request_id, production_step_id, revision_no, body_json, body_sha256, "
+                + "evidence_sha256, cause_verdict_id, state, created_at FROM production_script_revision ORDER BY id";
+        var revisions = jdbc.queryForList(columns);
+        var verdicts = jdbc.queryForList("SELECT * FROM production_script_verdict ORDER BY id");
+        var approvals = jdbc.queryForList("SELECT * FROM production_script_approval ORDER BY production_request_id");
+
+        var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
+                .cleanDisabled(true).load();
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(1);
+        latest.validate();
+        assertThat(revisions).hasSize(6);
+        assertThat(jdbc.queryForList(columns)).isEqualTo(revisions);
+        assertThat(jdbc.queryForList("SELECT * FROM production_script_verdict ORDER BY id")).isEqualTo(verdicts);
+        assertThat(jdbc.queryForList("SELECT * FROM production_script_approval ORDER BY production_request_id"))
+                .isEqualTo(approvals);
+        assertThat(jdbc.queryForList("SELECT exchange_ref FROM production_script_revision", String.class))
+                .doesNotHaveDuplicates().allMatch(ref -> ref.startsWith("v20:"));
+        assertThatThrownBy(() -> jdbc.update("UPDATE production_script_revision SET exchange_ref = 'other'"))
+                .hasMessageContaining("immutable");
+        // the key still refuses a second revision of one exchange, and a new installation has the same table
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO production_script_revision (production_request_id, "
+                + "production_step_id, revision_no, body_json, body_sha256, evidence_sha256, cause_verdict_id, state, "
+                + "exchange_ref, reviewer, policy_version) SELECT production_request_id, production_step_id, 9, body_json, "
+                + "body_sha256, evidence_sha256, (SELECT MAX(id) FROM production_script_verdict), 'CANDIDATE', exchange_ref, "
+                + "'r', 'p' FROM production_script_revision LIMIT 1")).hasMessageContaining("uk_psv_exchange");
+        var fresh = TestDatabases.create();
+        Flyway.configure().dataSource(fresh.dataSource()).locations("classpath:db/migration").cleanDisabled(true).load()
+                .migrate();
+        String table = "SHOW CREATE TABLE production_script_revision";
+        assertThat(((String) jdbc.queryForMap(table).get("Create Table")).replaceAll("AUTO_INCREMENT=\\d+ ", ""))
+                .isEqualTo(((String) new JdbcTemplate(fresh.dataSource()).queryForMap(table).get("Create Table"))
+                        .replaceAll("AUTO_INCREMENT=\\d+ ", ""));
+    }
+
     private static Flyway flyway(String target) {
         var configuration = Flyway.configure()
                 .dataSource(DB.dataSource())

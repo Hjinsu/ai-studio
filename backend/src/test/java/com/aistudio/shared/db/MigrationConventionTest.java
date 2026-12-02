@@ -49,8 +49,9 @@ class MigrationConventionTest {
             Map.entry("V18__media_motion_review.sql", "05bd4104191b8161544c0f9bf3fec6f11b60c5c952d2ad0bda6ca6d21ae8d97a"),
             Map.entry("V19__effect_attempt_contract.sql", "d85bd978233a1a32875966f426ff5babd501f297840a1cc5a70df0bdcf120582"),
             Map.entry("V20__script_approval.sql", "234291a44f660f7bf96a498b03b5eddf81c08acda9e2fae7493351758b3c6094"),
+            // V21: 운영 미적용 상태에서 II-RV-05(V20 데이터 업그레이드) 보완(2026-12-02). 이전 값 c4f6d7c6…3c31
             Map.entry("V21__attempt_pipeline_connection.sql",
-                    "c4f6d7c6306662065ca0883cd018dee3821c6f5b0f478f3519c0949c32c23c31"));
+                    "654d6e698d839c342635c8a57c2e9442b12b3fa782b6880b9c5a82104e359e42"));
 
     /** V1은 ADR-014 이전 기준선이므로 collation 규칙 검사에서 제외한다 (수정 금지). */
     private static final List<String> COLLATION_RULE_EXEMPT = List.of("V1__initial_baseline.sql");

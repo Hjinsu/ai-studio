@@ -45,7 +45,12 @@ CREATE TABLE production_spending_hold (
 ALTER TABLE production_script_revision
     ADD exchange_ref VARCHAR(64) NOT NULL,
     ADD reviewer VARCHAR(64) NOT NULL,
-    ADD policy_version VARCHAR(64) NOT NULL,
+    ADD policy_version VARCHAR(64) NOT NULL;
+
+-- Revisions stored before this column keep their history; no issued exchange has a name of this form (II-RV-05).
+UPDATE production_script_revision SET exchange_ref = CONCAT('v20:', id), reviewer = 'v20', policy_version = 'v20';
+
+ALTER TABLE production_script_revision
     ADD UNIQUE KEY uk_psv_exchange (production_request_id, exchange_ref);
 
 DELIMITER $$
