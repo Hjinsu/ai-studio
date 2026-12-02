@@ -1215,7 +1215,7 @@ paths:
                 selectionMode: { type: string, enum: [AUTO, MANUAL], default: AUTO, description: 'SHORTS 소재 설정' }
                 candidateCount: { type: integer, minimum: 5, maximum: 10, default: 8, description: 'SHORTS 소재 후보 수' }
                 mediaEnabled: { type: boolean, default: false, description: Explicit SHORTS media opt-in }
-                pipelineVersion: { type: string, enum: [v2-media-2], description: Explicit user-run Worker SHORTS pipeline }
+                pipelineVersion: { type: string, enum: [v2-media-2, v2-media-3], description: Explicit SHORTS pipeline (v2-media-3 is off by default and limited per channel day) }
       responses:
         '200':
           description: 기존 요청 재생

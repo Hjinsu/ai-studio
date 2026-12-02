@@ -3351,7 +3351,7 @@ export interface operations {
                      * @description Explicit user-run Worker SHORTS pipeline
                      * @enum {string}
                      */
-                    pipelineVersion?: "v2-media-2";
+                    pipelineVersion?: "v2-media-2" | "v2-media-3";
                 };
             };
         };

@@ -45,7 +45,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Service
 public class EffectAttemptService {
-    public static final String PIPELINE = "v2-media-3";
+    public static final String PIPELINE = com.aistudio.production.contract.RealMediaProfile.ATTEMPT_PIPELINE;
 
     public enum Kind { UNEXECUTED_RETRY, QUALITY_RETRY, RECOVERY_RETRY, INPUT_CHANGE }
 

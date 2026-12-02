@@ -63,12 +63,19 @@ class ProductionRequestService {
     private final MediaProfileMapper profiles;
     private final RealMediaWork realMedia;
     private final boolean realPipelineEnabled;
+    private final boolean attemptPipelineEnabled;
+    private final int dailyRequestLimit;
 
     ProductionRequestService(ProductionRequestMapper mapper, ChannelService channels,
             BudgetControlLock control, LockRetryingTransactions transactions, ProductionDiscoveryMapper discovery,
             JsonMapper json, PlanningResultMapper planningResults,
             PlanningAvailability planningAvailability, MediaAvailability media, MediaProfileMapper profiles,
-            RealMediaWork realMedia, @Value("${ai-studio.production.media.real-pipeline-enabled:false}") boolean realPipelineEnabled) {
+            RealMediaWork realMedia, @Value("${ai-studio.production.media.real-pipeline-enabled:false}") boolean realPipelineEnabled,
+            @Value("${ai-studio.production.media.attempt-pipeline-enabled:false}") boolean attemptPipelineEnabled,
+            @Value("${ai-studio.production.media.daily-request-limit:1}") int dailyRequestLimit) {
+        if (dailyRequestLimit < 1) {
+            throw new IllegalArgumentException("The daily request limit must be positive");
+        }
         this.mapper = mapper;
         this.channels = channels;
         this.control = control;
@@ -76,6 +83,8 @@ class ProductionRequestService {
         this.discovery = discovery;
         this.realMedia = realMedia;
         this.realPipelineEnabled = realPipelineEnabled;
+        this.attemptPipelineEnabled = attemptPipelineEnabled;
+        this.dailyRequestLimit = dailyRequestLimit;
         this.json = json;
         this.planningResults = planningResults;
         this.media = media;
@@ -110,14 +119,15 @@ class ProductionRequestService {
     Created create(long actorId, long channelId, String type, String key, Mode selectionMode, Integer candidateCount,
             boolean mediaEnabled, String pipelineVersion) {
         boolean real = RealMediaProfile.PIPELINE.equals(pipelineVersion);
+        boolean attempts = RealMediaProfile.ATTEMPT_PIPELINE.equals(pipelineVersion);
         Mode mode = selectionMode == null ? Mode.AUTO : selectionMode;
         int count = candidateCount == null ? ProductionDiscovery.DEFAULT_CANDIDATES : candidateCount;
         boolean isDefault = mode == Mode.AUTO && count == ProductionDiscovery.DEFAULT_CANDIDATES;
         boolean discoveryEnabled = "SHORTS".equals(type);
-        if ((mediaEnabled || real) && !discoveryEnabled) {
+        if ((mediaEnabled || real || attempts) && !discoveryEnabled) {
             throw ApiException.validation("mediaEnabled", "Media is available for SHORTS only.");
         }
-        if (mediaEnabled && real) {
+        if (mediaEnabled && (real || attempts)) {
             throw ApiException.validation("pipelineVersion", "Choose one media pipeline.");
         }
         if (!discoveryEnabled && !isDefault) {
@@ -125,8 +135,8 @@ class ProductionRequestService {
         }
         String hash = fingerprint(actorId + ":" + channelId + ":" + type
                 + (isDefault ? "" : ":discovery:" + mode.name() + ":" + count)
-                + (real ? ":media:" + RealMediaProfile.PIPELINE : mediaEnabled ? ":media:" + MediaProfile.PIPELINE : ""));
-        boolean mediaReady = real ? realPipelineEnabled && media.protectedReady() : !mediaEnabled || media.ready();
+                + (real || attempts ? ":media:" + pipelineVersion : mediaEnabled ? ":media:" + MediaProfile.PIPELINE : ""));
+        boolean mediaReady = attempts ? attemptPipelineEnabled : real ? realPipelineEnabled && media.protectedReady() : !mediaEnabled || media.ready();
         try {
             return transactions.execute(() -> {
                 ProductionRequestMapper.Request previous = mapper.byKey(key);
@@ -137,7 +147,7 @@ class ProductionRequestService {
                     throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "Media production is not ready.");
                 }
                 control.shared();
-                Channel channel = channels.lockShared(channelId);
+                Channel channel = attempts ? channels.lockForSelection(channelId) : channels.lockShared(channelId);
                 if (!"ACTIVE".equals(channel.status())) {
                     throw new ApiException(ErrorCode.POLICY_VIOLATION, "Channel is not active.");
                 }
@@ -158,10 +168,13 @@ class ProductionRequestService {
                 if (limit == null) {
                     throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "An active video budget is required.");
                 }
-                String pipeline = real ? RealMediaProfile.PIPELINE : mediaEnabled ? MediaProfile.PIPELINE
+                if (attempts) {
+                    requireDailyRoom(channel);
+                }
+                String pipeline = real || attempts ? pipelineVersion : mediaEnabled ? MediaProfile.PIPELINE
                         : discoveryEnabled ? shortsPipeline : "v2-fixed-1";
                 mapper.insert(channelId, configId, actorId, type, pipeline, key, hash,
-                        real ? ProductionMediaBudget.requestLimit(limit) : limit);
+                        real || attempts ? ProductionMediaBudget.requestLimit(limit) : limit);
                 ProductionRequestMapper.Request request = mapper.byKey(key);
                 for (ProductionStage stage : RealMediaProfile.order(pipeline)) {
                     mapper.addStep(request.id(), stage);
@@ -193,6 +206,20 @@ class ProductionRequestService {
             }
             return replay(previous, hash);
         }
+    }
+
+    /** The channel row is locked, so two creations of the same day cannot both find room. */
+    private void requireDailyRoom(Channel channel) {
+        var zone = java.time.ZoneId.of(channel.timezone());
+        var today = mapper.nowUtc().atZone(java.time.ZoneOffset.UTC).withZoneSameInstant(zone).toLocalDate();
+        if (mapper.createdBetween(channel.id(), RealMediaProfile.ATTEMPT_PIPELINE, utc(today, zone),
+                utc(today.plusDays(1), zone)) >= dailyRequestLimit) {
+            throw new ApiException(ErrorCode.POLICY_VIOLATION, "The channel's daily production limit is reached.");
+        }
+    }
+
+    private static java.time.LocalDateTime utc(java.time.LocalDate day, java.time.ZoneId zone) {
+        return day.atStartOfDay(zone).withZoneSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime();
     }
 
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)

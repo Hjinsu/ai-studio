@@ -15,6 +15,8 @@ public record RealMediaProfile(int version, long channelConfigId, String languag
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
         FrozenPrompts prompts, SupplierMode supplierMode) {
     public static final String PIPELINE = "v2-media-2";
+    /** V2-05B: approved script first, effects through attempts (ADR-093). Off by default. */
+    public static final String ATTEMPT_PIPELINE = "v2-media-3";
     public enum SupplierMode { FAKE, REAL }
     public enum ExecutionMode { USER_FILE_WORKER, EXPLICIT_LLM_API }
 
@@ -66,6 +68,6 @@ public record RealMediaProfile(int version, long channelConfigId, String languag
     }
 
     public static List<ProductionStage> order(String pipeline) {
-        return PIPELINE.equals(pipeline) ? STAGES : List.of(ProductionStage.values());
+        return PIPELINE.equals(pipeline) || ATTEMPT_PIPELINE.equals(pipeline) ? STAGES : List.of(ProductionStage.values());
     }
 }

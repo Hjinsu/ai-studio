@@ -79,10 +79,20 @@ interface ProductionRequestMapper {
     void insert(long channelId, long configId, long actorId, String contentType,
             String pipeline, String key, String hash, BigDecimal limit);
 
+    /** U15: requests of the pipeline the channel started inside its own calendar day, whatever became of them. */
+    @Select("""
+            SELECT COUNT(*) FROM production_request WHERE channel_id = #{channelId} AND pipeline_version = #{pipeline}
+                AND created_at >= #{from} AND created_at < #{until}
+            """)
+    int createdBetween(long channelId, String pipeline, java.time.LocalDateTime from, java.time.LocalDateTime until);
+
     @Insert("""
             INSERT INTO production_step (production_request_id, stage) VALUES (#{id}, #{stage})
             """)
     void addStep(long id, ProductionStage stage);
+
+    @Select("SELECT UTC_TIMESTAMP(6)")
+    java.time.LocalDateTime nowUtc();
 
     @Select("""
             SELECT stage, target_key, input_generation, status, attempts, last_error_code

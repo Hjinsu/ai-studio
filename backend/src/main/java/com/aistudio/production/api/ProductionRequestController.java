@@ -38,7 +38,7 @@ class ProductionRequestController {
     record Create(@NotNull @Pattern(regexp = ApiId.PATTERN) String channelId,
             @NotNull @Pattern(regexp = "SHORTS|LONGFORM") String contentType,
             Mode selectionMode, @Min(5) @Max(10) Integer candidateCount, Boolean mediaEnabled,
-            @Pattern(regexp = "v2-media-2") String pipelineVersion) {}
+            @Pattern(regexp = "v2-media-[23]") String pipelineVersion) {}
 
     record Choose(@NotNull @Min(1) @Max(10) Integer candidateId, @NotNull @Min(0) Integer version,
             @NotNull @Pattern(regexp = "[0-9a-f]{64}") String batchToken, Boolean confirmReview) {}
