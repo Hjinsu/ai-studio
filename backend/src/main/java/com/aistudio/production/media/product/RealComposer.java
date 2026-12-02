@@ -33,6 +33,16 @@ final class RealComposer {
         int rendered() {
             return before + frames + after;
         }
+
+        /** The frames the edit shows as this shot: what was cut off and what only fades into a neighbour is left out. */
+        String own() {
+            return source(before, before + frames) + ",setpts=PTS-STARTPTS,";
+        }
+
+        private static String source(int from, int to) {
+            return "setpts=PTS-STARTPTS,scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,"
+                    + "setsar=1,fps=30,trim=" + (from == 0 ? "" : "start_frame=" + from + ":") + "end_frame=" + to;
+        }
     }
 
     record Output(byte[] mp4, String mp4Sha256, Map<String, Object> report) {}
@@ -47,10 +57,19 @@ final class RealComposer {
 
     /** Frame-difference analysis of a supplier clip (or any rendered shot) before cues are resolved. */
     MotionProbe.Result probe(String alias, byte[] media, Shots.Plan shot) {
+        return probe(alias, media, shot == null ? "" : Shots.clipSource(shot) + ",");
+    }
+
+    /** Motion of exactly the frames {@link #composeExact} shows as this shot, timed from the start of the shot. */
+    MotionProbe.Result probe(String alias, ExactShot shot) {
+        return probe(alias, shot.clip(), shot.own());
+    }
+
+    private MotionProbe.Result probe(String alias, byte[] media, String source) {
         tools.write(alias, media);
         String out = alias.replace('.', '-') + "-motion.gray";
         tools.delete(out);
-        tools.ffmpeg(Purpose.DECODE_QC, MotionProbe.arguments(alias, out, shot));
+        tools.ffmpeg(Purpose.DECODE_QC, MotionProbe.arguments(alias, out, source));
         return MotionProbe.analyze(tools.read(out, MotionProbe.MAX_BYTES));
     }
 
@@ -81,8 +100,7 @@ final class RealComposer {
             String name = "shot%02d.mp4".formatted(i + 1);
             tools.write("src-" + name, require(shots.get(i).clip()));
             args.addAll(List.of("-an", "-i", "src-" + name));
-            graph.append("[").append(i).append(":v]setpts=PTS-STARTPTS,scale=1080:1920:force_original_aspect_ratio=increase:")
-                    .append("flags=lanczos,crop=1080:1920,setsar=1,fps=30,trim=end_frame=").append(shots.get(i).rendered())
+            graph.append("[").append(i).append(":v]").append(ExactShot.source(0, shots.get(i).rendered()))
                     .append(",settb=1/30,setpts=PTS-STARTPTS,format=yuv420p[s").append(i).append("];\n");
         }
         String current = "s0";

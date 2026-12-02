@@ -156,8 +156,9 @@ public class AttemptRender {
             }
             byte[] bytes = support.read(context, clip);
             clips.put(shot.id(), clip);
-            probes.put(shot.id(), composer.probe("motion" + i + ".mp4", bytes, null));
-            exact.add(new RealComposer.ExactShot(bytes, shot.frames(), shot.before(), shot.after()));
+            var cut = new RealComposer.ExactShot(bytes, shot.frames(), shot.before(), shot.after());
+            probes.put(shot.id(), composer.probe("motion" + i + ".mp4", cut)); // what the edit shows, never a removed part
+            exact.add(cut);
         }
         // Subject motion is planned per scene; the scene's first shot stands for it in the existing motion review.
         List<MediaMotionReviews.Scene> uncertain = new ArrayList<>();

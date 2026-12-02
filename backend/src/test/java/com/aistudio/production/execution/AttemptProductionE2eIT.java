@@ -177,6 +177,17 @@ class AttemptProductionE2eIT {
         }
 
         /** The same fixed command shape as the protected runner, without its operating-system protection. */
+        static final java.util.Set<Long> LATE_MOTION = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+        /** A clip of these requests stands still until its last moments, which no shot shows. */
+        private static String late(MediaProcessRunner.Command command, String argument) {
+            if (!argument.contains("overlay=x=") || !LATE_MOTION.contains(command.scratch().requestId())) {
+                return argument;
+            }
+            int seconds = Integer.parseInt(command.arguments().get(command.arguments().indexOf("-frames:v") + 1)) / 30;
+            return argument.replace("t*2", "max(t-" + (seconds - 1) + ".55\\,0)*2");
+        }
+
         @Bean
         @Primary
         MediaProcessRunner directRunner() throws IOException {
@@ -205,7 +216,7 @@ class AttemptProductionE2eIT {
                     if (ffmpeg) {
                         args.add("-nostdin");
                     }
-                    args.addAll(command.arguments());
+                    command.arguments().forEach(argument -> args.add(late(command, argument)));
                     Path directory = prepare(command.scratch());
                     Path out = Files.createTempFile(directory, "out-", ".txt");
                     Path err = Files.createTempFile(directory, "err-", ".txt");
@@ -349,6 +360,24 @@ class AttemptProductionE2eIT {
         assertThat(executor.runOnce("nothing-left")).isFalse();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
                 Integer.class, id)).isEqualTo(operations);
+    }
+
+    /** II-RV-01: every clip moves, but only in a part the edit removes; the required motion waits for a person. */
+    @Test
+    void motionThatTheEditRemovesIsNotTheRequiredMotion(@TempDir Path files) throws Exception {
+        assumeTrue(FFMPEG != null, "real FFmpeg media environment not configured");
+        long id = request();
+        Fakes.LATE_MOTION.add(id);
+        for (int i = 0; i < 5; i++) {
+            worker(id, files);
+        }
+        for (int i = 0; i < 4; i++) {
+            executor.runOnce("e2e-late-motion");
+        }
+        assertThat(jdbc.queryForObject("SELECT last_error_code FROM production_step WHERE production_request_id = ? AND "
+                + "stage = 'RENDER'", String.class, id)).as(describe(id)).isEqualTo("MEDIA_SUBJECT_MOTION_REVIEW_REQUIRED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_media_asset a JOIN production_media_item i ON "
+                + "i.id = a.item_id WHERE i.production_request_id = ? AND a.role = 'MP4'", Integer.class, id)).isZero();
     }
 
     @Test

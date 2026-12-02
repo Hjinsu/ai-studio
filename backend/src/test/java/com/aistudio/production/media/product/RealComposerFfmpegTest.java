@@ -152,6 +152,22 @@ class RealComposerFfmpegTest {
         assertThat(RealQc.subjectMotion(new RealQc.SceneEvidence("s1", true, Shots.Kind.CLIP, cropped))).isFalse();
     }
 
+    /** II-RV-01: the clip moves from 2.5 s to 3.0 s; only a cut that shows it counts, and its time is the shot's own. */
+    @Test
+    void motionOutsideTheExactFramesOfTheEditIsNeverEvidence() {
+        var removedTail = composer.probe("exact-tail.mp4", new RealComposer.ExactShot(eventClip, 60, 0, 10));
+        var onlyFading = composer.probe("exact-fade.mp4", new RealComposer.ExactShot(eventClip, 74, 0, 16));
+        var removedHead = composer.probe("exact-head.mp4", new RealComposer.ExactShot(eventClip, 40, 100, 0));
+        for (var probe : List.of(removedTail, onlyFading, removedHead)) {
+            assertThat(RealQc.subjectMotion(new RealQc.SceneEvidence("s1", true, Shots.Kind.CLIP, probe))).isFalse();
+            assertThat(probe.confidentPeak()).isFalse();
+        }
+        var whole = composer.probe("exact-whole.mp4", eventClip, (Shots.Plan) null);
+        var shown = composer.probe("exact-shown.mp4", new RealComposer.ExactShot(eventClip, 90, 30, 0));
+        assertThat(shown.motion()).isTrue();
+        assertThat(shown.peakMs()).isCloseTo(whole.peakMs() - 1_000, org.assertj.core.data.Offset.offset(70));
+    }
+
     @Test
     void rejectsGlobalBrightnessAndCameraOnlyMovement() {
         var brightness = composer.probe("probe-light.mp4", brightnessClip, null);

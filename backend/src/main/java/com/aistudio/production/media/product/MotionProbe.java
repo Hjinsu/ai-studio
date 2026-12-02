@@ -125,7 +125,11 @@ final class MotionProbe {
     }
 
     static List<String> arguments(String input, String output, Shots.Plan shot) {
-        String source = shot == null ? "" : Shots.clipSource(shot) + ",";
+        return arguments(input, output, shot == null ? "" : Shots.clipSource(shot) + ",");
+    }
+
+    /** @param source filters, ending with a comma, that cut the clip to what the edit shows; empty for the whole clip */
+    static List<String> arguments(String input, String output, String source) {
         return List.of("-hide_banner", "-v", "error", "-i", input, "-an", "-vf",
                 source + "fps=" + FPS + ",scale=" + WIDTH + ":" + HEIGHT + ":flags=area,format=gray",
                 "-frames:v", Integer.toString(MAX_FRAMES + 1), "-threads", "1", "-f", "rawvideo", output);
