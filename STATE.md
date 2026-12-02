@@ -15,6 +15,15 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05B-FAKE-CORE · IMPLEMENTED(부분) (2026-12-02 KST)
+
+- **브랜치**: `feat/v2-05b-fake-core`(기준 `c7a37af`, 미푸시). `fd6820b`, `f1adc4a`, `603533b`, `0b77165`, `16969e0`, `5457650`과 이 기록 커밋.
+- **구현**: 시도 승인·실행 증거(V19), 대본 승인(V20), 실측 정렬·`shot-plan-1`, 제작 명세·참조 이미지 계약, `v2-media-3` 접수(U15), TTS·IMAGE 실행기 연결. 공급자는 fake뿐이며 기본 배선이 없어 운영에서 실행되지 않는다.
+- **테스트**(격리 MariaDB 3317): 단위 474(실패 0, skip 11), 통합 345(실패 0, skip 8).
+- **미실행**: 프론트 검사(이 worktree에 node_modules 없음), CI, FFmpeg 조건부 시험(skip), 실제 공급자·구독 Worker. 운영 DB에 V19·V20 미적용.
+- **남은 구현**: 기획 단계 Worker 교환의 `v2-media-3` 연결(SCRIPT·SCENES 결과를 승인·명세로 채택), 검수 공급자 연결, 결과 파일 staging→FINAL과 24시간 복구, SUBTITLE~QC, 사람 보류 해제 화면·API, 프로필 동결, §25-5 롤백 도구, V2-05C 시험.
+- **다음**: 독립 리뷰 → 위 남은 구현.
+
 ### V2-05B-DESIGN · PROPOSED · Codex 4차 리뷰 대응 (2026-12-02 KST)
 
 - **기준·리뷰**: 설계 `2121983`, Codex `7d82c57`(CHANGES REQUIRED). R4-01·02만 수정했다.
