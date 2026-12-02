@@ -55,3 +55,12 @@
 | openapi-typescript / typescript / @redocly/cli | 7.13.0 / 5.9.3 / 2.83.0 | `frontend/tools/openapi-typescript` 격리 설치, 자체 lockfile(ADR-040) |
 - https://www.npmjs.com/package/react-router
 - https://www.npmjs.com/package/@testing-library/user-event
+
+## V2-05B 이미지·영상 공급자 (2026-12-02 확인)
+
+| 출처 | 확인 내용 |
+|---|---|
+| https://fal.ai/models/fal-ai/nano-banana-2/edit , https://fal.ai/models/fal-ai/nano-banana-2/edit/api | 입력 스키마(`image_urls` 최대 14장, `aspect_ratio` 9:16, `resolution`), 이미지당 $0.08과 배수 |
+| https://fal.ai/models/google/nano-banana-2.1/edit | 토큰 과금 단가, 참조 최대 14장, 해상도 1K/2K/4K |
+| https://fal.ai/models/wan/v2.6/image-to-video/flash , https://fal.ai/models/wan/v2.6/image-to-video/flash/api | `duration` 5/10/15, `resolution` 720p/1080p(기본 1080p), `generate_audio` 기본 true, 무음·음성 요율 문구, $0.05/초(720p) |
+| https://docs.pollo.ai/pricing , https://api.pollo.ai/explore | Pollo API 요금 페이지. 검색 결과의 모델별 금액이 엇갈려 확정하지 않음 |

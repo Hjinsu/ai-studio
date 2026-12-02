@@ -15,6 +15,18 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05B-DESIGN · PROPOSED · 참조 이미지 기반 영상 제작 설계 (2026-12-02 KST)
+
+- **범위**: 설계·문서 변경만 했다. 제품 코드, migration, 유료 호출, 공급자 연동, 승인 상태 변경은 없다.
+- **브랜치**: `docs/v2-06-reference-image-pipeline`, 기준 `ab5019d`(운영 제품 `254977c`).
+- **문서**:
+  - 핵심 설계: [V2-05B 설계](docs/v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md)
+  - ADR-077~081: 참조 이미지 모델, 캐릭터 라이브러리와 NOVA v1.0, 시작 이미지 검증 게이트, 절차적 애니메이션·립싱크 제외와 길이 정책, Pollo 비교 전용
+  - 기존 문서 주석: V2-05 최종 설계, IFNOVA 요구사항, 06 공급자, 로드맵, 미결 사항, 운영 계획, 출처, 색인, 프로젝트 스킬
+- **공식 출처 확인(2026-12-02)**: fal Nano Banana 2 Edit·2.1 Edit, Wan 2.6 Flash I2V. Pollo API 요금은 미확정이다.
+- **사용자 결정 필요**: 설계 §11 U1~U12. YouTube Agent Skill의 실체, NOVA 로고 제거본·권리 증빙, 우선 이미지 모델, 재생성 상한, Pollo 비교 예산 등이다.
+- **다음**: Codex 독립 검수 → 사용자 승인 → 구현 작업 배정. 구현은 승인 전 착수하지 않는다.
+
 ### V2-05-WORKER-OUTPUT-CONTRACT · APPROVED · DONE · 최종 승인 (2026-12-01 KST)
 
 - **사용자 최종 승인**: 제품 수정 `254977c4fb154a6ec6c2e97fffc13597ce07bbd3`(`fix/v2-05-worker-output-review`)의 구현. Claude 최종 독립 검수 `6f4aa73f3e1da048406ba3f3be4d8e36d50ad2ad`의 결과를 수용했다. [검수 보고서](docs/reviews/V2-05_WORKER_OUTPUT_CONTRACT_FIX_FINAL_CLAUDE_REVIEW.md)
