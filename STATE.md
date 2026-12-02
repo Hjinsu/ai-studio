@@ -15,6 +15,26 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05B-IMPL2 · IMPLEMENTED · 독립 리뷰 전 (2026-12-02 KST)
+
+- **브랜치**: `feat/v2-05b-fake-core`(푸시됨). `bca8a14`(I-RV-01~04), `797ec05`(로컬 제작·복구·E2E), `77f4f60`(보류 API·화면), 롤백 도구와 이 기록 커밋.
+- **구현**
+  - Codex 1차 구현 리뷰(`0370dc2`) I-RV-01~04 수정과 회귀 테스트.
+  - Worker 교환의 대본 검수·승인, 제작 명세 채택, TTS·IMAGE·SUBTITLE·RENDER·METADATA·QC, 증거 → 파일 → 채택, 24시간 고정 기한 복구, receipt 재사용.
+  - 사용자 보류·재개: `GET/POST /api/v1/production-requests/{id}/hold`, 제작 상세 화면, OpenAPI와 생성 타입.
+  - §25-5 롤백 도구: `java -jar backend.jar rollback status | block --id <id> --max-request <id> | release --id <id>`. 4·6·7·8단계와 해제만 맡는다. 1~3·5·9·10단계(접수 중단, 프로세스 확인 등)는 운영자 절차다. 전역 지출 차단과 lease 0을 DB에서 확인하지 못하면 거부한다.
+  - fake 공급자는 `ai-studio.production.media.attempt-fake-suppliers=true`일 때만 배선한다(기본 OFF). 접수 스위치도 기본 OFF다.
+- **E2E**: `AttemptProductionE2eIT`가 파일 교환(DISCOVER→SCENES, 대본 REVISE 후 PASS)부터 MP4까지 실행한다. 생성된 MP4는 H.264 1080×1920, 38.77초, 1163프레임, 전체 디코딩 오류 0. API 다운로드 해시와 확정 비용(원장 합계)이 일치한다.
+- **테스트**(격리 MariaDB 3317): 단위 475(실패 0, skip 11), 통합 356(실패 0, skip 9, FFmpeg 변수 없이). `AttemptProductionE2eIT` 2건은 FFmpeg 변수를 주고 따로 통과했다. 프론트 lint·typecheck·test 110·build 통과, OpenAPI lint·생성 타입 일치. 빌드된 jar의 `rollback`을 빈 임시 DB에서 실행해 종료 코드를 확인했다.
+- **미검증**
+  - 실제 앱 기동으로 만드는 제작과 브라우저 화면(라이트·다크·모바일). 보호 미디어 실행기가 전용 scratch 볼륨을 요구하며 이 PC에는 없다. E2E는 보호 장치 없이 FFmpeg를 직접 실행하는 테스트 실행기를 썼다.
+  - §25-5 이전 앱 실제 빌드 회귀와 롤백 리허설, CI, `ProductMediaIT`(fixture·폰트 환경 없음), 실제 공급자·구독 Worker.
+  - 제작 시작 화면에는 `v2-media-3` 선택이 없다(API `pipelineVersion`으로만 생성).
+  - 검수 탈락으로 다시 만든 이미지·클립도 미디어 목록에 함께 보인다.
+- **DB**: V19~V21은 운영 DB에 적용하지 않았다. V21은 이 브랜치에만 있으며 적용 전이면 바꿀 수 있다(바꾸면 `MigrationConventionTest` 해시 재등록).
+- **다른 PC에서 재개**: 격리 MariaDB를 띄우고 `AI_STUDIO_IT_DB_HOST/PORT/USER/PASSWORD`를 설정한 뒤 `./gradlew :backend:integrationTest`. MP4 E2E는 `AI_STUDIO_TEST_FFMPEG_DIR`(ffmpeg·ffprobe 폴더)을, 파일을 남기려면 `AI_STUDIO_TEST_MEDIA_OUT`을 추가하고 `--tests '*AttemptProductionE2eIT'`로 실행한다. 이 변수만 준 채 전체를 돌리면 `ProductMediaIT`가 fixture·폰트 환경이 없어 실패한다.
+- **다음**: Codex 독립 리뷰. LEGACY 비용 안전성 수정은 별도 작업이다.
+
 ### V2-05B-FAKE-CORE · IMPLEMENTED(부분) (2026-12-02 KST)
 
 - **브랜치**: `feat/v2-05b-fake-core`(기준 `c7a37af`, 미푸시). `fd6820b`, `f1adc4a`, `603533b`, `0b77165`, `16969e0`, `5457650`과 이 기록 커밋.

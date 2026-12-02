@@ -59,7 +59,8 @@ class ProductionExecutionConfiguration {
     ProductionWorkerPool productionWorkerPool(ProductionExecutor executor, ExecutionProperties properties,
             Environment environment) {
         boolean cli = environment.getProperty("ai-studio.cli.admin", Boolean.class, false)
-                || environment.getProperty("ai-studio.cli.worker", Boolean.class, false);
+                || environment.getProperty("ai-studio.cli.worker", Boolean.class, false)
+                || environment.getProperty("ai-studio.cli.rollback", Boolean.class, false);
         return new ProductionWorkerPool(executor, properties, properties.autoStart() && !cli);
     }
 

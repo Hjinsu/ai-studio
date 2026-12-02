@@ -1724,9 +1724,14 @@ components:
         approvable: { type: boolean, description: False when the only decision is to end the request }
         script:
           description: The held script, when the hold is about one
-          anyOf:
-            - $ref: '#/components/schemas/PlanningScript'
-            - type: 'null'
+          type: [object, 'null']
+          required: [segments]
+          additionalProperties: true
+          properties:
+            segments:
+              type: array
+              items:
+                $ref: '#/components/schemas/PlanningSegment'
         verdict:
           type: [object, 'null']
           description: The review verdict that held the script

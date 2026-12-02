@@ -977,7 +977,11 @@ export interface components {
             /** @description False when the only decision is to end the request */
             approvable: boolean;
             /** @description The held script, when the hold is about one */
-            script: components["schemas"]["PlanningScript"] | null;
+            script: ({
+                segments: components["schemas"]["PlanningSegment"][];
+            } & {
+                [key: string]: unknown;
+            }) | null;
             /** @description The review verdict that held the script */
             verdict: {
                 [key: string]: unknown;

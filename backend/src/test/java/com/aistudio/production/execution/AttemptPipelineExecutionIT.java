@@ -152,6 +152,7 @@ class AttemptPipelineExecutionIT {
     @Autowired ProductionExecutor executor;
     @Autowired EffectAttemptService attempts;
     @Autowired ProductionHolds holds;
+    @Autowired com.aistudio.production.cost.ProductionRollback rollback;
     private final JdbcTemplate jdbc = new JdbcTemplate(DB.dataSource());
 
     @BeforeAll
@@ -364,6 +365,7 @@ class AttemptPipelineExecutionIT {
         var hold = holds.view(uncertain);
         assertThat(hold.code()).isEqualTo("MEDIA_REVIEW_UNCERTAIN");
         assertThat(hold.approvable()).isTrue();
+        assertThat(hold.assetIds()).hasSize(1); // the file the person looks at
         assertThatThrownBy(() -> holds.resolve(uncertain, actorId(uncertain), hold.code(), "0".repeat(64), true, "other"))
                 .isInstanceOf(com.aistudio.shared.api.ApiException.class);
         holds.resolve(uncertain, actorId(uncertain), hold.code(), hold.subjectSha256(), true, "looks right to me");
@@ -395,6 +397,62 @@ class AttemptPipelineExecutionIT {
         assertThat(suppliers.sent).isEmpty();
         assertThat(jdbc.queryForObject("SELECT status FROM production_request WHERE id = ?", String.class, risky))
                 .isEqualTo("FAILED");
+    }
+
+    /** §25-5 steps 6-8 and the release. */
+    @Test
+    void aRollbackBlocksEveryRequestAtOnceAndReleasesOnlyItsOwnCause() throws Exception {
+        long sent = request("3000", spec(null));
+        suppliers.lost.add("image:A");
+        run();
+        jdbc.update("UPDATE provider_operation SET status = 'DISPATCHED' WHERE production_request_id = ? AND status = "
+                + "'UNKNOWN'", sent);
+        long overcharged = request("3000", spec(null));
+        jdbc.update("UPDATE production_request SET spending_blocked = TRUE WHERE id = ?", overcharged);
+        jdbc.update("INSERT INTO production_spending_hold (production_request_id, cause, rollback_id, previous_blocked) "
+                + "VALUES (?, 'COST_EVIDENCE', '', TRUE)", overcharged);
+        String id = "rb-" + UUID.randomUUID();
+        assertThatThrownBy(() -> rollback.block(id, overcharged)).hasMessageContaining("spending");
+        control.setSpending(false, "rollback test", control.get().version(), actor());
+        try {
+            jdbc.update("UPDATE production_request SET lease_until = UTC_TIMESTAMP(6) + INTERVAL 1 MINUTE, lease_owner = "
+                    + "'other' WHERE id = ?", sent);
+            assertThatThrownBy(() -> rollback.block(id, overcharged)).hasMessageContaining("lease");
+            jdbc.update("UPDATE production_request SET lease_until = NULL, lease_owner = NULL");
+            assertThatThrownBy(() -> rollback.block(id, overcharged - 1)).hasMessageContaining("intake");
+            assertThat(blocked(sent)).isFalse();
+            assertThat(rollback.state().unproved()).isEqualTo(1);
+
+            var result = rollback.block(id, overcharged);
+            assertThat(result.isolated()).isEqualTo(1);
+            assertThat(rollback.state().unblocked()).isZero();
+            assertThat(rollback.state().activeRollbackHolds()).isEqualTo(result.requests());
+            assertThat(open(sent)).isEqualTo(1); // its reservation stays until the outcome is known
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ? AND "
+                    + "status = 'UNKNOWN'", Integer.class, sent)).isEqualTo(1);
+            assertThat(rollback.block(id, overcharged).isolated()).isZero(); // repeated: the first values stay
+            assertThatThrownBy(() -> rollback.block(id + "x", overcharged)).hasMessageContaining("active");
+            assertThatThrownBy(() -> rollback.release(id + "x")).hasMessageContaining("No active hold");
+
+            rollback.release(id);
+            assertThat(blocked(sent)).isFalse();
+            assertThat(blocked(overcharged)).isTrue();
+            assertThatThrownBy(() -> rollback.release(id)).hasMessageContaining("No active hold");
+            assertThatThrownBy(() -> rollback.block(id, overcharged)).hasMessageContaining("already released");
+            assertThat(jdbc.queryForList("SELECT action FROM audit_event WHERE entity_id = ? ORDER BY id", String.class, id))
+                    .containsExactly("PRODUCTION_ROLLBACK_BLOCK", "PRODUCTION_ROLLBACK_BLOCK",
+                            "PRODUCTION_ROLLBACK_RELEASE");
+        } finally {
+            control.setSpending(true, "rollback test", control.get().version(), actor());
+            for (long request : List.of(sent, overcharged)) { // not left to the other tests
+                jdbc.update("UPDATE production_request SET cancel_requested_at = UTC_TIMESTAMP(6), status = 'CANCELLED' WHERE id = ?",
+                        request);
+            }
+        }
+    }
+
+    private boolean blocked(long request) {
+        return jdbc.queryForObject("SELECT spending_blocked FROM production_request WHERE id = ?", Boolean.class, request);
     }
 
     private long actorId(long request) {
