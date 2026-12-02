@@ -72,3 +72,11 @@
 | https://github.com/Jakeschincariol/youtube-agent-skill (커밋 a2feb2104981a375ffd4f87ee04f4f5344ac43c6) | README, LICENSE(MIT), 플러그인 매니페스트(1.0.0), 스킬 11개 SKILL.md, Python 도구 6개(표준 라이브러리, 네트워크 없음), hooks.json(21종). 읽기 전용 조사이며 실행·설치하지 않음 |
 | https://ai.google.dev/gemini-api/docs/video-understanding | Gemini 영상 직접 입력, 기본 1 FPS, fps 지정 |
 | https://developers.openai.com/api/docs/guides/images-vision | OpenAI 이미지 입력 방식(URL, base64, 파일 ID), detail |
+
+### V2-05B 3차 (2026-12-02 확인)
+
+| 출처 | 확인 내용 |
+|---|---|
+| https://support.google.com/youtube/answer/1311392 | 수익화 정책: 2025-07-15 "진정성 없는 콘텐츠"로 개칭. 템플릿·대량 생산 인상의 AI 콘텐츠는 수익화 불가. "직접 만든 캐릭터와 이야기를 AI로 시각화"는 허용 예시. 업로드 방식에 대한 언급 없음 |
+| https://support.google.com/youtube/answer/14328491 | 사실적인 AI 생성·변경 콘텐츠는 업로드 때 공개. 비사실적 콘텐츠와 대본·썸네일·제목 제작 보조는 공개 불필요. C2PA 메타데이터로 자동 라벨 가능 |
+| https://support.google.com/youtube/answer/15424877 | Shorts 최대 3분(2024-10-15 이후 업로드), 정사각형·세로 비율 |

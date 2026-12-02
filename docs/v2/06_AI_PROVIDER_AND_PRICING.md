@@ -197,4 +197,4 @@ V2-05 시작 전 체크리스트:
 | OpenAI API 이미지 입력 | Responses API에서 이미지 URL·base64 data URI·파일 ID 입력, `detail` 옵션 | 영상 직접 입력은 확인하지 못했다(프레임 추출 방식 전제). 검수 모델과 단가 |
 | Claude API Agent Skills | 사용자 Skill 업로드(Skills API)와 Messages 요청의 컨테이너 Skill 사용. 코드 실행 도구가 필요하다 | 컨테이너 사용료. V2-05B는 이 방식을 채택하지 않는다(ADR-082) |
 
-세부 모델과 단가는 [V2-05B 설계 §16 U5](V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md#16-미확정-사항과-사용자-결정-필요-항목)에 따라 비교한 뒤 SKU로 확정한다.
+세부 모델과 단가는 [V2-05B 설계 §20 U5](V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md#20-사용자-결정-현황)에 따라 비교한 뒤 SKU로 확정한다.

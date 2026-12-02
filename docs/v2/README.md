@@ -28,3 +28,11 @@ V2-05B 2차 통합본(2026-12-02, PROPOSED)은 다음을 다룬다. 등록·이�
 - NOVA v1.0 공식 리소스
 - Vision 자동 검수 모드
 - AI 클립 전용 편집
+
+V2-05B 3차 최종 통합본(2026-12-02, PROPOSED)은 다음을 다룬다.
+
+- Script-First Pipeline(승인 대본 단일 기준)
+- 대본 기반 가변 길이
+- 수익화 이전 저비용 운영
+- 관리자 화면·Google Drive 전달
+- 사용자 수동 YouTube 게시

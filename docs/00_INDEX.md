@@ -37,3 +37,5 @@
 - V2-05B(PROPOSED, 2026-12-02): [참조 이미지 기반 영상 제작 설계](v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md), 결정 ADR-077~081은 [DECISIONS.md](../DECISIONS.md)에 있다.
 
 - V2-05B 2차(PROPOSED): [캐릭터 라이브러리 등록·이전 가이드](guides/CHARACTER_LIBRARY_GUIDE.md), ADR-082~085
+
+- V2-05B 3차(PROPOSED): Script-First·가변 길이·저비용 운영·수동 게시·Drive 전달, ADR-086~091

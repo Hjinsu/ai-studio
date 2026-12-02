@@ -2,7 +2,7 @@
 
 2026-12-02 KST · 작성 Claude Code · 상태 **PROPOSED**
 
-- 이 가이드는 [V2-05B 설계 §6·§7](../v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md#6-nova-v10-공식-리소스)의 운영 절차다.
+- 이 가이드는 [V2-05B 설계 §9](../v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md#9-nova-v10-공식-캐릭터)의 운영 절차다.
 - **앱의 캐릭터 라이브러리 기능은 아직 구현되지 않았다.** 설계가 승인되고 구현되기 전까지 아래 폴더를 만들어 두어도 앱은 읽지 않는다.
 - 이 작업에서는 운영 폴더 생성·파일 복사·등록을 하지 않았다. 원본 파일은 사용자 폴더에 그대로 있다.
 - 형식은 [음원 라이브러리 가이드](AUDIO_LIBRARY_GUIDE.md)와 같은 원칙을 따른다: Git 밖 보관, 카탈로그, SHA-256, 권리 증빙.
@@ -53,10 +53,10 @@
 | back_three-quarter.png | BACK_THREE_QUARTER | 328×690 | 291423 | 6e5b9f399c6bdce7984d2096d1c074a71caaa8b9bdf46081c5e89447e5a33b86 |
 | back.png | BACK | 328×690 | 285352 | 8d23300e528c348e4c68f15557bbb9fcd363cadec321e593be59fed1785975e7 |
 
-**등록 전 결정**([설계 §16](../v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md#16-미확정-사항과-사용자-결정-필요-항목)):
+**결정 현황**([설계 §20](../v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md#20-사용자-결정-현황)):
 
-- U2: 안테나 모양 명세(별 vs 둥근 구)
-- U3: 권리 증빙
+- U2 해결(2026-12-02): 안테나는 공식 이미지대로 **둥근 발광 구**다. 가슴 별 배지는 유지한다. 이미지는 수정하지 않는다.
+- U3 OPEN: 상업 이용 권리 증빙. 확인 전에는 NOVA 결과물을 공개 게시 가능으로 표시하지 않는다.
 
 ## 4. 카탈로그 예시(schema 1, 제안)
 
@@ -73,7 +73,7 @@
         {"view": "MULTI_VIEW", "path": "nova/1.0/reference.png", "sha256": "ec145bb2...e841", "width": 1678, "height": 937, "bytes": 1611534},
         {"view": "FRONT", "path": "nova/1.0/front.png", "sha256": "01a8b94f...bb51", "width": 328, "height": 690, "bytes": 313270}
       ],
-      "appearanceDescription": "Chibi astronaut: round white helmet, glossy black visor, two glowing cyan oval eyes, no mouth and no nose, glowing antenna tip, orange padded neck ring, white puffy spacesuit, small orange star badge on the chest, teal gloves and teal boots.",
+      "appearanceDescription": "Chibi astronaut: round white helmet, glossy black visor, two glowing cyan oval eyes, no mouth and no nose, thin antenna topped with a round glowing orb, orange padded neck ring, white puffy spacesuit, small orange star badge on the chest, teal gloves and teal boots.",
       "styleDescription": "Soft 3D animated style, smooth materials, gentle studio lighting.",
       "mustKeep": ["helmet and visor shape", "cyan oval eyes", "orange neck ring", "orange chest star badge", "teal gloves and boots", "chibi proportions"],
       "mustNotGenerate": ["mouth", "nose", "lips", "teeth", "talking mouth", "lip sync", "logo", "text", "extra characters"],
@@ -88,11 +88,11 @@
 ```
 
 - 실제 파일에는 해시를 생략 없이 64자로 적는다.
-- `appearanceDescription`의 안테나 문구는 U2 결정 뒤 확정한다.
+- 안테나 문구는 U2 결정에 따라 "round glowing orb"다(별 모양 아님).
 
 ## 5. 등록 절차(승인 뒤, 운영자가 실행)
 
-1. 설계 승인과 U2·U3 결정을 확인한다.
+1. 설계 승인을 확인한다. U3(권리 증빙)는 공개 게시 전까지 확정한다.
 2. 버전 폴더를 만들고 원본 6개를 **그대로 복사**한다.
 
    ```powershell
