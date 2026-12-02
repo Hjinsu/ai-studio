@@ -12,6 +12,7 @@
 - **2차 독립 리뷰**: Codex [V2-05B 재검토](https://github.com/Hjinsu/ai-studio/blob/72a88dbc6cb2c5847a4556ee19fde210c27c506f/docs/reviews/V2-05B_CODEX_REVIEW_2.md)(`72a88db`, CHANGES REQUIRED, R2-01~06)
   - R2 대응은 기준 절을 직접 고쳤다: §21, §23-4, §24, §25-4, §26, §27, §28.
 - **3차 독립 리뷰**: Codex [V2-05B 3차 리뷰](https://github.com/Hjinsu/ai-studio/blob/3ffa97db89a6718ab2afbdc6ec0db6a34731488f/docs/reviews/V2-05B_CODEX_REVIEW_3.md)(`3ffa97d`, CHANGES REQUIRED, R3-01~05)
+- **4차 독립 리뷰**: Codex [V2-05B 4차 리뷰](https://github.com/Hjinsu/ai-studio/blob/7d82c573aeb729b9e675b6046c3c3bf96e60d0b7/docs/reviews/V2-05B_CODEX_REVIEW_4.md)(`7d82c57`, CHANGES REQUIRED). R4-01·02만 §24-1·§24-2에서 고쳤다. [4차 대응 보고서](../reviews/V2-05B_CLAUDE_REVIEW_RESPONSE_4.md)
   - R3 기준 절: §24-1(재생성), §24-2(UNKNOWN), §25-5(롤백), §26-0(샷 경계), §27-4(잠금). 대응은 [3차 대응 보고서](../reviews/V2-05B_CLAUDE_REVIEW_RESPONSE_3.md)에 있다.
 - **관련 가이드**: [캐릭터 라이브러리 등록·이전 가이드](../guides/CHARACTER_LIBRARY_GUIDE.md)
 - **우선 적용**: 3차 지시가 1·2차 제안과 충돌하면 3차를 따른다.
@@ -589,7 +590,7 @@ AI 자동 검수 통과, 수동 업로드, 특정 영상 길이가 **수익화�
 | U4·C2 | 저비용 운영 | **확정 방향**, 금액은 [후보] |
 | U5 | Claude·GPT·Vision 세부 모델 | OPEN(품질·비용 검증 후) |
 | U6 | 대본 배점·판정·루프 | [후보] 유지 |
-| U7 | 재생성 한도 | [후보] 대본 +2, 이미지 +2, 영상 +1. 미실행 재시도 한도는 별도이며 미정(정하기 전 0회, §24-1) |
+| U7 | 재생성 한도 | [후보] 대본 +2, 이미지 +2, 영상 +1, 미실행 확정 재시도 +1(각각 별도, §24-1). fake 시험은 후보값을 쓴다. **사용자 승인 전 운영 적용은 0회** |
 | U8 | 자동 운영 전환 기준 | OPEN |
 | U9 | 연출용 짧은 정지(1.5초 이하) | OPEN(제안: 연출 목적만 허용) |
 | U10 | 참조 전달 방식(마스터·방향별) | OPEN(시험으로 확정) |
@@ -615,9 +616,9 @@ AI 자동 검수 통과, 수동 업로드, 특정 영상 길이가 **수익화�
 
 | 단계 | 허용 | 선행 조건 |
 |---|---|---|
-| **A. 설계 승인** | 구현 착수 결정 | R3-01~05 계약(§24-1·§24-2·§25-5·§26-0·§27-4)에 대한 Codex 재검토 통과. ADR-086~097 사용자 승인(ADR-093은 V2-01 세대 계약의 확장을 포함). ADR-091 사람 검토 범위(U21 정책 부분). U4 저비용 후보의 변경 권한. R2-01은 **A-only 가드**(B 비활성)로 보류 가능 |
+| **A. 설계 승인** | 구현 착수 결정 | R4-01·02 계약(§24-1·§24-2)에 대한 Codex 재검토 통과(R3-03~05는 4차 리뷰에서 RESOLVED). ADR-086~097 사용자 승인(ADR-093은 V2-01 세대 계약의 확장을 포함). ADR-091 사람 검토 범위(U21 정책 부분). U4 저비용 후보의 변경 권한. R2-01은 **A-only 가드**(B 비활성)로 보류 가능 |
 | **B. fake 구현** | fake 공급자·fixture·회귀 테스트로 전 경로 구현 | A. U13(대상 제품·IFNOVA 순서), U15(일일 범위·timezone), U17(길이 정책), U6·U7(검수·재시도 상한), U14(결정적 검사·위험 시 사람 보류). U18은 후보값으로 두고 §26-3 규칙 C로 구현. **완료 조건**: §22 R3 시험(MariaDB 동시성 포함)과 이전 앱 실제 빌드 롤백 회귀 통과. **U3·U16의 실사용 증거는 필요 없다** |
-| **C. 실제 유료 호출** | 승인된 범위의 실제 발송 | B. U5(모델·SKU·가격·만료·최대 비용, §24-4), U10(참조 전송), U11(동시성), U19(보존·24시간 정합), U20(참조 상한). 롤백 절차(§25-5) 리허설 완료. U16a는 기존 요청 2건의 Model Billing Events 조회부터 하고, 부족하면 1건 시험을 따로 승인받는다 |
+| **C. 실제 유료 호출** | 승인된 범위의 실제 발송 | B. U5(모델·SKU·가격·만료·최대 비용, §24-4), U10(참조 전송), U11(동시성), U19(보존·24시간 정합), U20(참조 상한). 롤백 절차(§25-5) 리허설 완료. **LEGACY-01·02 수정 완료**(해당 공급자), LEGACY-03은 실제 복구 경로에 연결하기 전 수정. U16a는 기존 요청 2건의 Model Billing Events 조회부터 하고, 부족하면 1건 시험을 따로 승인받는다 |
 | **C-1. 실비 정산(B 경로)** | `billing.reconciliation.enabled=true` | C + 요청별 증거(U16a) + §23-4-1 구현 검증 + **U16b** |
 | **C-2. 할인 예약·운영 가격** | 낮은 예약, 가격 버전 반영 | C-1 + 독립 최대 청구 근거 + **U16c**, 운영 반영은 **U16d** |
 | **D. 공개 게시** | "게시 준비 완료" 표시, 사용자 직접 업로드 | C. U3(NOVA 및 사용한 모든 자산 권리). 정확한 렌더 revision·manifest에 대한 사람 최종 확인. Drive는 로컬 성공과 클라우드 확인을 분리 |
@@ -685,6 +686,8 @@ AI 자동 검수 통과, 수동 업로드, 특정 영상 길이가 **수익화�
 | R3-04 | §26-3 사례 전체, 문장 매핑·균등 분할, 같은 입력의 같은 해시 | PCM 1샘플 변경 → 다른 해시, 병합 시 필수 요소 손실 보류, 전환이 샷을 덮으면 보류, cue 한도 초과 보류, 추정 위치의 짧은 무음을 `PAUSE`로 보지 않음, 1프레임 부족 보류 | 샷 계획 변경과 허가 동시 → 이전 예약 종결 또는 허가 뒤 정산 | 동결 전후 종료 → 같은 해시 |
 | R3-05 | 각 경로의 잠금 순서 | 교착 주입 시 공급자 호출 수 불변, 트랜잭션 안의 공급자 호출 0(정적 검사) | **MariaDB(Testcontainers)**: 정책·권리 변경 × 예약·허가·채택, 정정 × 예약, 롤백 hold × 예약·채택, claim × 채택, 채널 보관 × 선택. 교착 없음 또는 안전한 재시도 | 커밋 결과 불명 → 재조회 뒤 발송 0 |
 | §28 구현 | 완료 증거를 파일 다운로드 **전에** 영속(현 fal 어댑터는 다운로드 뒤 반환) | 일시 오류·확정 삭제·파일만 유실된 receipt | — | 24시간 재설정 없음 |
+| R4-01 | 네 종류의 승인과 `to`·입력 해시, 승인 → item → operation 1:1 | 예약 전 `INPUT_CHANGE`(이전 NULL) 뒤 이전 시도 예약 거부, 허가 전 예약의 종결, 현재 판정이 아닌 탈락·`UNCERTAIN`·정책 변경 뒤 판정 거부, 한 상위 변경의 여러 대상, 한도가 세대 변경으로 초기화되지 않음, QC 예산 부족 | **MariaDB**: 같은 `from`(이전 NULL 포함) 동시 승인 1건, 판정 변경과 예약·허가 동시 | 승인 뒤 종료 → 같은 승인 |
+| R4-02 | 허용 조합표 | ID만 있는 취소·오류·기한 종료는 불명, 금지 조합을 DB가 거부, 발송된 자기 자신 재허가 거부 | 증거 첨부와 허가 동시 | 종료 상태 조회 뒤 종료 → 불명 유지 |
 
 ## 23. 비용 증거와 정산 계약 (RV-01)
 
@@ -835,7 +838,7 @@ AI 자동 검수 통과, 수동 업로드, 특정 영상 길이가 **수익화�
 
 **기준 절**: 유료 호출의 발송 제어·예산 보호·최대 비용 계약은 이 절이 기준이다.
 
-### 24-1. 논리 작업 fence와 재시도 승인 [제안, ADR-093 · R3-01]
+### 24-1. 논리 작업 fence와 재시도 승인 [제안, ADR-093 · R3-01 · R4-01]
 
 **이 절이 재생성 허용의 단일 기준이다.** 2차 대응판의 "품질 재생성은 기존 세대 장치로 처리한다"는 사실과 달라 **폐기**한다.
 
@@ -862,26 +865,52 @@ AI 자동 검수 통과, 수동 업로드, 특정 영상 길이가 **수익화�
 | 입력 세대 `g` | 상위 변경(§27)으로 이 대상의 입력이 바뀐 횟수 | 대상별 세대. `v2-media-3`에서는 step 세대와 분리한다 |
 | 시도 `k` | 같은 입력으로 다시 실행한 횟수(1부터) | 새 열 `retry_no`. 파일 staging용 `attempt_no`와 다르다 |
 
-- **논리 대상 키**는 하위 효과 단위다. 예: `SCRIPT:review:r1`, `SCRIPT:revise:r2`, `IMAGE:start:S3#1`, `IMAGE:verdict:S3#1:k1`, `VIDEO:clip:S3#1`.
+- **논리 대상 키**는 하위 효과 단위다. 예: `SCRIPT:review:r1`, `SCRIPT:revise:r2`, `IMAGE:start:S3#1`, `IMAGE:verdict:S3#1:g1k1`, `VIDEO:clip:S3#1`.
 - **effect 키**: `k = 1`은 기존 `forInput` 값과 같다. `k ≥ 2`는 길이 접두를 포함한 새 정체성 `retry-1:요청:단계:대상 길이:대상:g:k`의 SHA-256이다. 접두가 달라 기존 정체성 문자열과 겹치지 않는다.
-- 대상 키에 판정이 속한 `k`를 넣어, 새 결과의 판정은 별도 대상이 된다.
+- 판정의 대상 키에는 판정할 결과의 `g`와 `k`를 **모두** 넣는다. `k`만 넣으면 다음 입력 세대의 판정이 같은 키가 된다.
 
-**시도 승인 기록**(새 migration 후보 `production_effect_authorization`):
+**시도 승인 기록**(새 migration 후보 `production_effect_authorization`, 이 표 하나만 추가한다):
 
 | 필드 | 내용 |
 |---|---|
 | 대상 | 요청, 단계, 논리 대상, `from(g, k)`, `to(g, k)` |
-| `kind` | `QUALITY_RETRY`, `RECOVERY_RETRY`(같은 g, k+1), `INPUT_CHANGE`(g+1, k=1) |
-| 이전 operation | 직전 시도. 이전 시도가 예약 전이었던 `INPUT_CHANGE`만 NULL 가능 |
-| 근거 | 종류, ID, SHA-256(탈락 판정 / 미실행 증거 / 상위 변경 / 사용자 승인) |
+| `kind` | 아래 네 종류 |
+| 입력 | `to`의 입력 해시 |
+| 이전 operation | 직전 시도의 operation. 예약이 없었던 `INPUT_CHANGE`만 NULL |
+| 근거 | 종류, ID, SHA-256 |
 | 한도·정책 | 승인 시점 한도와 정책·권리 세대 번호 |
 
-제약은 다음과 같다.
+**종류별 조건**:
+
+| `kind` | `to` | `to`의 입력 | 이전 operation | 근거 |
+|---|---|---|---|---|
+| `UNEXECUTED_RETRY` | `(g, k+1)` | 이전과 같음 | `NOT_EXECUTED`로 정산·적용, 미실행 basis | 이전 operation의 미실행 증거 |
+| `QUALITY_RETRY` | `(g, k+1)` | 이전과 같음 | `RESULT_ADOPTED`로 정산·적용, 실행 basis | **현재 채택 판정**이 탈락 |
+| `RECOVERY_RETRY` | `(g, k+1)` | 이전과 같음 | `EXECUTED_FAILED`로 정산·적용, 실행 basis | 그 operation에 대한 사용자 승인 |
+| `INPUT_CHANGE` | `(g+1, 1)` | **새 입력**(이전과 해시가 달라야 함) | 아래 세 경우 | 상위 변경 ID + 논리 대상 |
+
+`INPUT_CHANGE`의 이전 상태:
+
+| 이전 시도 | 처리 |
+|---|---|
+| 예약 전(operation 없음) | 이전 operation은 NULL. `from(g, k)`는 이후 예약할 수 없다 |
+| 예약 뒤 허가 전 | 먼저 `SUPERSEDED_BEFORE_DISPATCH`로 미실행 종결·해제·적용하고, 그 operation을 이전으로 둔다 |
+| 허가 뒤 | 정산·적용과 basis가 끝난 뒤에만 가능. UNKNOWN이면 불가 |
+
+**현재 시도**: 대상의 현재 `(g, k)`는 승인 기록 중 가장 나중의 `to`이고, 없으면 `(1, 1)`이다. 새 승인의 `from`은 현재 시도와 같아야 하고, **예약과 허가는 현재 시도에만** 할 수 있다.
+
+**현재 채택 판정**: 결과 operation마다 `(결과 해시, 제작 revision, 검수 정책 세대, 검수 모델)`에 대한 판정은 하나다. 판정 노드의 현재 포인터(§27-1)가 가리키는 것이 현재 판정이며, 포인터는 요청 잠금 아래에서만 바뀐다. 같은 조건의 두 번째 판정은 기록만 하고 포인터를 바꾸지 않는다. 정책이 바뀌면 새 판정을 받아야 하고 이전 판정은 근거가 될 수 없다. `UNCERTAIN`·판정 불가는 탈락이 아니며 사람 보류다.
+
+**제약**:
 
 - `UNIQUE(요청, 단계, 대상, to_g, to_k)`: 다음 시도는 하나다.
-- `UNIQUE(previous_operation_id)`: 한 operation의 후속은 하나다.
-- `UNIQUE(basis_type, basis_id)`(판정·미실행 증거): 같은 근거는 한 번만 쓴다.
-- `kind`별 `to`와 `from`의 관계를 CHECK로 고정한다.
+- `UNIQUE(요청, 단계, 대상, from_g, from_k)`: 한 시도의 후속은 하나다. **이전 operation이 NULL인 경우도 막는다.**
+- `UNIQUE(previous_operation_id)`: NULL이 아닌 같은 operation의 중복을 막는다.
+- `UNIQUE(basis_type, basis_id, 논리 대상)`: 판정·미실행 증거·사용자 승인은 한 대상에 속하고, 상위 변경 하나는 **대상마다 한 번** 쓴다.
+- `kind`별 `to`·`from` 관계와 이전 operation의 NULL 허용을 CHECK로 고정한다.
+- UNIQUE는 중복만 막는다. 판정과 이전 상태가 맞는지는 트랜잭션 안의 검사가 책임진다.
+
+**연결**: 승인 → 미디어 item(`authorization_id` UNIQUE) → operation(기존 `uk_pmi_operation`). item이 없는 호출은 operation의 `authorization_id`(UNIQUE)로 잇는다. `(1, 1)`은 승인이 없다.
 
 **결정표**(열의 "가능"은 아래 공통 조건까지 만족해야 한다):
 
@@ -895,46 +924,48 @@ AI 자동 검수 통과, 수동 업로드, 특정 영상 길이가 **수익화�
 | F 정산·적용 미완료 | 불가 | §28 | 가능 | 불가 | 불가 | 불가 | **요청 전체 불가** | 승인으로 우회 불가 |
 
 - "검수 판정이 아직 없는" 실행 확정 결과는 C가 아니다. 판정이 영속되기 전에는 재생성할 수 없다.
-- **미실행 재시도(A)**의 한도는 품질 재생성 한도와 따로 센다. 값은 U7에서 정한다(미확정, 정하기 전 0회).
+- **한도**는 종류별로 따로 세고, 한 요청에서 **논리 대상 전체**로 센다. 입력 세대가 바뀌어도 초기화되지 않는다. 값은 U7이며 사용자 승인 전 운영 적용은 0회다.
 - A의 기존 세대 전환(V2-01)은 기존 파이프라인에 그대로 남는다.
 
-**공통 조건**(승인 트랜잭션에서 확인하고, 예약 트랜잭션에서 다시 확인한다):
+**공통 조건**(승인 때 확인하고, 예약과 허가 때 다시 확인한다):
 
-1. 이전 operation이 `SETTLED`이고 receipt가 적용됐으며 예약이 종결됐다.
-2. 이전 operation의 `execution_basis`가 있다(§24-2).
-3. C: 판정이 영속됐고, 판정의 결과 해시가 이전 receipt의 `resultHash`와 같다. 판정 호출이 유료면 그 operation도 정산·적용됐다.
-4. 요청에 미정산·UNKNOWN operation이 없다.
-5. 요청이 취소되지 않았고 `spending_blocked`가 아니다.
-6. 남은 재생성 횟수가 있다.
-7. 요청 한도 안에서 이번 최대액과 남은 필수 operation 최대액이 남는다(§24-3).
-8. 현재 노드 포인터와 정책·권리 세대가 이 대상을 가리킨다(§27-2).
-9. 이전 비용 증거와 receipt는 바꾸지 않는다(V9 trigger).
+1. 종류별 조건(위 표)을 만족한다. 이전 operation이 있으면 `SETTLED`, 적용, 예약 종결, basis 있음이다.
+2. `QUALITY_RETRY`: 근거 판정이 **지금도 현재 판정**이고 탈락이며, 결과 해시가 이전 receipt의 `resultHash`와 같다. 판정 호출이 유료면 그 operation도 정산·적용됐다.
+3. 요청에 미정산·UNKNOWN operation이 없다(§24-2 규칙 2).
+4. 요청이 취소되지 않았고 `spending_blocked`가 아니다.
+5. 종류별 한도가 남았다.
+6. 요청 한도 안에서 이번 최대액과 남은 필수 QC·필수 operation 최대액이 남는다(§24-3).
+7. 현재 노드 포인터, 제작 revision, 정책·권리 세대가 이 대상을 가리킨다(§27-2).
+8. 이전 비용 증거와 receipt는 바꾸지 않는다(V9 trigger).
 
 **의사코드**(변경 예정):
 
 ```text
-authorize(owner, target, previousOpId, basis):        # LockRetryingTransactions 1회
-  control.shared()                                    # L0 (§27-4)
-  request = lockRequest(owner.requestId)              # L1
-  requireStep(owner)                                  # 유효 lease
-  existing = authorizations.byPrevious(previousOpId)  # L1 아래 조회
-  if existing: return existing if existing.basis == basis else RESOURCE_CONFLICT
-  previous = operation(previousOpId); verdict = verdict(basis)
-  check 공통 조건 1~9, 결정표
-  insert authorization                                # UNIQUE 3종이 최종 방어
-  insert media item (g, k+1, 같은 input_json)          # 미디어만
+authorize(owner, kind, target, from, basis, newInput):  # LockRetryingTransactions 1회
+  control.shared(); request = lockRequest(...); requireStep(owner)
+  existing = authorizations.byFrom(target, from)
+  if existing: return existing if (kind, basis, 입력 해시)가 같으면 else RESOURCE_CONFLICT
+  require from == current(target)
+  previous = operationOf(target, from)                  # 없을 수 있다
+  if kind == INPUT_CHANGE:
+     require newInput.hash != from의 입력 해시
+     if previous가 RESERVED: 미실행 종결·해제·적용(SUPERSEDED_BEFORE_DISPATCH)
+     to = (g+1, 1); input = newInput
+  else:
+     require previous != null; to = (g, k+1); input = from의 입력
+  check 종류별 조건, 공통 조건 1~8
+  insert authorization; insert media item(to, input)    # 미디어만
   return authorization
 
-reserve(v2-media-3):                                  # 별도 트랜잭션, 기존 잠금 순서
-  같은 effect 키가 있으면 기존 operation
-  outstanding 또는 (dispatched AND execution_basis IS NULL)이 있으면 거부
-  (g, k) != (1, 1)이면 정확히 일치하는 authorization 필수
-  기존 예산·요청 한도 검사 → 예약 → operation INSERT
+reserve / permit (v2-media-3):
+  require (g, k) == current(target)
+  if (g, k) != (1, 1): 정확히 일치하는 authorization과 item 필수, 공통 조건 재확인
+  §24-2 규칙 2 확인, 기존 예산·요청 한도 검사
 ```
 
 - 승인과 예약은 분리한다. 예산 부족이면 승인은 남고 예약은 0이다. 다시 시도해도 같은 승인과 같은 effect 키를 쓴다.
 - 동시 요청은 요청 잠금으로 직렬화되고, 두 번째는 첫 승인을 돌려받는다.
-- 승인 뒤 상위가 바뀌면 예약·허가에서 거부되고, 새 입력 세대는 `INPUT_CHANGE` 승인으로 간다. 승인만 있고 예약되지 않은 시도는 비용 행이 없으므로 무효 표시만 한다.
+- 승인 뒤 상위가 바뀌면 예약·허가에서 거부되고, 새 입력 세대는 `INPUT_CHANGE` 승인으로 간다. 승인만 있고 예약되지 않은 시도는 비용 행이 없고, 현재 시도가 아니므로 예약되지 않는다.
 
 **변경 예정 위치**:
 
@@ -946,12 +977,12 @@ reserve(v2-media-3):                                  # 별도 트랜잭션, 기
 | `ProductionCostService.executePlanning` | SCRIPT 하위 대상을 받는 경로 |
 | `ProductionExecutor.applyReceipt`와 미디어 단계 | 새 프로필에서는 **모든 대상이 검수 통과한 뒤에만** step 성공. 탈락은 step을 실행 중으로 유지하고 승인 경로로 간다 |
 | `ProductionCostMapper`·`MediaCostMapper`·`MediaWorkMapper` | 승인 조회·INSERT, `retry_no` |
-| 새 migration | 승인 표, item `retry_no`와 UNIQUE 교체, `trg_pmi_insert`의 `v2-media-3` 규칙, 판정 결과 저장. 기존 파이프라인 규칙은 유지 |
+| 새 migration | 승인 표, item `retry_no`·`authorization_id`와 UNIQUE 교체, operation `authorization_id`, `trg_pmi_insert`의 `v2-media-3` 규칙, 판정 결과 저장. 기존 파이프라인 규칙은 유지 |
 | 기존 테스트 | `ProductionCostIT`, `ProductionPortsIT`, `PlanningExecutionIT`, `ProductionExecutorIT`, `ProductMediaIT`, `RealPaidItemsTest`가 수정 없이 통과해야 한다 |
 
 **재시작**: 승인 커밋 뒤 종료하면 같은 승인을 다시 읽어 예약한다. 예약 커밋 뒤 종료하면 기존 operation을 쓴다. 허가 커밋 뒤 종료는 §24-2다.
 
-### 24-2. 실행 상태와 UNKNOWN [제안, ADR-093 · R3-02]
+### 24-2. 실행 상태와 UNKNOWN [제안, ADR-093 · R3-02 · R4-02]
 
 **이 절이 UNKNOWN 처리의 단일 기준이다.** 2차 대응판의 운영자 규칙("기록이 없으면 `RELEASE`", "시간 창의 과금이 맞으면 `CONFIRM`", "판단할 수 없으면 최대액 `CONFIRM`")은 **폐기**한다.
 
@@ -970,27 +1001,52 @@ reserve(v2-media-3):                                  # 별도 트랜잭션, 기
 
 - `normalize`(1135~1157행)는 `NOT_EXECUTED`에 금액 0과 자유 텍스트만 요구하며, 이미 발송된 operation에도 허용한다. `ProductionCostIT` 187행이 그렇게 정산한다. `reconcile` 포트의 제품 호출 경로는 찾지 못했고 테스트 호출만 있다.
 - `FalQueueSupplier.submit`(113~118행)은 5xx를 포함한 **모든 비 2xx 응답**을 `fal-op-<operationId>`라는 내부 생성 ID로 실행 증거화하고 예약 최대액으로 정산한다. `GeminiTtsSupplier`(123~131행)도 비 2xx·해석 불가 응답을 최대액으로 실패 정산한다. `v2-media-3`에서는 이 방식을 쓰지 않는다.
+- 위 항목은 4차 리뷰의 **LEGACY-01(fal)·LEGACY-02(Gemini)·LEGACY-03(reconcile)**이며 별도 제품 수정 작업이다(§21).
+
+**네 가지를 따로 저장한다**:
+
+| 항목 | 뜻 | 이것만으로 알 수 없는 것 |
+|---|---|---|
+| 공급자 요청 ID | 접수됨 | 실행, 과금 |
+| 공급자 종료 상태 | 작업이 끝남(성공·실패·취소 포함) | 실행 여부, 과금 |
+| `execution_basis` + 근거 해시 | 실행 또는 미실행이 입증됨 | 금액 |
+| 금액 증거 | 과금액 | — |
 
 **`execution_basis`**(새 열, `v2-media-3` 필수, 한 번 정하면 불변):
 
 | 값 | 인정 증거 | 실행 여부 |
 |---|---|---|
 | `NEVER_DISPATCHED` | 요청 잠금 아래 `dispatched_at IS NULL` | 미실행 |
-| `PROVIDER_RESULT` | 공급자가 준 응답의 요청·결과 ID, 또는 영속된 공급자 ID로 조회한 종료 상태 | 실행 |
+| `PROVIDER_RESULT` | 영속된 공급자 ID에 귀속된 **검증된 결과 또는 사용량**, 또는 공급자 문서가 실행을 보장하는 종료 상태(상태별 근거 문서 버전 기록) | 실행 |
 | `BILLING_EVENT` | 영속된 공급자 ID에 귀속된 요청별 청구 사건(U16a) | 실행 |
 | `AUTHORITATIVE_NOT_FOUND` | 발송 전에 영속한 멱등 키로 조회했고, 공급자 문서가 보존 기간 안의 미존재를 미접수로 보장하는 경우 | 미실행 |
 | `DOCUMENTED_REJECTION` | 공급자 문서가 해당 오류 코드의 미실행을 보장하는 거절 응답(원문 해시 포함) | 미실행 |
 | NULL | 그 밖의 모든 경우 | **불명** |
 
-- `AUTHORITATIVE_NOT_FOUND`와 `DOCUMENTED_REJECTION`은 공급자별 공식 계약을 확인하기 전(U5)에는 **비활성**이다.
+- **요청 ID나 종료 상태만으로는 `PROVIDER_RESULT`가 아니다.** fal Queue의 `COMPLETED`에는 실패·취소가 포함될 수 있다. 취소, 기한 종료, 오류 종료는 공급자 문서로 실행 또는 미실행이 입증될 때만 분류하고, 아니면 불명이다.
+- 2xx 응답이라도 ID·URL·JSON이 승인된 형식이 아니면 근거가 아니다.
+- 실행이 입증된 실패(`EXECUTED_FAILED`)와 입증되지 않은 오류(불명)를 구분한다.
+- `AUTHORITATIVE_NOT_FOUND`와 `DOCUMENTED_REJECTION`은 공급자별 공식 계약을 확인하기 전(U5)에는 **비활성**이다. 문서로 실행을 보장하는 종료 상태의 목록도 같다.
 - 내부에서 만든 ID는 공급자 ID가 아니다. `PROVIDER_RESULT`의 근거가 될 수 없다.
 - 다음은 미실행 증거가 **아니다**: 청구 기록이 아직 없음, 계정 집계 변화 없음, 응답 시간 초과, 공급자 ID 미기록, 로컬 파일 없음, 최대액 정산, 운영자의 상태 변경.
 - 시각만 일치하는 다른 과금 행은 실행 증거가 아니다.
 
+**허용 조합**(DB와 코드가 함께 강제):
+
+| basis | outcome | 금액 |
+|---|---|---|
+| `NEVER_DISPATCHED` | `NOT_EXECUTED` | 0, `dispatched_at`이 NULL |
+| `AUTHORITATIVE_NOT_FOUND`, `DOCUMENTED_REJECTION` | `NOT_EXECUTED` | 0, 과금 없음을 문서가 보장 |
+| `PROVIDER_RESULT` | `RESULT_ADOPTED`, `EXECUTED_FAILED` | 증거 금액, 없으면 예약 최대액 |
+| `BILLING_EVENT` | `EXECUTED_FAILED`(결과를 얻지 못한 실행) | 청구 금액. U16a·b 전 비활성 |
+| NULL | 없음 | **정산 불가** |
+
+그 밖의 조합과 근거 해시가 없는 basis는 거부한다. 금액 0의 실행 성공은 공급자 증거가 0일 때만 허용한다.
+
 **강제 규칙**(`v2-media-3`):
 
 1. `execution_basis`가 NULL인 발송 operation은 **정산하지 않는다**. `SETTLED` 전환과 basis 기록을 같은 트랜잭션에서 하고, DB trigger가 basis 없는 `SETTLED`를 거부한다.
-2. 예약·허가·시도 승인은 `outstanding`에 더해 `dispatched_at IS NOT NULL AND execution_basis IS NULL`이 없어야 한다. 정산 상태를 보지 않는 독립 조건이므로 원장 상태로 풀 수 없다.
+2. 예약·시도 승인은 `outstanding`이 비어 있고, 요청에 `dispatched_at IS NOT NULL AND execution_basis IS NULL`인 operation이 없어야 한다. 허가는 `outstanding`에서 **허가하려는 자기 예약 한 건**(미발송)만 제외한다. 이미 발송됐고 basis가 없으면 자기 자신도 다시 허가하지 않는다. 정산 상태를 보지 않는 독립 조건이므로 원장 상태로 풀 수 없다.
 3. 두 조건은 요청 전체에 적용한다. 입력 해시, 시도 번호, 모델, 공급자, 프로세스가 바뀌어도 우회할 수 없다.
 4. 허가 뒤 프로세스가 바뀐 `DISPATCHED`는 복구가 요청 잠금 아래 `UNKNOWN`으로 격리한다. 이후 `attachKnownJob`(근거 해시 필수)과 조회만 가능하다.
 5. 운영자는 증거를 첨부하거나 조사 메모를 남길 수 있다. 상태를 직접 미실행으로 바꿀 수 없다.
@@ -1007,7 +1063,8 @@ reserve(v2-media-3):                                  # 별도 트랜잭션, 기
 | 청구 자료 미반영 | `UNKNOWN` | 불명 | 예약 유지 | **차단** |
 | 불명 상태의 최대액 정산 요청 | 변화 없음 | 불명 | **거부** | **차단** |
 | 비 2xx·해석 불가 응답(문서 보장 없음) | `UNKNOWN` | 불명 | 예약 유지 | **차단** |
-| 실행 성공 증거 확보 | 증거 커밋 → `SETTLED` | 실행 | 증거 금액. 실행은 확정됐고 금액만 없으면 예약 최대액(§23-4) | 정산·적용 뒤 결정표 B·C·D |
+| 공급자 ID만 있고 취소·오류·기한 종료(문서 근거 없음) | `UNKNOWN` | 불명 | 예약 유지 | **차단** |
+| 실행 증거 확보 | 증거 커밋 → `SETTLED` | 실행 | 증거 금액. 실행은 확정됐고 금액만 없으면 예약 최대액(§23-4) | 정산·적용 뒤 결정표 B·C·D |
 | 미실행 확정 증거 확보 | `SETTLED(NOT_EXECUTED)` | 미실행 | `RELEASE` | 정산·적용 뒤 결정표 A |
 | 외부 증거를 영구히 확보할 수 없음 | `UNKNOWN` | 불명 | 예약 유지(버킷에 최대액이 남음) | **영구 차단** |
 

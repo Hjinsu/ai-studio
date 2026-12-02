@@ -15,6 +15,13 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05B-DESIGN · PROPOSED · Codex 4차 리뷰 대응 (2026-12-02 KST)
+
+- **기준·리뷰**: 설계 `2121983`, Codex `7d82c57`(CHANGES REQUIRED). R4-01·02만 수정했다.
+- **변경 파일**: [설계](docs/v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md) §24-1·§24-2(관련 §20~§22 행), DECISIONS.md, TASKS.md, STATE.md, [4차 대응 보고서](docs/reviews/V2-05B_CLAUDE_REVIEW_RESPONSE_4.md)
+- **미실행**: 제품 테스트·CI·MariaDB 시험·유료 호출·migration·운영 DB
+- **다음**: Codex 재검토(`2121983..HEAD`) → ADR-093·U7 사용자 결정 → fake 구현 배정. LEGACY 수정은 별도 배정.
+
 ### V2-05B-DESIGN · PROPOSED · Codex 3차 리뷰 대응 (2026-12-02 KST)
 
 - **기준·리뷰**: 설계 `62cb388`, Codex 3차 리뷰 `3ffa97d`(CHANGES REQUIRED, R3-01~05). 리뷰 브랜치 미병합, 원문 미수정.
