@@ -37,10 +37,23 @@ public class WorkerStageAdoption {
     private final PlanningExecutionPort planning;
     private final ObjectProvider<PlanningReview> review;
     private final JsonMapper json;
+    private final com.aistudio.production.script.ScriptApprovalService scripts;
+    private final ProductionHoldMapper holds;
+    private final com.aistudio.production.media.storage.MediaProfileMapper profiles;
+    private final WorkerExchangeMapper jobs;
+    private final com.aistudio.production.planning.PlanningResultMapper results;
 
     WorkerStageAdoption(ManualWorkerExchange exchanges, ExecutionMapper requests,
             DiscoveryExecutionPort discovery, DiscoveryEvaluator evaluator, PlanningExecutionPort planning,
-            ObjectProvider<PlanningReview> review, JsonMapper json) {
+            ObjectProvider<PlanningReview> review, JsonMapper json,
+            com.aistudio.production.script.ScriptApprovalService scripts, ProductionHoldMapper holds,
+            WorkerExchangeMapper jobs, com.aistudio.production.planning.PlanningResultMapper results,
+            com.aistudio.production.media.storage.MediaProfileMapper profiles) {
+        this.profiles = profiles;
+        this.scripts = scripts;
+        this.holds = holds;
+        this.jobs = jobs;
+        this.results = results;
         this.exchanges = exchanges;
         this.requests = requests;
         this.discovery = discovery;
@@ -57,11 +70,20 @@ public class WorkerStageAdoption {
             throw new IllegalArgumentException("Worker input does not match the issued input");
         }
         return exchanges.adopt(owner, identity.stage(), draft, review, body -> {
+            boolean attempts = requests.lock(owner.requestId()).attempts();
+            if (attempts && identity.stage() == ProductionStage.SCRIPT) {
+                reviewScript(owner, identity, fixedInput, draft.payload(), body);
+                return;
+            }
             // Names the first path that breaks the stage contract; the canonical checks below stay unchanged.
-            WorkerOutputContract.requireCanonical(identity.stage(), body);
+            if (attempts && identity.stage() == ProductionStage.SCENES) {
+                WorkerOutputContract.requireSpecScenes(body);
+            } else {
+                WorkerOutputContract.requireCanonical(identity.stage(), body);
+            }
             boolean eligible = identity.stage() == ProductionStage.DISCOVER
                     ? adoptDiscovery(owner, identity.jobId(), fixedInput, body, review.payloadSha256())
-                    : adoptPlanning(owner, identity, fixedInput, body);
+                    : adoptPlanning(owner, identity, fixedInput, body, attempts);
             int changed = eligible ? requests.succeedStep(owner.requestId(), owner.stepId(), "worker:" + identity.jobId())
                     : requests.endStep(owner.requestId(), owner.stepId(), StepStatus.FAILED, "DISCOVERY_NO_ELIGIBLE");
             if (changed != 1) {
@@ -85,7 +107,8 @@ public class WorkerStageAdoption {
         return candidates.stream().anyMatch(candidate -> manual ? candidate.manuallySelectable() : candidate.eligible());
     }
 
-    private boolean adoptPlanning(StepOwner owner, WorkerExchange.Identity identity, String fixedInput, String body) {
+    private boolean adoptPlanning(StepOwner owner, WorkerExchange.Identity identity, String fixedInput, String body,
+            boolean attempts) {
         ProductionStage stage = identity.stage();
         Object input = switch (stage) {
             case RESEARCH -> planning.researchInput(owner.requestId());
@@ -99,7 +122,8 @@ public class WorkerStageAdoption {
         Object result = switch (stage) {
             case RESEARCH -> readCanonical(body, Research.class);
             case SCRIPT -> readCanonical(body, Script.class);
-            case SCENES -> workerScenes(body);
+            case SCENES -> attempts ? specScenes(owner.requestId(), (com.aistudio.production.contract.ProductionPlanning.ScenesInput) input, body)
+                    : workerScenes(body);
             default -> throw new IllegalArgumentException("Invalid Worker planning stage");
         };
         var validation = review.getObject().review(stage, input, result);
@@ -113,8 +137,136 @@ public class WorkerStageAdoption {
         return true;
     }
 
+    /** The scenes of scenes-plan-2; its specification is checked against the approved script and the frozen references. */
+    private Scenes specScenes(long requestId, ProductionPlanning.ScenesInput input, String body) {
+        var value = readCanonical(body, ProductionPlanning.SpecScenes.class);
+        scripts.requireApproved(requestId, input.scriptRef().bodyHash());
+        if (value.spec() == null) {
+            throw new IllegalArgumentException("Worker scenes require a production specification");
+        }
+        var decision = value.spec().review(input.script(), input.scriptRef().bodyHash(), references(requestId));
+        if (decision.decision() == com.aistudio.production.contract.ProductionSpec.Decision.BLOCK) {
+            throw new IllegalArgumentException(ProductionPlanning.BLOCKED + " " + decision.findings().stream()
+                    .map(com.aistudio.production.contract.ProductionSpec.Finding::code).distinct().sorted().toList());
+        }
+        if (!value.spec().scenes().stream().map(com.aistudio.production.contract.ProductionSpec.Scene::id).toList()
+                .equals(value.scenes().stream().map(ProductionPlanning.Scene::id).toList())) {
+            throw new IllegalArgumentException("The specification must follow the reviewed scenes");
+        }
+        return aligned(new Scenes(value.visualStyle(), value.scenes(), value.dynamicPlan()));
+    }
+
+    private java.util.List<com.aistudio.production.contract.ProductionSpec.Reference> references(long requestId) {
+        var profile = profiles.find(requestId);
+        if (profile == null || !PlanningJson.matches(profile.json(), profile.hash())) {
+            throw new IllegalStateException("The request profile is unavailable");
+        }
+        var frozen = json.readValue(profile.json(), com.aistudio.production.contract.RealMediaProfile.class).references();
+        return frozen == null ? java.util.List.of() : frozen;
+    }
+
+    /** SCRIPT of v2-media-3: the draft is the script, the review is its verdict; the server decides (ADR-094). */
+    private void reviewScript(StepOwner owner, WorkerExchange.Identity identity, String fixedInput, String draft,
+            String body) {
+        WorkerOutputContract.requireCanonical(ProductionStage.SCRIPT, draft);
+        Script script = readCanonical(draft, Script.class);
+        var verdict = readCanonical(body, com.aistudio.production.script.ScriptVerdict.class);
+        var input = planning.scriptInput(owner.requestId());
+        if (!PlanningJson.encode(input).json().equals(fixedInput)) {
+            throw new IllegalArgumentException("Worker planning input no longer matches the selected revision");
+        }
+        String hash = PlanningJson.encode(script).hash();
+        if (!hash.equals(verdict.reviewedScriptHash()) || !input.researchRef().bodyHash().equals(verdict.evidenceHash())) {
+            throw new IllegalArgumentException("The verdict reviews a different script or evidence");
+        }
+        var validation = scriptValidation(input, script);
+        var decision = scripts.decide(owner, script, input.researchRef().bodyHash(), verdict, !validation.blocked());
+        int changed = switch (decision) {
+            case APPROVED -> {
+                planning.applyWorker(owner, identity.jobId(), ProductionStage.SCRIPT, fixedInput, draft, validation);
+                yield requests.succeedStep(owner.requestId(), owner.stepId(), "worker:" + identity.jobId());
+            }
+            case BLOCKED -> requests.endStep(owner.requestId(), owner.stepId(), StepStatus.FAILED, "SCRIPT_BLOCKED");
+            case HOLD_HUMAN -> {
+                int held = requests.holdMedia(owner.requestId(), owner.stepId(), ProductionHolds.SCRIPT);
+                ProductionHolds.record(holds, owner.requestId(), owner.stepId(), ProductionHolds.SCRIPT, "script:" + hash);
+                yield held;
+            }
+            case REVISION_REQUIRED -> 1; // the step stays open for the next Worker attempt
+            case NOT_APPLIED -> throw new IllegalArgumentException("The verdict is for an earlier script");
+        };
+        if (changed != 1) {
+            throw new IllegalStateException("Worker stage could not finish");
+        }
+    }
+
+    /** U17: the new pipeline has no minimum length and stops at 180 seconds; every other script rule is unchanged. */
+    private ProductionPlanning.Validation scriptValidation(ProductionPlanning.ScriptInput input, Script script) {
+        var findings = new java.util.ArrayList<>(review.getObject().review(ProductionStage.SCRIPT, input, script).findings());
+        findings.removeIf(f -> f.code().equals("DURATION_UNSUITABLE") || f.code().equals("DURATION_ADJUSTMENT"));
+        if (script.estimatedDurationMs() > 180_000) {
+            findings.add(new ProductionPlanning.Finding(ProductionPlanning.Severity.BLOCK, "DURATION_UNSUITABLE",
+                    "script.estimatedDurationMs", java.util.List.of(), "Estimated speech must not exceed 180 seconds."));
+        }
+        return new ProductionPlanning.Validation(findings);
+    }
+
+    /** Stores the script a person approved; returns the step result reference. The request lock is held. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public String adoptApprovedScript(long requestId, long stepId, String scriptHash) {
+        var job = jobs.byDraft(requestId, stepId, scriptHash);
+        var latest = scripts.latest(requestId);
+        if (job == null || latest == null || !latest.scriptHash().equals(scriptHash)) {
+            throw new IllegalStateException("The approved script has no Worker exchange");
+        }
+        var input = json.readValue(job.inputJson(), ProductionPlanning.ScriptInput.class);
+        var validation = scriptValidation(input, json.readValue(latest.scriptJson(), Script.class));
+        if (validation.blocked()) {
+            throw new com.aistudio.shared.api.ApiException(com.aistudio.shared.api.ErrorCode.POLICY_VIOLATION,
+                    "The script fails a required server check.");
+        }
+        if (results.adoptWorker(job.id(), requestId, stepId, ProductionPlanning.VERSION, job.inputSha256(),
+                job.inputJson(), scriptHash, latest.scriptJson(),
+                com.aistudio.production.planning.PlanningValidationRecord.encode(validation)) != 1) {
+            throw new IllegalStateException("The approved script could not be stored");
+        }
+        return "worker:" + job.id();
+    }
+
+    /** What the next rewrite must answer: the rejected script with its verdict and the server findings, as data. */
+    @Transactional(readOnly = true)
+    public String revision(StepOwner owner, ProductionStage stage) {
+        var latest = stage == ProductionStage.SCRIPT ? scripts.latest(owner.requestId()) : null;
+        if (latest == null || !"REVISION_REQUIRED".equals(latest.state())) {
+            return null;
+        }
+        var script = json.readValue(latest.scriptJson(), Script.class);
+        return json.writeValueAsString(java.util.Map.of("previousScript", json.readTree(latest.scriptJson()),
+                "verdict", json.readTree(latest.verdictJson()), "serverFindings",
+                scriptValidation(planning.scriptInput(owner.requestId()), script).findings()));
+    }
+
+    /** State of a v2-media-3 script that was reviewed but did not finish its step, or null. */
+    @Transactional(readOnly = true)
+    public String unfinishedScript(StepOwner owner, ProductionStage stage) {
+        var latest = stage == ProductionStage.SCRIPT ? scripts.latest(owner.requestId()) : null;
+        return latest == null || "APPROVED".equals(latest.state()) ? null : latest.state();
+    }
+
+    @Transactional
+    public boolean recordLate(StepOwner owner, WorkerExchange.Draft draft, WorkerExchange.Review review) {
+        return exchanges.recordLate(owner, draft, review, body -> {
+            if (review.identity().stage() == ProductionStage.SCRIPT && requests.lock(owner.requestId()).attempts()) {
+                scripts.recordLate(owner, readCanonical(body, com.aistudio.production.script.ScriptVerdict.class));
+            }
+        });
+    }
+
     private Scenes workerScenes(String body) {
-        Scenes result = readCanonical(body, Scenes.class);
+        return aligned(readCanonical(body, Scenes.class));
+    }
+
+    private static Scenes aligned(Scenes result) {
         if (result.dynamicPlan() == null || result.scenes() == null
                 || result.dynamicPlan().scenes().size() != result.scenes().size()) {
             throw new IllegalArgumentException("Worker scenes require an aligned dynamic plan");

@@ -36,7 +36,7 @@ public class MediaCueReviews {
         return transactions.execute(() -> {
             var valid = jdbc.queryForObject("""
                     SELECT COUNT(*) FROM production_request r JOIN production_step s ON s.production_request_id = r.id
-                    WHERE r.id = ? AND s.id = ? AND r.pipeline_version = 'v2-media-2' AND s.stage = 'RENDER'
+                    WHERE r.id = ? AND s.id = ? AND r.pipeline_version IN ('v2-media-2', 'v2-media-3') AND s.stage = 'RENDER'
                       AND s.status = 'RUNNING' AND r.cancel_requested_at IS NULL AND r.lease_epoch = ?
                       AND BINARY r.lease_owner = BINARY ? AND r.lease_until > UTC_TIMESTAMP(6) FOR UPDATE
                     """, Integer.class, owner.requestId(), owner.stepId(), owner.leaseEpoch(), owner.leaseOwner());
@@ -112,7 +112,7 @@ public class MediaCueReviews {
 
     void requireOwner(long request, long actor, boolean lock) {
         var ids = jdbc.queryForList("""
-                SELECT id FROM production_request WHERE id = ? AND requested_by = ? AND pipeline_version = 'v2-media-2'
+                SELECT id FROM production_request WHERE id = ? AND requested_by = ? AND pipeline_version IN ('v2-media-2', 'v2-media-3')
                 """ + (lock ? " FOR UPDATE" : ""), Long.class, request, actor);
         if (ids.isEmpty()) {
             throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND);

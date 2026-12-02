@@ -41,7 +41,7 @@ class ProductionExecutionConfiguration {
             ObjectProvider<DiscoveryExecutionPort> discoveryPort, ObjectProvider<DiscoveryEvaluator> evaluator,
             ObjectProvider<PlanningExecutionPort> planningPort, ObjectProvider<PlanningReview> review,
             PlanningAvailability planningAvailability, JdbcTemplate jdbc, MediaFlow media,
-            ObjectProvider<AttemptStageWork> attempts) {
+            ObjectProvider<AttemptStageWork> attempts, ProductionHolds holds) {
         DiscoveryExecutionPort port = discoveryPort.getIfAvailable();
         // V2-02: discovery requests are claimed only when the discovery persistence/cost adapter is present
         DiscoveryFlow flow = port == null ? null
@@ -52,7 +52,7 @@ class ProductionExecutionConfiguration {
         return new ProductionExecutor(mapper, control, transactions, cost, selection,
                 work.getIfAvailable(() -> new FakeStageWork(properties.fakeEffectMaxKrw(),
                         FakeStageWork.frozenRanges(jdbc))), properties, flow,
-                planningFlow, media, attempts.getIfAvailable());
+                planningFlow, media, attempts.getIfAvailable(), holds);
     }
 
     @Bean

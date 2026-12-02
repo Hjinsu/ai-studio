@@ -80,6 +80,26 @@ interface ScriptApprovalMapper {
     @Select("SELECT body_sha256 FROM production_script_approval WHERE production_request_id = #{requestId}")
     String approved(long requestId);
 
+    record History(int revisionNo, String state, String scriptHash, String reviewer, String decision, Integer score,
+            String verdictJson) {}
+
+    @Select("SELECT body_json FROM production_script_revision WHERE id = #{id}")
+    String body(long id);
+
+    @Select("""
+            SELECT payload_json FROM production_script_verdict
+            WHERE script_revision_id = #{revisionId} AND decision <> 'NOT_APPLIED' ORDER BY id DESC LIMIT 1
+            """)
+    String decidingVerdict(long revisionId);
+
+    @Select("""
+            SELECT r.revision_no, r.state, r.body_sha256 AS script_hash, v.reviewer, v.decision, v.score,
+                   v.payload_json AS verdict_json
+            FROM production_script_revision r LEFT JOIN production_script_verdict v ON v.script_revision_id = r.id
+            WHERE r.production_request_id = #{requestId} ORDER BY r.revision_no, v.id
+            """)
+    java.util.List<History> history(long requestId);
+
     @Select("SELECT COUNT(cause_verdict_id) FROM production_script_revision WHERE production_request_id = #{requestId}")
     int revisions(long requestId);
 }

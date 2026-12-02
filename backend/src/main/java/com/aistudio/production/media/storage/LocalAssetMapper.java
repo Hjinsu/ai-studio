@@ -22,7 +22,7 @@ interface LocalAssetMapper {
                        AND r.lease_until > UTC_TIMESTAMP(6) AND s.status = 'RUNNING') AS current,
                    r.cancel_requested_at IS NOT NULL AS cancelled
             FROM production_request r JOIN production_step s ON s.production_request_id = r.id
-            WHERE r.id = #{requestId} AND s.id = #{stepId} AND r.pipeline_version IN ('v2-media-1', 'v2-media-2')
+            WHERE r.id = #{requestId} AND s.id = #{stepId} AND r.pipeline_version IN ('v2-media-1', 'v2-media-2', 'v2-media-3')
               AND r.run_id IS NOT NULL
             FOR UPDATE
             """)

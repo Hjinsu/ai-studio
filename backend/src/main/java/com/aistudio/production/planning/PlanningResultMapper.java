@@ -63,7 +63,7 @@ public interface PlanningResultMapper {
             WHERE r.request_id = #{requestId}
                 AND ((o.status = 'SETTLED' AND o.receipt_outcome = 'RESULT_ADOPTED' AND o.applied_at IS NOT NULL)
                      OR (s.result_ref = CONCAT('worker:', w.id) AND w.applied_at IS NOT NULL
-                         AND w.result_sha256 = r.body_hash))
+                         AND (w.result_sha256 = r.body_hash OR (s.stage = 'SCRIPT' AND w.draft_sha256 = r.body_hash))))
                 AND s.status IN ('SUCCEEDED', 'FAILED') AND r.validation_json IS NOT NULL
             ORDER BY s.id, r.operation_id
             """)
@@ -77,7 +77,7 @@ public interface PlanningResultMapper {
             JOIN content_run r ON r.id = p.run_id AND r.content_id = p.content_id
             JOIN content_revision v ON v.id = r.content_revision_id AND v.content_id = r.content_id
             JOIN channel_config c ON c.id = p.channel_config_id AND c.channel_id = p.channel_id
-            WHERE p.id = #{requestId} AND p.pipeline_version IN ('v2-planning-1', 'v2-media-1', 'v2-media-2')
+            WHERE p.id = #{requestId} AND p.pipeline_version IN ('v2-planning-1', 'v2-media-1', 'v2-media-2', 'v2-media-3')
             """)
     Snapshot snapshot(long requestId);
 
@@ -93,7 +93,7 @@ public interface PlanningResultMapper {
                 AND ((s.result_ref = CONCAT('planning:', o.id) AND o.status = 'SETTLED'
                     AND o.receipt_outcome = 'RESULT_ADOPTED' AND o.applied_at IS NOT NULL)
                  OR (s.result_ref = CONCAT('worker:', w.id) AND w.applied_at IS NOT NULL
-                    AND w.result_sha256 = r.body_hash))
+                    AND (w.result_sha256 = r.body_hash OR (s.stage = 'SCRIPT' AND w.draft_sha256 = r.body_hash))))
             """)
     Applied accepted(long requestId, ProductionStage stage);
 
@@ -125,7 +125,7 @@ public interface PlanningResultMapper {
                 AND ((s.result_ref = CONCAT('planning:', o.id) AND o.status = 'SETTLED'
                     AND o.receipt_outcome = 'RESULT_ADOPTED' AND o.applied_at IS NOT NULL)
                  OR (s.result_ref = CONCAT('worker:', w.id) AND w.applied_at IS NOT NULL
-                    AND w.result_sha256 = r.body_hash))
+                    AND (w.result_sha256 = r.body_hash OR (s.stage = 'SCRIPT' AND w.draft_sha256 = r.body_hash))))
             ORDER BY COALESCE(o.applied_at, w.applied_at) DESC, r.id DESC LIMIT #{limit}
             """)
     List<Applied> recentScripts(long requestId, int limit);

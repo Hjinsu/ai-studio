@@ -39,6 +39,7 @@ class MediaFlow {
     private final LocalMediaAssets assets;
     private final MediaEffectPort effects;
     private final RealMediaWork real;
+    private final com.aistudio.production.media.product.AttemptRender attemptRender;
 
     MediaFlow(MediaAvailability availability, ObjectProvider<MediaStageWork> work, MediaProfileMapper profiles,
             MediaWorkMapper items, PlanningResultMapper planning, JsonMapper json, LocalMediaAssets assets,
@@ -179,6 +180,23 @@ class MediaFlow {
         }
         var stages = work.getObject();
         return recover ? stages.recover(context) : stages.execute(context);
+    }
+
+    /** Local stages of v2-media-3: the adopted clips and narration of the attempts become the final file. */
+    MediaStageWork.Result runAttempts(MediaStageWork.Context context) {
+        return attemptRender.run(context);
+    }
+
+    MediaStageWork.Context attemptContext(ExecutionMapper.RequestRow request, StepOwner owner, ProductionStage stage,
+            int attempt, java.util.function.BooleanSupplier cancelled) {
+        var profile = profiles.find(request.id());
+        var snapshot = planning.snapshot(request.id());
+        if (snapshot == null || profile == null || !PlanningJson.matches(profile.json(), profile.hash())) {
+            throw new IllegalStateException("Media profile is unavailable");
+        }
+        return new MediaStageWork.Context(owner, request.channelId(), request.contentId(), request.runId(),
+                snapshot.revisionId(), attempt, stage, profile.json(), profile.hash(), List.of(), cancelled,
+                request.cancelRequested());
     }
 
     static boolean paidStage(ProductionStage stage) {

@@ -30,6 +30,8 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public class UserWorkerFlow {
     public enum Status {
+        /** v2-media-3 SCRIPT: the review was stored; a rewrite or a person is needed. */
+        REVISION_REQUIRED, HELD, ENDED,
         ADOPTED, ALREADY_APPLIED, SELECTED, TIMED_OUT, REJECTED, LEASE_UNAVAILABLE, NOT_A_WORKER_STAGE, FILE_ERROR,
         /** The request cannot receive its frozen instructions; nothing changed and no attempt was counted. */
         INSTRUCTIONS_UNAVAILABLE
@@ -108,10 +110,12 @@ public class UserWorkerFlow {
                 return new Outcome(Status.INSTRUCTIONS_UNAVAILABLE, stage, null, changed.getMessage());
             }
             String fixed = fixedInput(session);
+            recordLate(session);
             var request = exchanges.issue(session.owner(), stage, fixed);
             var identity = request.identity();
             String name = WorkerEnvelopes.name(identity);
-            files.publish(Kind.REQUEST, identity, WorkerEnvelopes.request(request, instruction, json));
+            files.publish(Kind.REQUEST, identity, WorkerEnvelopes.request(request, instruction,
+                    adoption.revision(session.owner(), stage), json));
             log.info("Worker request {} published requestScript/{}", requestId, name);
             Instant deadline = clock.get().plus(wait);
             while (true) {
@@ -140,12 +144,32 @@ public class UserWorkerFlow {
         }
     }
 
+    /** A result whose lease ended before it arrived is kept as evidence and never adopted. */
+    private void recordLate(Session session) {
+        for (WorkerExchange.Identity earlier : exchanges.earlier(session.owner(), session.stage())) {
+            try {
+                adoption.recordLate(session.owner(), WorkerEnvelopes.draft(files.read(Kind.DRAFT, earlier), json),
+                        WorkerEnvelopes.review(files.read(Kind.RESULT, earlier), json));
+            } catch (IOException missing) {
+                // never answered
+            } catch (RuntimeException invalid) {
+                log.warn("Late Worker result of request {} not recorded: {}", session.owner().requestId(),
+                        invalid.getMessage());
+            }
+        }
+    }
+
     private Outcome adopt(Session session, String fixed, ProductionStage stage, String name, String draftFile,
             String reviewFile) {
         try {
             WorkerExchange.Draft draft = WorkerEnvelopes.draft(draftFile, json);
             WorkerExchange.Review review = WorkerEnvelopes.review(reviewFile, json);
             boolean applied = adoption.adopt(session.owner(), fixed, draft, review);
+            String state = adoption.unfinishedScript(session.owner(), stage);
+            if (state != null) {
+                return new Outcome("REVISION_REQUIRED".equals(state) ? Status.REVISION_REQUIRED
+                        : "HOLD_HUMAN".equals(state) ? Status.HELD : Status.ENDED, stage, "requestScript/" + name, state);
+            }
             return new Outcome(applied ? Status.ADOPTED : Status.ALREADY_APPLIED, stage, "requestScript/" + name, null);
         } catch (RuntimeException e) {
             // stale identity, hash mismatch, schema or review block: nothing is applied and the files stay as evidence

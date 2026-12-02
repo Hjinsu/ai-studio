@@ -67,9 +67,33 @@ public class ManualWorkerExchange {
         return true;
     }
 
+    /** Identities of this step that were issued before the current lease and never answered in time. */
+    @Transactional
+    public java.util.List<Identity> earlier(StepOwner owner, ProductionStage stage) {
+        lockCurrent(owner);
+        return exchanges.earlier(owner).stream().map(job -> identity(owner, stage, job)).toList();
+    }
+
+    /** Keeps the hashes of a result that arrived after its lease; the recorder may only store evidence. */
+    @Transactional
+    public boolean recordLate(StepOwner owner, WorkerExchange.Draft draft, WorkerExchange.Review review,
+            Consumer<String> recorder) {
+        lockCurrent(owner);
+        WorkerExchange.verifyLineage(review.identity(), draft, review);
+        var identity = review.identity();
+        if (identity.requestId() != owner.requestId() || identity.stepId() != owner.stepId()
+                || identity.epoch() >= owner.leaseEpoch()
+                || exchanges.earlier(owner).stream().noneMatch(job -> identity(owner, identity.stage(), job).equals(identity))
+                || exchanges.recordLate(owner, identity.jobId(), draft.payloadSha256(), review.payloadSha256()) != 1) {
+            return false;
+        }
+        recorder.accept(review.payload());
+        return true;
+    }
+
     private void lockCurrent(StepOwner owner) {
         var request = requests.lock(owner.requestId());
-        if (request == null || !RealMediaProfile.PIPELINE.equals(request.pipelineVersion())
+        if (request == null || !RealMediaProfile.workerPipeline(request.pipelineVersion())
                 || !request.leaseValid() || request.cancelRequested()
                 || request.leaseEpoch() != owner.leaseEpoch()
                 || !Objects.equals(request.leaseOwner(), owner.leaseOwner())) {

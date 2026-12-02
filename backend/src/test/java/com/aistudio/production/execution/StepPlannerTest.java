@@ -28,7 +28,7 @@ class StepPlannerTest {
     private static List<StepRow> steps() {
         List<StepRow> rows = new ArrayList<>();
         for (ProductionStage stage : ProductionStage.values()) {
-            rows.add(new StepRow(stage.ordinal() + 1, stage, "video", 1, StepStatus.PENDING, 0, true));
+            rows.add(new StepRow(stage.ordinal() + 1, stage, "video", 1, StepStatus.PENDING, 0, true, false));
         }
         return rows;
     }
@@ -36,7 +36,7 @@ class StepPlannerTest {
     private static List<StepRow> with(List<StepRow> rows, ProductionStage stage, StepStatus status, int attempts,
             boolean due) {
         StepRow old = rows.get(stage.ordinal());
-        rows.set(stage.ordinal(), new StepRow(old.id(), stage, old.targetKey(), 1, status, attempts, due));
+        rows.set(stage.ordinal(), new StepRow(old.id(), stage, old.targetKey(), 1, status, attempts, due, false));
         return rows;
     }
 

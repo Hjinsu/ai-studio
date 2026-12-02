@@ -12,13 +12,13 @@ import com.aistudio.production.contract.ProductionPlanning.Finding;
 import com.aistudio.production.contract.ProductionPlanning.Severity;
 import com.aistudio.production.contract.ProductionPlanning.Validation;
 
-final class PlanningValidationRecord {
+public final class PlanningValidationRecord {
     private static final int MAX_FINDINGS = 64;
     private static final int MAX_REFERENCES = 4;
 
     private PlanningValidationRecord() {}
 
-    static String encode(Validation validation) {
+    public static String encode(Validation validation) {
         var findings = validation.findings();
         long blocks = findings.stream().filter(finding -> finding.severity() == Severity.BLOCK).count();
         var retained = findings.stream()

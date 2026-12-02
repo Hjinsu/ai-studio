@@ -22,6 +22,12 @@ public final class WorkerEnvelopes {
 
     public static String request(WorkerExchange.Request request, WorkerInstructions.Instruction instruction,
             JsonMapper json) {
+        return request(request, instruction, null, json);
+    }
+
+    /** @param revision previous script and its verdict as data, or null */
+    public static String request(WorkerExchange.Request request, WorkerInstructions.Instruction instruction,
+            String revision, JsonMapper json) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("schemaVersion", 1);
         body.put("type", "requestScript");
@@ -30,6 +36,9 @@ public final class WorkerEnvelopes {
         body.put("instructionsSha256", instruction.sha256());
         body.put("instructions", instruction.text());
         body.put("input", request.canonicalInput());
+        if (revision != null) {
+            body.put("revision", json.readTree(revision));
+        }
         body.put("output", Map.of("draft", "draftScript/" + name(request.identity()),
                 "review", "resultScript/" + name(request.identity())));
         return json.writeValueAsString(body);

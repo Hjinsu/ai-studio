@@ -65,6 +65,8 @@ class ProductionRequestService {
     private final boolean realPipelineEnabled;
     private final boolean attemptPipelineEnabled;
     private final int dailyRequestLimit;
+    private final com.aistudio.production.execution.ProductionHolds holds;
+    private final com.aistudio.production.media.product.CharacterReferences references;
 
     ProductionRequestService(ProductionRequestMapper mapper, ChannelService channels,
             BudgetControlLock control, LockRetryingTransactions transactions, ProductionDiscoveryMapper discovery,
@@ -72,7 +74,11 @@ class ProductionRequestService {
             PlanningAvailability planningAvailability, MediaAvailability media, MediaProfileMapper profiles,
             RealMediaWork realMedia, @Value("${ai-studio.production.media.real-pipeline-enabled:false}") boolean realPipelineEnabled,
             @Value("${ai-studio.production.media.attempt-pipeline-enabled:false}") boolean attemptPipelineEnabled,
-            @Value("${ai-studio.production.media.daily-request-limit:1}") int dailyRequestLimit) {
+            @Value("${ai-studio.production.media.daily-request-limit:1}") int dailyRequestLimit,
+            com.aistudio.production.execution.ProductionHolds holds,
+            com.aistudio.production.media.product.CharacterReferences references) {
+        this.holds = holds;
+        this.references = references;
         if (dailyRequestLimit < 1) {
             throw new IllegalArgumentException("The daily request limit must be positive");
         }
@@ -113,7 +119,7 @@ class ProductionRequestService {
                     json.readValue(result.validationJson(), ProductionPlanning.Validation.class));
         }).toList();
         return new ProductionRequestController.Planning(
-                RealMediaProfile.PIPELINE.equals(request.pipelineVersion()) ? "USER_FILE_WORKER" : "FAKE", results);
+                RealMediaProfile.workerPipeline(request.pipelineVersion()) ? "USER_FILE_WORKER" : "FAKE", results);
     }
 
     Created create(long actorId, long channelId, String type, String key, Mode selectionMode, Integer candidateCount,
@@ -182,14 +188,17 @@ class ProductionRequestService {
                 if (discoveryEnabled) {
                     discovery.initialize(request.id(), mode, count, channel.language());
                 }
-                if (mediaEnabled || real) {
+                if (mediaEnabled || real || attempts) {
                     Object profile;
-                    if (real) {
+                    if (real || attempts) {
                         var base = RealMediaProfile.fromChannel(configId, channel.language(), "Puck",
                                 realMedia.priceVersion(), RealMediaProfile.ExecutionMode.USER_FILE_WORKER,
                                 realMedia.approvedSkus(), ChannelMediaOptions.from(options), realMedia.supplierMode());
                         // A-H02: the final Worker instructions and TTS styles of this request are frozen now.
-                        profile = base.withPrompts(com.aistudio.production.worker.WorkerInstructions.freeze(base));
+                        profile = attempts
+                                ? base.withPrompts(com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base))
+                                        .withReferences(references.load())
+                                : base.withPrompts(com.aistudio.production.worker.WorkerInstructions.freeze(base));
                     } else {
                         profile = media.snapshot(configId, channel.language());
                     }
@@ -323,7 +332,7 @@ class ProductionRequestService {
     }
 
     private WorkerStatus workerStatus(ProductionRequestMapper.Request request, List<ProductionRequestMapper.Step> steps) {
-        if (!RealMediaProfile.PIPELINE.equals(request.pipelineVersion()) || request.cancelRequestedAt() != null
+        if (!RealMediaProfile.workerPipeline(request.pipelineVersion()) || request.cancelRequestedAt() != null
                 || (request.status() != ProductionStatus.RUNNING && request.status() != ProductionStatus.QUEUED)) {
             return null;
         }
@@ -337,6 +346,8 @@ class ProductionRequestService {
         WorkerReason reason = WorkerReason.WAITING_FOR_USER;
         if (request.leaseValid()) {
             reason = WorkerReason.LEASE_ACTIVE;
+        } else if (holds.view(request.id()) != null) {
+            reason = WorkerReason.WAITING_FOR_REVIEW;
         } else if (first.stage() != ProductionStage.SELECT && instructionsUnavailable(request.id(), first.stage())) {
             reason = WorkerReason.INSTRUCTIONS_UNAVAILABLE;
         } else if (first.attempts() >= ExecutionProperties.MAX_ATTEMPTS) {

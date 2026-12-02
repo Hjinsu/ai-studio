@@ -1,7 +1,11 @@
 package com.aistudio.production.script;
 
+import java.util.List;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.contract.ProductionCostPort.StepOwner;
@@ -24,6 +28,9 @@ public class ScriptApprovalService {
     /** @param scriptHash server-computed hash of the stored body */
     public record Candidate(int revisionNo, String scriptHash) {}
 
+    /** Newest revision with the verdict that decided it, for the next rewrite and for the review screen. */
+    public record Latest(int revisionNo, String state, String scriptHash, String scriptJson, String verdictJson) {}
+
     private final ScriptApprovalMapper mapper;
     private final BudgetControlLock control;
     private final LockRetryingTransactions transactions;
@@ -42,29 +49,10 @@ public class ScriptApprovalService {
 
     /** Stores the first script, or the rewrite that answers the latest "revision required" verdict. Replays return it. */
     public Candidate submit(StepOwner owner, Script script, String evidenceSha256) {
-        requireHash(evidenceSha256);
-        PlanningJson.Encoded body = PlanningJson.body(script);
-        String hash = body.hash();
         return transactions.execute(() -> {
+            control.shared();
             lock(owner);
-            Revision latest = mapper.latest(owner.requestId());
-            if (latest != null && latest.bodySha256().equals(hash) && latest.evidenceSha256().equals(evidenceSha256)) {
-                return new Candidate(latest.revisionNo(), hash);
-            }
-            if (latest == null) {
-                mapper.insertRevision(owner.requestId(), owner.stepId(), 1, body.json(), hash, evidenceSha256, null);
-                return new Candidate(1, hash);
-            }
-            if (!"REVISION_REQUIRED".equals(latest.state())) {
-                throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The script is not waiting for a revision.");
-            }
-            long cause = mapper.revisionVerdict(latest.id()).id();
-            if (mapper.move(latest.id(), "REVISION_REQUIRED", "SUPERSEDED") != 1) {
-                throw new ApiException(ErrorCode.RESOURCE_CONFLICT);
-            }
-            mapper.insertRevision(owner.requestId(), owner.stepId(), latest.revisionNo() + 1, body.json(), hash,
-                    evidenceSha256, cause);
-            return new Candidate(latest.revisionNo() + 1, hash);
+            return doSubmit(owner, script, evidenceSha256);
         });
     }
 
@@ -75,43 +63,50 @@ public class ScriptApprovalService {
      * @param serverPassed result of the deterministic server review of the same revision
      */
     public Decision review(StepOwner owner, ScriptVerdict verdict, boolean serverPassed) {
-        var payload = PlanningJson.encode(verdict);
         return transactions.execute(() -> {
+            control.shared();
             lock(owner);
-            Revision current = mapper.reviewed(owner.requestId(), verdict.reviewedScriptHash(), verdict.evidenceHash());
-            if (current == null) {
-                throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The verdict is not for a script of this request.");
-            }
-            String reviewer = verdict.reviewer() == null || verdict.reviewer().isBlank() ? "unknown" : verdict.reviewer();
-            String policy = verdict.policyVersion() == null || verdict.policyVersion().isBlank() ? "unknown"
-                    : verdict.policyVersion();
-            if (reviewer.length() > 64 || policy.length() > 64) {
-                throw ApiException.validation("verdict", "reviewer and policy are bounded");
-            }
-            var stored = mapper.verdict(current.id(), policy, reviewer);
-            if (stored != null) {
-                if (!stored.payloadSha256().equals(payload.hash())) {
-                    throw new ApiException(ErrorCode.RESOURCE_CONFLICT, "A different verdict is already recorded.");
-                }
-                return Decision.valueOf(stored.decision());
-            }
-            if (!"CANDIDATE".equals(current.state())) {
-                mapper.insertVerdict(current.id(), policy, reviewer, Decision.NOT_APPLIED.name(), verdict.boundedScore(),
-                        payload.json(), payload.hash());
-                return Decision.NOT_APPLIED;
-            }
-            Decision decision = verdict.decide(serverPassed, mapper.revisions(owner.requestId()) < maxRevisions);
-            mapper.insertVerdict(current.id(), policy, reviewer, decision.name(),
-                    verdict.boundedScore(), payload.json(), payload.hash());
-            if (mapper.move(current.id(), "CANDIDATE", decision.name()) != 1) {
-                throw new ApiException(ErrorCode.RESOURCE_CONFLICT);
-            }
-            if (decision == Decision.APPROVED) {
-                mapper.approve(owner.requestId(), current.id(), mapper.verdict(current.id(), policy, reviewer).id(),
-                        current.bodySha256());
-            }
-            return decision;
+            return doReview(owner.requestId(), verdict, serverPassed, true);
         });
+    }
+
+    /** Both steps of one Worker exchange, inside the adoption transaction that already holds the request lock. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Decision decide(StepOwner owner, Script script, String evidenceSha256, ScriptVerdict verdict,
+            boolean serverPassed) {
+        lock(owner);
+        doSubmit(owner, script, evidenceSha256);
+        return doReview(owner.requestId(), verdict, serverPassed, true);
+    }
+
+    /** A verdict issued under an earlier lease: kept as evidence when its script is known, never applied (§25-1). */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean recordLate(StepOwner owner, ScriptVerdict verdict) {
+        lock(owner);
+        if (mapper.reviewed(owner.requestId(), verdict.reviewedScriptHash(), verdict.evidenceHash()) == null) {
+            return false;
+        }
+        doReview(owner.requestId(), verdict, false, false);
+        return true;
+    }
+
+    /** A person decides a held revision; the caller holds the request lock. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void decideHeld(long requestId, long actorId, String scriptHash, boolean approve) {
+        Revision held = mapper.latest(requestId);
+        if (held == null || !"HOLD_HUMAN".equals(held.state()) || !held.bodySha256().equals(scriptHash)) {
+            throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The script is not waiting for a person.");
+        }
+        Decision decision = approve ? Decision.APPROVED : Decision.BLOCKED;
+        var payload = PlanningJson.encode(java.util.Map.of("decision", decision.name(), "scriptHash", scriptHash));
+        String reviewer = "human:" + actorId;
+        mapper.insertVerdict(held.id(), "human-review-1", reviewer, decision.name(), 0, payload.json(), payload.hash());
+        if (mapper.move(held.id(), "HOLD_HUMAN", decision.name()) != 1) {
+            throw new ApiException(ErrorCode.RESOURCE_CONFLICT);
+        }
+        if (approve) {
+            mapper.approve(requestId, held.id(), mapper.verdict(held.id(), "human-review-1", reviewer).id(), scriptHash);
+        }
     }
 
     /** Gate of SCENES, TTS and every paid stage: the exact approved script, or nothing is started. */
@@ -122,8 +117,78 @@ public class ScriptApprovalService {
         }
     }
 
+    public Latest latest(long requestId) {
+        Revision revision = mapper.latest(requestId);
+        return revision == null ? null : new Latest(revision.revisionNo(), revision.state(), revision.bodySha256(),
+                mapper.body(revision.id()), mapper.decidingVerdict(revision.id()));
+    }
+
+    public List<ScriptApprovalMapper.History> history(long requestId) {
+        return mapper.history(requestId);
+    }
+
+    private Candidate doSubmit(StepOwner owner, Script script, String evidenceSha256) {
+        requireHash(evidenceSha256);
+        PlanningJson.Encoded body = PlanningJson.body(script);
+        String hash = body.hash();
+        Revision latest = mapper.latest(owner.requestId());
+        if (latest != null && latest.bodySha256().equals(hash) && latest.evidenceSha256().equals(evidenceSha256)) {
+            return new Candidate(latest.revisionNo(), hash);
+        }
+        if (latest == null) {
+            mapper.insertRevision(owner.requestId(), owner.stepId(), 1, body.json(), hash, evidenceSha256, null);
+            return new Candidate(1, hash);
+        }
+        if (!"REVISION_REQUIRED".equals(latest.state())) {
+            throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The script is not waiting for a revision.");
+        }
+        long cause = mapper.revisionVerdict(latest.id()).id();
+        if (mapper.move(latest.id(), "REVISION_REQUIRED", "SUPERSEDED") != 1) {
+            throw new ApiException(ErrorCode.RESOURCE_CONFLICT);
+        }
+        mapper.insertRevision(owner.requestId(), owner.stepId(), latest.revisionNo() + 1, body.json(), hash,
+                evidenceSha256, cause);
+        return new Candidate(latest.revisionNo() + 1, hash);
+    }
+
+    private Decision doReview(long requestId, ScriptVerdict verdict, boolean serverPassed, boolean apply) {
+        var payload = PlanningJson.encode(verdict);
+        Revision current = mapper.reviewed(requestId, verdict.reviewedScriptHash(), verdict.evidenceHash());
+        if (current == null) {
+            throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The verdict is not for a script of this request.");
+        }
+        String reviewer = verdict.reviewer() == null || verdict.reviewer().isBlank() ? "unknown" : verdict.reviewer();
+        String policy = verdict.policyVersion() == null || verdict.policyVersion().isBlank() ? "unknown"
+                : verdict.policyVersion();
+        if (reviewer.length() > 64 || policy.length() > 64 || reviewer.startsWith("human:")) {
+            throw ApiException.validation("verdict", "reviewer and policy are bounded");
+        }
+        var stored = mapper.verdict(current.id(), policy, reviewer);
+        if (stored != null) {
+            if (!stored.payloadSha256().equals(payload.hash())) {
+                throw new ApiException(ErrorCode.RESOURCE_CONFLICT, "A different verdict is already recorded.");
+            }
+            return Decision.valueOf(stored.decision());
+        }
+        if (!apply || !"CANDIDATE".equals(current.state())) {
+            mapper.insertVerdict(current.id(), policy, reviewer, Decision.NOT_APPLIED.name(), verdict.boundedScore(),
+                    payload.json(), payload.hash());
+            return Decision.NOT_APPLIED;
+        }
+        Decision decision = verdict.decide(serverPassed, mapper.revisions(requestId) < maxRevisions);
+        mapper.insertVerdict(current.id(), policy, reviewer, decision.name(), verdict.boundedScore(), payload.json(),
+                payload.hash());
+        if (mapper.move(current.id(), "CANDIDATE", decision.name()) != 1) {
+            throw new ApiException(ErrorCode.RESOURCE_CONFLICT);
+        }
+        if (decision == Decision.APPROVED) {
+            mapper.approve(requestId, current.id(), mapper.verdict(current.id(), policy, reviewer).id(),
+                    current.bodySha256());
+        }
+        return decision;
+    }
+
     private void lock(StepOwner owner) {
-        control.shared();
         String pipeline = mapper.lockOwned(owner.requestId(), owner.leaseOwner(), owner.leaseEpoch());
         if (!EffectAttemptService.PIPELINE.equals(pipeline) || !mapper.scriptRunning(owner.requestId(), owner.stepId())) {
             throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The SCRIPT step is not owned.");

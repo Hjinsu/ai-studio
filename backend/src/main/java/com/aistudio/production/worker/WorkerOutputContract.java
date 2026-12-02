@@ -90,7 +90,27 @@ public final class WorkerOutputContract {
                             "dynamicPlan.scenes[].soundEvents[].mood"),
                     scenesNotes()));
 
+    /** scenes-plan-2 (v2-media-3): the same scenes with the production specification. */
+    private static final Stage SPEC_SCENES = new Stage(ProductionPlanning.SpecScenes.class, ProductionPlanning.MAX_BODY_BYTES,
+            specNullable(), scenesNotes());
+
+    private static Set<String> specNullable() {
+        Set<String> nullable = new java.util.HashSet<>(STAGES.get(ProductionStage.SCENES).nullable());
+        nullable.addAll(Set.of("spec.thumbnail", "spec.mood"));
+        return Set.copyOf(nullable);
+    }
+
     private WorkerOutputContract() {}
+
+    public static void requireSpecScenes(String payload) {
+        if (!canonical(SPEC_SCENES, payload).equals(payload)) {
+            throw new Violation("$", "valid fields but not canonical JSON");
+        }
+    }
+
+    static String describeSpecScenes() {
+        return describe(SPEC_SCENES);
+    }
 
     /** The result record of a Worker stage. */
     public static Class<?> type(ProductionStage stage) {
@@ -103,7 +123,10 @@ public final class WorkerOutputContract {
      * @throws Violation naming the first failing path
      */
     public static String canonical(ProductionStage stage, String payload) {
-        Stage contract = stage(stage);
+        return canonical(stage(stage), payload);
+    }
+
+    private static String canonical(Stage contract, String payload) {
         if (payload == null || payload.isBlank()) {
             throw new Violation("$", "payload is empty");
         }
@@ -201,7 +224,10 @@ public final class WorkerOutputContract {
 
     /** The output contract text of a stage, issued inside the frozen Worker instructions. */
     public static String describe(ProductionStage stage) {
-        Stage contract = stage(stage);
+        return describe(stage(stage));
+    }
+
+    private static String describe(Stage contract) {
         StringBuilder text = new StringBuilder();
         text.append("## 출력 계약 (").append(VERSION).append(", 서버 결과 스키마에서 생성)\n\n")
                 .append("Claude 초안과 Codex 최종본은 모두 아래 계약을 그대로 따른다. 서버는 이 계약과 다른 결과를 채택하지 않는다.\n\n")

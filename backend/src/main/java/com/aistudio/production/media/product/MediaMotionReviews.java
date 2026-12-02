@@ -51,7 +51,7 @@ public class MediaMotionReviews {
         return transactions.execute(() -> {
             var ids = jdbc.queryForList("""
                     SELECT r.id FROM production_request r JOIN production_step s ON s.production_request_id = r.id
-                    WHERE r.id = ? AND s.id = ? AND r.pipeline_version = 'v2-media-2' AND s.stage = 'RENDER'
+                    WHERE r.id = ? AND s.id = ? AND r.pipeline_version IN ('v2-media-2', 'v2-media-3') AND s.stage = 'RENDER'
                       AND s.status = 'RUNNING' AND r.cancel_requested_at IS NULL AND r.lease_epoch = ?
                       AND BINARY r.lease_owner = BINARY ? AND r.lease_until > UTC_TIMESTAMP(6) FOR UPDATE
                     """, Long.class, owner.requestId(), owner.stepId(), owner.leaseEpoch(), owner.leaseOwner());
@@ -136,7 +136,7 @@ public class MediaMotionReviews {
                 SELECT r.channel_id, r.content_id, r.run_id, a.item_id, a.attempt_no, a.byte_length, a.relative_path
                 FROM production_media_asset a JOIN production_media_item i ON i.id = a.item_id
                 JOIN production_request r ON r.id = i.production_request_id
-                WHERE i.production_request_id = ? AND i.kind = 'IMAGE' AND i.target_key = ?
+                WHERE i.production_request_id = ? AND i.kind = 'IMAGE' AND SUBSTRING_INDEX(i.target_key, '@', 1) = ?
                   AND i.state = 'APPLIED' AND a.state = 'FINAL' AND a.attempt_no = i.attempt_no
                   AND a.role = 'NORMALIZED_VIDEO' AND a.id = ? AND a.sha256 = ?
                 """, (rs, row) -> new ReviewAsset(new MediaStore.Attempt(rs.getLong(1), rs.getLong(2), rs.getLong(3),

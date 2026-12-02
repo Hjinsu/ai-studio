@@ -149,7 +149,7 @@ class ProductionDiscoveryService implements DiscoveryExecutionPort {
     public void applyWorker(StepOwner owner, long exchangeId, String body, String hash,
             List<EvaluatedCandidate> evaluations) {
         var request = lockOwned(owner, ProductionStage.DISCOVER);
-        if (!RealMediaProfile.PIPELINE.equals(request.pipelineVersion()) || request.cancelled()
+        if (!RealMediaProfile.workerPipeline(request.pipelineVersion()) || request.cancelled()
                 || !CanonicalJson.sha256Hex(body).equals(hash)) {
             throw invalid();
         }
@@ -247,7 +247,7 @@ class ProductionDiscoveryService implements DiscoveryExecutionPort {
     private ProductionCostMapper.Request lockOwned(StepOwner owner, ProductionStage expectedStage) {
         var request = requests.lockRequest(owner.requestId());
         var step = requests.step(owner.requestId(), owner.stepId());
-        if (request == null || !(ProductionDiscovery.supportsPipeline(request.pipelineVersion()) || RealMediaProfile.PIPELINE.equals(request.pipelineVersion()))
+        if (request == null || !(ProductionDiscovery.supportsPipeline(request.pipelineVersion()) || RealMediaProfile.workerPipeline(request.pipelineVersion()))
                 || step == null || step.stage() != expectedStage
                 || !requests.owns(owner.requestId(), owner.leaseOwner(), owner.leaseEpoch())) {
             throw invalid();

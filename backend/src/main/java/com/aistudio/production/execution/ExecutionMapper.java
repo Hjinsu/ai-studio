@@ -50,7 +50,7 @@ interface ExecutionMapper {
     }
 
     record StepRow(long id, ProductionStage stage, String targetKey, int inputGeneration, StepStatus status,
-            int attempts, boolean retryDue) {}
+            int attempts, boolean retryDue, boolean held) {}
 
     String REQUEST_COLUMNS = """
             id, channel_id, content_type, pipeline_version, status, content_id, run_id, lease_owner, lease_epoch,
@@ -105,14 +105,17 @@ interface ExecutionMapper {
                        OR ((SELECT COUNT(DISTINCT s.stage) FROM production_step s
                             WHERE s.production_request_id = r.id AND s.status = 'SUCCEEDED'
                               AND s.stage IN ('DISCOVER', 'SELECT', 'RESEARCH', 'SCRIPT', 'SCENES')) = 5
-                           AND EXISTS (SELECT 1 FROM production_step s WHERE s.production_request_id = r.id
-                               AND s.stage IN ('TTS', 'IMAGE') AND s.status <> 'SUCCEEDED')))))
+                           AND #{realMediaReady}
+                           AND EXISTS (SELECT 1 FROM production_media_item p
+                                       WHERE p.production_request_id = r.id AND p.kind = 'PROFILE')))))
               AND r.status IN ('QUEUED', 'RUNNING', 'RECOVERY_REQUIRED')
               AND (r.cancel_requested_at IS NOT NULL OR NOT EXISTS (
                   SELECT 1 FROM production_step h WHERE h.production_request_id = r.id
                     AND h.status = 'RETRY_WAIT' AND h.last_error_code IN
-                        ('MEDIA_PLAN_HOLD', 'MEDIA_CUE_REVIEW_REQUIRED', 'MEDIA_SUBJECT_MOTION_REVIEW_REQUIRED',
-                         'MEDIA_HUMAN_REVIEW_REQUIRED')))
+                        ('MEDIA_PLAN_HOLD', 'MEDIA_CUE_REVIEW_REQUIRED', 'MEDIA_SUBJECT_MOTION_REVIEW_REQUIRED')))
+              AND (r.cancel_requested_at IS NOT NULL OR r.pipeline_version <> 'v2-media-3' OR NOT EXISTS (
+                  SELECT 1 FROM production_step h WHERE h.production_request_id = r.id AND h.status = 'RETRY_WAIT'
+                    AND h.retry_at IS NULL AND h.last_error_code IS NOT NULL))
               AND (r.lease_owner IS NULL OR r.lease_until <= UTC_TIMESTAMP(6))
               AND ((r.cancel_requested_at IS NOT NULL AND r.status <> 'RECOVERY_REQUIRED')
                    OR NOT EXISTS (SELECT 1 FROM production_step s
@@ -178,7 +181,8 @@ interface ExecutionMapper {
     // ------------------------------------------------------------------ steps (fenced)
     @Select("""
             SELECT id, stage, target_key, input_generation, status, attempts,
-                   (retry_at IS NULL OR retry_at <= UTC_TIMESTAMP(6)) AS retry_due
+                   (retry_at IS NULL OR retry_at <= UTC_TIMESTAMP(6)) AS retry_due,
+                   (status = 'RETRY_WAIT' AND retry_at IS NULL AND last_error_code IS NOT NULL) AS held
             FROM production_step WHERE production_request_id = #{requestId}
             ORDER BY id
             """)

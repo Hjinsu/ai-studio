@@ -48,6 +48,30 @@ public final class WorkerInstructions {
         return new Instruction(VERSION, CanonicalJson.sha256Hex(text), text);
     }
 
+    /** worker-output-2: SCRIPT is reviewed as {@code script-verdict-1} and SCENES follow {@code scenes-plan-2}. */
+    public static final String ATTEMPT_OUTPUT_SCHEMA = "worker-output-2";
+    static final String ATTEMPT_VERSION = "worker-instructions-11";
+
+    /** Freezes the instructions of a v2-media-3 request. */
+    public static com.aistudio.production.contract.FrozenPrompts freezeAttempts(RealMediaProfile profile) {
+        var base = freeze(profile);
+        java.util.Map<ProductionStage, com.aistudio.production.contract.FrozenPrompts.Prompt> worker =
+                new java.util.EnumMap<>(ProductionStage.class);
+        base.worker().forEach((stage, prompt) -> {
+            String extra = switch (stage) {
+                case SCRIPT -> read("attempt-script.md");
+                case SCENES -> read("attempt-scenes.md") + "\n" + WorkerOutputContract.describeSpecScenes();
+                default -> null;
+            };
+            String text = extra == null ? prompt.text() : prompt.text() + "\n" + extra;
+            worker.put(stage, new com.aistudio.production.contract.FrozenPrompts.Prompt(
+                    extra == null ? prompt.version() : ATTEMPT_VERSION + "+" + prompt.version(),
+                    CanonicalJson.sha256Hex(text), text));
+        });
+        return new com.aistudio.production.contract.FrozenPrompts(base.schema(), ATTEMPT_OUTPUT_SCHEMA, worker,
+                base.narrationStyle(), base.narrationHookStyle());
+    }
+
     /** Freezes the final instruction of every Worker stage and the TTS styles for a request being created. */
     public static com.aistudio.production.contract.FrozenPrompts freeze(RealMediaProfile profile) {
         java.util.Map<ProductionStage, com.aistudio.production.contract.FrozenPrompts.Prompt> worker =
@@ -77,7 +101,8 @@ public final class WorkerInstructions {
         if (frozen.schema() != com.aistudio.production.contract.FrozenPrompts.SCHEMA) {
             return "WORKER_INSTRUCTIONS_UNSUPPORTED";
         }
-        if (!OUTPUT_SCHEMA.equals(frozen.outputSchema())) {
+        if (!OUTPUT_SCHEMA.equals(frozen.outputSchema())
+                && !ATTEMPT_OUTPUT_SCHEMA.equals(frozen.outputSchema())) {
             return "WORKER_OUTPUT_SCHEMA_CHANGED";
         }
         var prompt = frozen.worker().get(stage);

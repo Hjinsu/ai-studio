@@ -77,6 +77,9 @@ public final class ProductionPlanning {
         }
     }
 
+    /** {@code scenes-plan-2}: the reviewed scenes plus the production specification of v2-media-3. */
+    public record SpecScenes(String visualStyle, List<Scene> scenes, DynamicScenePlan dynamicPlan, ProductionSpec spec) {}
+
     public record Finding(Severity severity, String code, String location, List<String> references, String correction) {}
     public record Validation(List<Finding> findings) {
         public Validation {

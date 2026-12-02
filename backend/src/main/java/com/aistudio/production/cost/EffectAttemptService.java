@@ -63,7 +63,12 @@ public class EffectAttemptService {
      * @param requiredRemainingKrw maximum cost of the mandatory later effects (QC included), kept inside the request limit
      */
     public record Call(Target target, String inputSha256, String revisionSha256, String currency, BigDecimal maximum,
-            BigDecimal requiredRemainingKrw) {}
+            BigDecimal requiredRemainingKrw, Long itemId) {
+        public Call(Target target, String inputSha256, String revisionSha256, String currency, BigDecimal maximum,
+                BigDecimal requiredRemainingKrw) {
+            this(target, inputSha256, revisionSha256, currency, maximum, requiredRemainingKrw, null);
+        }
+    }
 
     /** What the provider demonstrably said. Anything that does not prove execution or non-execution is {@link Unknown}. */
     public sealed interface Observation {
@@ -83,6 +88,10 @@ public class EffectAttemptService {
 
         /** Cancelled, failed, expired, unreadable or lost without such a proof. */
         record Unknown(String providerRequestId, String state) implements Observation {}
+
+        /** It ran and delivered files: the proof is kept first, then the files, and only then the result is adopted (§28). */
+        record Produced(String providerRequestId, String state, BigDecimal amount, String proofSha256, String proof,
+                java.util.List<com.aistudio.production.contract.MediaEffectPort.Payload> payloads) implements Observation {}
     }
 
     @FunctionalInterface
@@ -103,6 +112,7 @@ public class EffectAttemptService {
     private final BudgetControlLock control;
     private final LockRetryingTransactions transactions;
     private final AuditService audit;
+    private final AttemptFiles files;
     private final JsonMapper json;
     private final int imageRetries;
     private final int videoRetries;
@@ -110,7 +120,8 @@ public class EffectAttemptService {
     private final boolean documentedRejections;
 
     EffectAttemptService(ProductionCostMapper costs, EffectAttemptMapper mapper, BudgetReservationService budget,
-            BudgetControlLock control, LockRetryingTransactions transactions, AuditService audit, JsonMapper json,
+            BudgetControlLock control, LockRetryingTransactions transactions, AuditService audit, AttemptFiles files,
+            JsonMapper json,
             @Value("${ai-studio.production.attempts.image-quality-retries:2}") int imageRetries,
             @Value("${ai-studio.production.attempts.video-quality-retries:1}") int videoRetries,
             @Value("${ai-studio.production.attempts.unexecuted-retries:1}") int unexecutedRetries,
@@ -125,6 +136,7 @@ public class EffectAttemptService {
         this.control = control;
         this.transactions = transactions;
         this.audit = audit;
+        this.files = files;
         this.json = json;
         this.imageRetries = imageRetries;
         this.videoRetries = videoRetries;
@@ -384,6 +396,13 @@ public class EffectAttemptService {
                             amount(done.amount(), operation), done.resultRef(), done.resultSha256(), done.proof()));
                     yield true;
                 }
+                case Observation.Produced produced -> {
+                    requireProviderId(produced.providerRequestId());
+                    requireHash(produced.proofSha256(), "proofSha256");
+                    note(attempt, produced.providerRequestId(), produced.state());
+                    files.prove(attempt, operation, produced);
+                    yield attempt.evidenceHash() != null;
+                }
                 case Observation.ExecutedFailed failed -> {
                     requireProviderId(failed.providerRequestId());
                     note(attempt, failed.providerRequestId(), failed.state());
@@ -407,6 +426,9 @@ public class EffectAttemptService {
                 }
             };
         });
+        if (!proved && observation instanceof Observation.Produced produced) {
+            return recoverFiles(owner, operationId, produced.payloads());
+        }
         if (!proved) {
             return new Result(observation instanceof Observation.Accepted ? Status.WAITING : Status.RECOVERY_REQUIRED,
                     operationId, null);
@@ -414,22 +436,71 @@ public class EffectAttemptService {
         return settle(owner, operationId);
     }
 
+    /** Whether the provider's execution is already proved for this media operation, with or without its files. */
+    public boolean produced(StepOwner owner, long operationId) {
+        requireAttempt(owner, operationId);
+        return files.proved(operationId);
+    }
+
+    /**
+     * Adopts the files of a proved execution: stage, publish, then evidence and settlement. Nothing here calls the
+     * provider. A failure that may pass leaves the proof for later until the deadline fixed when it was stored; after
+     * it, after a cancel or for an unusable bundle the effect settles as executed but failed with the proved amount.
+     *
+     * @param payloads freshly delivered files, or null to use only what is already staged
+     */
+    public Result recoverFiles(StepOwner owner, long operationId,
+            java.util.List<com.aistudio.production.contract.MediaEffectPort.Payload> payloads) {
+        requireAttempt(owner, operationId);
+        var outcome = files.adopt(owner, operationId, payloads);
+        if (outcome == AttemptFiles.State.PENDING) {
+            return new Result(Status.RECOVERY_REQUIRED, operationId, null);
+        }
+        boolean adopted = transactions.execute(() -> {
+            control.shared();
+            Request request = requireRequest(owner);
+            Attempt attempt = requireAttempt(owner, operationId);
+            if (attempt.evidenceHash() != null) {
+                return true;
+            }
+            var proof = files.proof(attempt);
+            boolean failed = outcome == AttemptFiles.State.FAILED || request.cancelled();
+            String result = files.close(owner, attempt, failed);
+            if (result == null && !failed) {
+                return false; // the staged set changed meanwhile
+            }
+            Operation operation = costs.operation(operationId);
+            prove(attempt, operation, Basis.PROVIDER_RESULT, proof.proofSha256(), new Evidence(
+                    failed ? Outcome.EXECUTED_FAILED : Outcome.RESULT_ADOPTED, proof.providerRequestId(),
+                    operation.originalCurrency(), new BigDecimal(proof.amount()),
+                    failed ? null : "media:" + files.item(operationId), failed ? null : result, proof.proof()));
+            return true;
+        });
+        return adopted ? settle(owner, operationId) : new Result(Status.RECOVERY_REQUIRED, operationId, null);
+    }
+
     /** Applies a settled receipt in the caller's fenced use; required before any further effect of the request. */
     public void apply(StepOwner owner, long operationId) {
+        if (!requireAttempt(owner, operationId).applied()) {
+            files.verify(operationId);
+        }
         transactions.run(() -> {
             control.shared();
-            requireRequest(owner);
+            Request request = requireRequest(owner);
             requireStep(owner);
             Attempt attempt = requireAttempt(owner, operationId);
             if (!"SETTLED".equals(attempt.status()) || attempt.reservationOpen()) {
                 throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The attempt is not settled.");
+            }
+            if (!attempt.applied()) {
+                files.applied(owner, attempt, request.cancelled());
             }
             costs.apply(operationId);
         });
     }
 
     /** An applied, adopted result. */
-    public record Adopted(long operationId, String inputSha256, String resultRef, String resultSha256) {}
+    public record Adopted(long operationId, String inputSha256, String resultRef, String resultSha256, Long itemId) {}
 
     public Adopted adopted(StepOwner owner, long operationId) {
         return adopted(requireAttempt(owner, operationId));
@@ -447,7 +518,8 @@ public class EffectAttemptService {
         }
         Evidence evidence = json.readValue(costs.operation(attempt.id()).evidenceJson(),
                 ProductionCostService.EvidenceRecord.class).evidence();
-        return new Adopted(attempt.id(), attempt.inputSha256(), evidence.resultRef(), evidence.resultHash());
+        return new Adopted(attempt.id(), attempt.inputSha256(), evidence.resultRef(), evidence.resultHash(),
+                files.item(attempt.id()));
     }
 
     public boolean dispatched(StepOwner owner, long operationId) {
@@ -506,7 +578,11 @@ public class EffectAttemptService {
         mapper.reserve(request.id(), step.id(), key, hash, reservation, target.key(), target.generation(),
                 target.retry(), call.inputSha256(), authorization == null ? null : authorization.id(),
                 mapper.policyGeneration());
-        return attempt(owner, target);
+        Attempt reserved = attempt(owner, target);
+        if (call.itemId() != null) {
+            files.bind(owner, call.itemId(), reserved);
+        }
+        return reserved;
     }
 
     /** @return null when this caller, and only this caller, may send */

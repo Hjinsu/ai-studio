@@ -31,6 +31,16 @@ interface MediaCostMapper {
             """)
     Item lock(long requestId, long stepId, long itemId);
 
+    @Select("""
+            SELECT i.id, i.target_key, i.generation, i.kind, i.input_json, i.input_sha256, i.state,
+                   i.lease_epoch, i.attempt_no, i.operation_id, i.execution_proof_json, i.execution_proof_sha256,
+                   COALESCE(i.recovery_deadline_at <= UTC_TIMESTAMP(6), FALSE) AS expired,
+                   r.content_id, r.run_id, r.channel_id
+            FROM production_media_item i JOIN production_request r ON r.id = i.production_request_id
+            WHERE i.id = #{id} AND i.kind IN ('IMAGE', 'TTS')
+            """)
+    Item read(long id);
+
     @Select("SELECT id FROM production_media_item WHERE operation_id = #{id}")
     Long byOperation(long id);
 

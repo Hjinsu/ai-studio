@@ -13,7 +13,9 @@ public record RealMediaProfile(int version, long channelConfigId, String languag
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
         String contentStrategySha256,
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        FrozenPrompts prompts, SupplierMode supplierMode) {
+        FrozenPrompts prompts, SupplierMode supplierMode,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        List<ProductionSpec.Reference> references) {
     public static final String PIPELINE = "v2-media-2";
     /** V2-05B: approved script first, effects through attempts (ADR-093). Off by default. */
     public static final String ATTEMPT_PIPELINE = "v2-media-3";
@@ -24,6 +26,19 @@ public record RealMediaProfile(int version, long channelConfigId, String languag
             ProductionStage.RESEARCH, ProductionStage.SCRIPT, ProductionStage.SCENES, ProductionStage.TTS,
             ProductionStage.IMAGE, ProductionStage.SUBTITLE, ProductionStage.RENDER, ProductionStage.METADATA,
             ProductionStage.QC);
+
+    public RealMediaProfile(int version, long channelConfigId, String language, String voiceId, String audioStyle,
+            boolean subtitlesEnabled, String priceVersion, ExecutionMode executionMode, List<String> approvedSkus,
+            ChannelMediaOptions.CreativeProfile creativeProfile, String contentStrategy, String contentStrategySha256,
+            FrozenPrompts prompts, SupplierMode supplierMode) {
+        this(version, channelConfigId, language, voiceId, audioStyle, subtitlesEnabled, priceVersion, executionMode,
+                approvedSkus, creativeProfile, contentStrategy, contentStrategySha256, prompts, supplierMode, null);
+    }
+
+    /** Pipelines whose planning stages run through the user-run Worker exchange. */
+    public static boolean workerPipeline(String pipeline) {
+        return PIPELINE.equals(pipeline) || ATTEMPT_PIPELINE.equals(pipeline);
+    }
 
     public RealMediaProfile {
         approvedSkus = List.copyOf(approvedSkus);
@@ -64,7 +79,14 @@ public record RealMediaProfile(int version, long channelConfigId, String languag
     public RealMediaProfile withPrompts(FrozenPrompts frozen) {
         return new RealMediaProfile(version, channelConfigId, language, voiceId, audioStyle, subtitlesEnabled,
                 priceVersion, executionMode, approvedSkus, creativeProfile, contentStrategy, contentStrategySha256,
-                java.util.Objects.requireNonNull(frozen), supplierMode);
+                java.util.Objects.requireNonNull(frozen), supplierMode, references);
+    }
+
+    /** Same profile with the approved character references frozen into it (v2-media-3). */
+    public RealMediaProfile withReferences(List<ProductionSpec.Reference> frozen) {
+        return new RealMediaProfile(version, channelConfigId, language, voiceId, audioStyle, subtitlesEnabled,
+                priceVersion, executionMode, approvedSkus, creativeProfile, contentStrategy, contentStrategySha256,
+                prompts, supplierMode, List.copyOf(frozen));
     }
 
     public static List<ProductionStage> order(String pipeline) {
