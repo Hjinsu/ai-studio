@@ -15,6 +15,15 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05B-DESIGN · PROPOSED · Codex 3차 리뷰 대응 (2026-12-02 KST)
+
+- **기준·리뷰**: 설계 `62cb388`, Codex 3차 리뷰 `3ffa97d`(CHANGES REQUIRED, R3-01~05). 리뷰 브랜치 미병합, 원문 미수정.
+- **변경 파일**: [설계](docs/v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md) §24-1·§24-2·§25-5·§26-0·§27-4와 참조 절, DECISIONS.md, TASKS.md, STATE.md, [3차 대응 보고서](docs/reviews/V2-05B_CLAUDE_REVIEW_RESPONSE_3.md)(신규)
+- **실행한 검증**: 제품과 연결되지 않은 일회성 fixture(프레임 산술, 시도 승인·UNKNOWN 상태 탐색, 잠금 모델, 롤백 모델, 각각 음성 대조군 포함), 문서 링크·ADR·비밀정보 검사
+- **미실행**: 제품 테스트·CI·MariaDB 동시성 시험·이전 앱 빌드 회귀·유료 호출·migration·운영 DB·Drive·NOVA
+- **확인한 기존 제품 동작(미변경)**: fal·Gemini 어댑터의 비 2xx 응답 최대액 정산, `reconcile`의 자유 텍스트 미실행 근거 허용
+- **다음**: Codex 4차 재검토(`62cb388..HEAD`) → 사용자 결정 → 단계 A. 승인 전 구현하지 않는다.
+
 ### V2-05B-DESIGN · PROPOSED · Codex 2차 리뷰 대응 (2026-12-02 KST)
 
 - **기준·리뷰**: 설계 `46adef1`, Codex 2차 리뷰 `72a88db`(CHANGES REQUIRED, R2-01~06). 리뷰 브랜치는 병합하지 않았고 원문도 수정하지 않았다.
