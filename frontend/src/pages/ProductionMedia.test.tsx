@@ -105,6 +105,29 @@ describe('Production media preview (V2-04)', () => {
     expect(within(section).getByRole('list', { name: '장면 미디어' })).toBeInTheDocument()
   })
 
+  it('shows adopted images and clips first and keeps rejected results as history (v2-media-3)', async () => {
+    const tagged = (id: string, role: string, type: string, target: string, adoption: string) =>
+      ({ ...asset(id, 'IMAGE', role, type, '1000'), target, adoption })
+    api(detail('SUCCEEDED'), { mode: 'FAKE', qc: { status: 'SUCCEEDED' }, assets: [
+      tagged('101', 'NORMALIZED_IMAGE', 'image/png', 'image:A@1.1', 'NOT_ADOPTED'),
+      tagged('102', 'NORMALIZED_IMAGE', 'image/png', 'image:A@1.2', 'ADOPTED'),
+      tagged('103', 'NORMALIZED_VIDEO', 'video/mp4', 'video:A@1.1', 'ADOPTED'),
+      ...finalAssets.slice(5).map((a) => ({ ...a, target: 'video', adoption: 'ADOPTED' })),
+    ] })
+    renderApp('/production/42')
+    const section = await screen.findByRole('region', { name: '영상·미디어' })
+    const scenes = within(section).getByRole('list', { name: '장면 미디어' })
+    expect(within(scenes).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(scenes).getByRole('img', { name: '장면 1 이미지' })).toHaveAttribute('src', `${BASE}/media/102`)
+    expect(within(scenes).getByLabelText('장면 1 클립')).toHaveAttribute('src', `${BASE}/media/103`)
+    await userEvent.setup().click(within(section).getByText('결과 1개 보기'))
+    const history = within(section).getByRole('list', { name: '채택하지 않은 결과' })
+    expect(history).toHaveTextContent('장면 이미지 · image:A@1.1')
+    expect(within(history).getByRole('img')).toHaveAttribute('src', `${BASE}/media/101`)
+    expect(section.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_CONTAINED_BY).toBeTruthy()
+    expect(within(section).getByLabelText('최종 영상 미리보기').compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('shows an empty state for requests without media and keeps the generic FAKE notice', async () => {
     api(detail('SUCCEEDED'), { mode: 'FAKE', qc: { status: 'SUCCEEDED' }, assets: [] })
     renderApp('/production/42')

@@ -23,13 +23,16 @@ import tools.jackson.databind.json.JsonMapper;
 class FakeAttemptConfiguration {
     @Bean
     AttemptStageWork fakeAttemptStageWork(EffectAttemptService attempts, ScriptApprovalService scripts, AttemptPlans plans,
-            StageSupport support, JsonMapper json, ProductionHolds holds, AttemptMedia media) {
+            StageSupport support, JsonMapper json, ProductionHolds holds, AttemptMedia media,
+            CharacterReferences references) {
         return new AttemptMediaWork(attempts, scripts, requestId -> {
             if (plans.profile(requestId).supplierMode() != RealMediaProfile.SupplierMode.FAKE) {
                 throw MediaFailure.blocked("MEDIA_SUPPLIER_MODE_MISMATCH", "The request was not created for fake suppliers");
             }
-            return plans.load(requestId);
-        }, new FakeAttemptSuppliers(support, json), new AttemptMediaWork.Prices(new BigDecimal("100"),
+            var plan = plans.load(requestId);
+            plan.catalog().stream().filter(reference -> reference.approved()).forEach(references::read); // before any call
+            return plan;
+        }, new FakeAttemptSuppliers(support, json, references), new AttemptMediaWork.Prices(new BigDecimal("100"),
                 new BigDecimal("60"), new BigDecimal("20"), new BigDecimal("10")), holds, media);
     }
 }

@@ -106,8 +106,12 @@ export function MediaSection({ request }: { request: ProductionRequestDetail }) 
   const srt = of('SRT')[0]
   const report = of('QC_REPORT')[0]
   const manifest = of('MANIFEST')[0]
-  const images = of('NORMALIZED_IMAGE')
-  const narration = of('PCM_AUDIO')
+  const used = (asset: ProductionMediaAsset) => asset.adoption !== 'NOT_ADOPTED'
+  const images = of('NORMALIZED_IMAGE').filter(used)
+  const clips = of('NORMALIZED_VIDEO').filter(used)
+  const narration = of('PCM_AUDIO').filter(used)
+  const pending = [...images, ...clips].some((asset) => asset.adoption === 'PENDING')
+  const rejected = assets.filter((asset) => !used(asset))
   const qcStatus = media.data.qc.status
   if (assets.length === 0) {
     return (
@@ -170,7 +174,10 @@ export function MediaSection({ request }: { request: ProductionRequestDetail }) 
         )}
       </Card>
       {(images.length > 0 || narration.length > 0) && (
-        <Card title="장면 이미지·낭독" description={`장면 ${Math.max(images.length, narration.length)}개 · 정규화된 1080×1920 이미지와 48 kHz 낭독`}>
+        <Card
+          title="장면 이미지·낭독"
+          description={`장면 ${Math.max(images.length, narration.length)}개 · 정규화된 1080×1920 이미지와 48 kHz 낭독${pending ? ' · 영상에 쓸 결과를 아직 확정하지 않았습니다' : ''}`}
+        >
           <ol aria-label="장면 미디어" className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
             {Array.from({ length: Math.max(images.length, narration.length) }, (_, index) => (
               <li key={index} className="grid min-w-0 content-start gap-2">
@@ -188,6 +195,10 @@ export function MediaSection({ request }: { request: ProductionRequestDetail }) 
                     <span className="sr-only">이미지 없음</span>
                   </div>
                 )}
+                {clips[index] && (
+                  <video aria-label={`장면 ${index + 1} 클립`} className="aspect-[9/16] w-full rounded-md border border-line bg-black"
+                    controls playsInline preload="none" src={mediaUrl(request.id, clips[index].id)} />
+                )}
                 {narration[index] && (
                   <audio aria-label={`장면 ${index + 1} 낭독`} className="w-full" controls preload="none"
                     src={mediaUrl(request.id, narration[index].id)} />
@@ -198,6 +209,32 @@ export function MediaSection({ request }: { request: ProductionRequestDetail }) 
         </Card>
       )}
       {srt && <SubtitleCard requestId={request.id} srt={srt} />}
+      {rejected.length > 0 && (
+        <Card title="채택하지 않은 결과" description="품질 탈락이나 교체로 최종 영상에 쓰지 않았습니다. 이력으로만 보관합니다.">
+          <details className="text-sm">
+            <summary className="cursor-pointer font-medium">결과 {rejected.length}개 보기</summary>
+            <ul aria-label="채택하지 않은 결과" className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+              {rejected.map((asset) => (
+                <li key={asset.id} className="grid min-w-0 content-start gap-2">
+                  <p className="flex flex-wrap items-center gap-1.5">
+                    <StatusBadge tone="danger">미채택</StatusBadge>
+                    <span className="min-w-0 break-all">{ROLE[asset.role]} · {asset.target}</span>
+                  </p>
+                  {asset.role === 'NORMALIZED_IMAGE' ? (
+                    <img alt={`미채택 이미지 ${asset.target}`} loading="lazy" src={mediaUrl(request.id, asset.id)}
+                      className="aspect-[9/16] w-full rounded-md border border-line bg-subtle object-cover opacity-60" />
+                  ) : asset.role === 'NORMALIZED_VIDEO' ? (
+                    <video aria-label={`미채택 클립 ${asset.target}`} controls playsInline preload="none" src={mediaUrl(request.id, asset.id)}
+                      className="aspect-[9/16] w-full rounded-md border border-line bg-black opacity-60" />
+                  ) : (
+                    <audio aria-label={`미채택 낭독 ${asset.target}`} className="w-full" controls preload="none" src={mediaUrl(request.id, asset.id)} />
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        </Card>
+      )}
     </section>
   )
 }

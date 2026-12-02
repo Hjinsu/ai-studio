@@ -25,10 +25,13 @@ import com.aistudio.production.contract.DynamicScenePlan.SoundEvent;
 import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.contract.ProductionDiscovery;
 import com.aistudio.production.contract.ProductionPlanning;
+import com.aistudio.production.contract.ProductionSpec;
+import com.aistudio.production.contract.ProductionSpec.View;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.contract.WorkerDiscoveryRequest;
 import com.aistudio.production.contract.WorkerExchange;
 import com.aistudio.production.discovery.DiscoveryFixtures;
+import com.aistudio.production.script.ScriptVerdict;
 import com.aistudio.production.worker.WorkerEnvelopes;
 
 import tools.jackson.databind.JsonNode;
@@ -90,21 +93,85 @@ class E2eWorkerAuthorTool {
                 id.path("epoch").asLong(), id.path("inputSha256").asString(),
                 id.path("selectionSha256").isNull() ? null : id.path("selectionSha256").asString());
         String input = request.path("input").asString();
+        String instructions = request.path("instructions").asString();
         Object body = switch (identity.stage()) {
             case DISCOVER -> discover(JSON.readValue(input, WorkerDiscoveryRequest.class));
             case RESEARCH -> research(JSON.readValue(input, ProductionPlanning.ResearchInput.class));
             case SCRIPT -> script(JSON.readValue(input, ProductionPlanning.ScriptInput.class));
-            case SCENES -> scenes(JSON.readValue(input, ProductionPlanning.ScenesInput.class));
+            case SCENES -> {
+                var planned = JSON.readValue(input, ProductionPlanning.ScenesInput.class);
+                yield instructions.contains("scenes-plan-2") ? specScenes(planned, scenes(planned), instructions)
+                        : scenes(planned);
+            }
             default -> throw new IllegalArgumentException(identity.stage().name());
         };
         String payload = PlanningJson.encode(body).json();
+        String review = payload;
+        if (identity.stage() == ProductionStage.SCRIPT && instructions.contains(ScriptVerdict.POLICY)) {
+            review = PlanningJson.encode(verdict(JSON.readValue(input, ProductionPlanning.ScriptInput.class),
+                    CanonicalJson.sha256Hex(payload))).json();
+        }
         Files.createDirectories(root.resolve("draftScript"));
         Files.createDirectories(root.resolve("resultScript"));
         String name = requestFile.getFileName().toString();
         Files.writeString(root.resolve("draftScript").resolve(name), WorkerEnvelopes.writeDraft(identity, payload, JSON));
         Files.writeString(root.resolve("resultScript").resolve(name),
-                WorkerEnvelopes.writeReview(identity, CanonicalJson.sha256Hex(payload), payload, JSON));
+                WorkerEnvelopes.writeReview(identity, CanonicalJson.sha256Hex(payload), review, JSON));
         System.out.println("answered " + identity.stage() + " " + name);
+    }
+
+    /** v2-media-3: the reviewer's verdict; {@code AI_STUDIO_E2E_VERDICT=UNCERTAIN} leaves the decision to a person. */
+    private static ScriptVerdict verdict(ProductionPlanning.ScriptInput input, String scriptHash) {
+        var word = ScriptVerdict.Word.valueOf(System.getenv().getOrDefault("AI_STUDIO_E2E_VERDICT", "PASS"));
+        boolean pass = word == ScriptVerdict.Word.PASS;
+        var scores = new java.util.HashMap<>(ScriptVerdict.MAXIMUM);
+        if (!pass) {
+            scores.put("facts", 5);
+        }
+        return new ScriptVerdict(word, scores.values().stream().mapToInt(i -> i).sum(), scores, List.of(),
+                pass ? List.of() : List.of("A person should read the ending."), ScriptVerdict.REVIEWER,
+                ScriptVerdict.POLICY, scriptHash, input.researchRef().bodyHash());
+    }
+
+    /** v2-media-3: one or two shots per segment; every shot shows the first listed character, its view by composition. */
+    private static ProductionPlanning.SpecScenes specScenes(ProductionPlanning.ScenesInput input,
+            ProductionPlanning.Scenes plan, String instructions) {
+        var listed = java.util.regex.Pattern.compile("(?m)^- (\\S+) / (\\S+) / (\\S+)$").matcher(instructions).results()
+                .toList();
+        String id = listed.isEmpty() ? null : listed.getFirst().group(1);
+        var views = listed.stream().filter(m -> m.group(1).equals(id)).map(m -> View.valueOf(m.group(3)))
+                .filter(view -> view != View.MULTI_VIEW).toList();
+        Map<String, ProductionPlanning.Segment> segments = new LinkedHashMap<>();
+        input.script().segments().forEach(segment -> segments.put(segment.id(), segment));
+        List<ProductionSpec.Scene> scenes = new ArrayList<>();
+        int count = 0;
+        for (var scene : plan.scenes()) {
+            List<ProductionSpec.Shot> shots = new ArrayList<>();
+            for (String segment : scene.segmentIds()) {
+                int parts = scene.segmentIds().size() == 1 && segments.get(segment).narration().length() > 120 ? 2 : 1;
+                for (int part = 0; part < parts; part++) {
+                    List<ProductionSpec.Character> characters = List.of();
+                    String action = "the subject moves";
+                    if (!views.isEmpty()) {
+                        View view = views.get(count % views.size());
+                        characters = List.of(new ProductionSpec.Character(id, listed.getFirst().group(2), view, "stands",
+                                "moves through the scene"));
+                        action = id + " moves through the scene, seen from " + view;
+                    }
+                    shots.add(new ProductionSpec.Shot(scene.id() + "." + segment + (part == 0 ? "" : "b"), List.of(segment),
+                            "a quiet stage for the explanation", action, characters,
+                            List.of("logo not in the reference", "text", "mouth", "nose", "changed outfit"),
+                            count == 0 ? 9 : 0));
+                    count++;
+                }
+            }
+            scenes.add(new ProductionSpec.Scene(scene.id(), "explain", scene.segmentIds(), shots));
+        }
+        List<DynamicScenePlan.Scene> intents = plan.scenes().stream().map(scene -> new DynamicScenePlan.Scene(scene.id(),
+                scene.segmentIds(), scene.estimatedDurationMs(), Media.IMAGE_TO_VIDEO, List.of(), scene.order() == 1,
+                Priority.NORMAL, List.of())).toList();
+        return new ProductionPlanning.SpecScenes(plan.visualStyle(), plan.scenes(), new DynamicScenePlan(1, intents),
+                new ProductionSpec(input.scriptRef().bodyHash(), "calm", scenes, List.of(), List.of(), null, List.of()));
     }
 
     /** The English fixture script, tagged with the snapshot language (for example en-US) as the Worker writes it. */

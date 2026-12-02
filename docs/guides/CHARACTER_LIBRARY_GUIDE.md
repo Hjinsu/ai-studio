@@ -1,10 +1,21 @@
-# 캐릭터 라이브러리 등록·이전 가이드 (PROPOSED)
+# 캐릭터 라이브러리 등록·이전 가이드
 
-2026-12-02 KST · 작성 Claude Code · 상태 **PROPOSED**
+2026-12-02 KST · 작성 Claude Code · §0은 구현 기준, 나머지 절은 이전 제안(PROPOSED)
 
-- 이 가이드는 [V2-05B 설계 §9](../v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md#9-nova-v10-공식-캐릭터)의 운영 절차다.
-- **앱의 캐릭터 라이브러리 기능은 아직 구현되지 않았다.** 설계가 승인되고 구현되기 전까지 아래 폴더를 만들어 두어도 앱은 읽지 않는다.
-- 이 작업에서는 운영 폴더 생성·파일 복사·등록을 하지 않았다. 원본 파일은 사용자 폴더에 그대로 있다.
+## 0. 구현된 등록 방법 (v2-media-3)
+
+- 설정은 `ai-studio.production.media.character-reference-root` 하나다. 이 폴더의 `references.json`만 읽는다(아래 §4의 `characters.json`은 읽지 않는다). 설정이 없으면 어떤 샷에도 캐릭터를 쓸 수 없다.
+- NOVA 1.0의 기본 세트는 [nova-1.0-references.json](nova-1.0-references.json)이다. 이 파일을 `references.json`으로 복사하고, 사용자의 원본 6개를 바이트 그대로 `nova/1.0/`에 둔다.
+  - 파일명: `reference.png`, `front.png`, `front_three_quarter.png`, `side.png`, `back_three_quarter.png`, `back.png`
+  - §3 표의 하이픈 이름(`front_three-quarter.png` 등)은 밑줄 이름으로 바꾼다. 내용은 바꾸지 않는다.
+- 요청을 만들 때 모든 파일의 SHA-256을 확인하고 경로·해시·버전·방향을 요청에 고정한다. 파일이 없거나 다르면 요청을 거부한다(`PREREQUISITE_NOT_MET`, 파일명은 앱 로그).
+- Worker의 SCENES 지시문에 고정된 참조 목록이 들어간다. 샷은 구도에 맞는 방향을 고르고, 같은 파일이 이미지와 영상 단계에 모두 전달된다.
+- 프롬프트에 NOVA(노바)나 등록된 캐릭터를 쓰면서 그 샷의 `characters`에 없으면 명세를 차단한다(`SPEC_REFERENCE_MISSING`).
+- 요청 상세의 "제작 명세·캐릭터 참조"에서 고정된 파일과 샷별 사용 파일을 확인한다. 이미지·클립의 계보(`lineage_json`)에도 같은 값이 남는다.
+
+## 0.1 이전 제안
+
+- 아래 절은 [V2-05B 설계 §9](../v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md#9-nova-v10-공식-캐릭터)의 운영 절차 제안이다. §0과 다르면 §0을 따른다.
 - 형식은 [음원 라이브러리 가이드](AUDIO_LIBRARY_GUIDE.md)와 같은 원칙을 따른다: Git 밖 보관, 카탈로그, SHA-256, 권리 증빙.
 
 ## 1. 원칙

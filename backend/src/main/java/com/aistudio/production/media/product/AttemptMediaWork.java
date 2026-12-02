@@ -20,6 +20,7 @@ import com.aistudio.production.contract.ProductionPlanning.Script;
 import com.aistudio.production.contract.ProductionPlanning.Segment;
 import com.aistudio.production.contract.ProductionSpec;
 import com.aistudio.production.contract.ProductionSpec.Reference;
+import com.aistudio.production.contract.ProductionSpec.Reference;
 import com.aistudio.production.contract.ProductionSpec.Shot;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.cost.EffectAttemptService;
@@ -65,9 +66,9 @@ public final class AttemptMediaWork implements AttemptStageWork {
 
         Observation narrate(Job job, Script script, String scriptHash);
 
-        Observation image(Job job, Shot shot, List<String> referenceSha256);
+        Observation image(Job job, Shot shot, List<Reference> references);
 
-        Observation clip(Job job, Shot shot, byte[] startImage, int seconds);
+        Observation clip(Job job, Shot shot, byte[] startImage, int seconds, List<Reference> references);
 
         /** The adopted answer is the result reference: PASS, REJECT or UNCERTAIN. */
         Observation review(long operationId, String subject, String resultSha256);
@@ -198,13 +199,15 @@ public final class AttemptMediaWork implements AttemptStageWork {
             Shot shot = plan.spec().shots().stream().filter(s -> s.id().equals(planned.id())).findFirst().orElseThrow();
             BigDecimal clipPrice = prices.clipPerSecond().multiply(BigDecimal.valueOf(planned.bucketSeconds()));
             after = after.subtract(shotCost(planned.bucketSeconds()));
+            List<Reference> references = ProductionSpec.referenceFiles(shot, plan.catalog());
             Adopted image = reviewed(context, plan, "image:" + shot.id(), ProductionSpec.imageInput(shot, plan.catalog()),
                     prices.image(), after.add(clipPrice).add(prices.review()),
-                    job -> providers.image(job, shot, ProductionSpec.references(shot, plan.catalog())), result -> { });
+                    job -> providers.image(job, shot, references), result -> { });
             Adopted clip = reviewed(context, plan, "video:" + shot.id(),
-                    ProductionSpec.videoInput(shot, image.resultSha256(), planned.bucketSeconds()), clipPrice, after,
+                    ProductionSpec.videoInput(shot, image.resultSha256(), planned.bucketSeconds(), plan.catalog()),
+                    clipPrice, after,
                     job -> providers.clip(job, shot, media.read(context, ProductionStage.IMAGE, image,
-                            Role.NORMALIZED_IMAGE), planned.bucketSeconds()),
+                            Role.NORMALIZED_IMAGE), planned.bucketSeconds(), references),
                     result -> ShotTimeline.requireClip(planned, media.frames(context, result), 0));
             rendered.add(new AttemptRender.Shot(planned.id(), planned.sceneId(), planned.startFrame(), planned.frames(),
                     planned.overlapBefore(), planned.overlapAfter(), planned.need(), image.target(),

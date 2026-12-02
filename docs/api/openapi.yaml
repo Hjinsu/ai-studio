@@ -1712,6 +1712,11 @@ components:
               contentType: { type: string }
               byteLength: { type: string, pattern: '^[1-9][0-9]*$' }
               sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+              target: { type: string, description: Media item the file belongs to }
+              adoption:
+                type: string
+                enum: [ADOPTED, PENDING, NOT_ADOPTED]
+                description: NOT_ADOPTED results were replaced or rejected and are kept as history.
 
     ProductionHold:
       type: object
@@ -1801,6 +1806,49 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PlanningResult'
+        references:
+          type: array
+          description: Character reference files frozen into the request (v2-media-3)
+          items:
+            $ref: '#/components/schemas/CharacterReference'
+        shots:
+          type: array
+          description: Shots of the adopted production specification (v2-media-3)
+          items:
+            $ref: '#/components/schemas/PlannedShot'
+
+    CharacterReference:
+      type: object
+      required: [characterId, version, view, file, sha256, approved]
+      properties:
+        characterId: { type: string }
+        version: { type: string }
+        view: { type: string, enum: [MULTI_VIEW, FRONT, FRONT_THREE_QUARTER, SIDE, BACK_THREE_QUARTER, BACK] }
+        file: { type: [string, 'null'], description: Path relative to the character reference library }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        approved: { type: boolean }
+
+    PlannedShot:
+      type: object
+      required: [id, sceneId, segmentIds, imagePrompt, videoPrompt, mustNot, characters]
+      properties:
+        id: { type: string }
+        sceneId: { type: string }
+        segmentIds: { type: array, items: { type: string } }
+        imagePrompt: { type: string }
+        videoPrompt: { type: string }
+        mustNot: { type: array, items: { type: string } }
+        characters:
+          type: array
+          items:
+            type: object
+            required: [characterId, version, view, pose, action]
+            properties:
+              characterId: { type: string }
+              version: { type: string }
+              view: { type: string, enum: [MULTI_VIEW, FRONT, FRONT_THREE_QUARTER, SIDE, BACK_THREE_QUARTER, BACK] }
+              pose: { type: [string, 'null'] }
+              action: { type: [string, 'null'] }
 
     PlanningResult:
       type: object

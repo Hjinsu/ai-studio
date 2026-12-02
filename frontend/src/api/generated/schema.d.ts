@@ -967,6 +967,13 @@ export interface components {
                 contentType: string;
                 byteLength: string;
                 sha256: string;
+                /** @description Media item the file belongs to */
+                target?: string;
+                /**
+                 * @description NOT_ADOPTED results were replaced or rejected and are kept as history.
+                 * @enum {string}
+                 */
+                adoption?: "ADOPTED" | "PENDING" | "NOT_ADOPTED";
             }[];
         };
         ProductionHold: {
@@ -1022,6 +1029,36 @@ export interface components {
             /** @enum {string} */
             executionMode: "FAKE" | "USER_FILE_WORKER";
             results: components["schemas"]["PlanningResult"][];
+            /** @description Character reference files frozen into the request (v2-media-3) */
+            references?: components["schemas"]["CharacterReference"][];
+            /** @description Shots of the adopted production specification (v2-media-3) */
+            shots?: components["schemas"]["PlannedShot"][];
+        };
+        CharacterReference: {
+            characterId: string;
+            version: string;
+            /** @enum {string} */
+            view: "MULTI_VIEW" | "FRONT" | "FRONT_THREE_QUARTER" | "SIDE" | "BACK_THREE_QUARTER" | "BACK";
+            /** @description Path relative to the character reference library */
+            file: string | null;
+            sha256: string;
+            approved: boolean;
+        };
+        PlannedShot: {
+            id: string;
+            sceneId: string;
+            segmentIds: string[];
+            imagePrompt: string;
+            videoPrompt: string;
+            mustNot: string[];
+            characters: {
+                characterId: string;
+                version: string;
+                /** @enum {string} */
+                view: "MULTI_VIEW" | "FRONT" | "FRONT_THREE_QUARTER" | "SIDE" | "BACK_THREE_QUARTER" | "BACK";
+                pose: string | null;
+                action: string | null;
+            }[];
         };
         PlanningResult: {
             /** @description Provider Operation ID for provider-backed results. */

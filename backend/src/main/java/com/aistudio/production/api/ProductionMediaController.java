@@ -34,7 +34,8 @@ import com.aistudio.shared.api.ErrorCode;
 class ProductionMediaController {
     private static final Logger log = LoggerFactory.getLogger(ProductionMediaController.class);
 
-    record Asset(String id, ProductionStage stage, String role, String contentType, String byteLength, String sha256) {}
+    record Asset(String id, ProductionStage stage, String role, String contentType, String byteLength, String sha256,
+            String target, String adoption) {}
     record Qc(String status) {}
     record Media(String mode, Qc qc, List<Asset> assets) {}
 
@@ -58,7 +59,8 @@ class ProductionMediaController {
                 request.runId() == null ? List.of() : media.list(request.id()).stream()
                         .filter(asset -> MediaMime.accepts(asset.role(), asset.mimeType()))
                         .map(asset -> new Asset(Long.toString(asset.id()), asset.stage(), asset.role().name(),
-                                asset.mimeType(), Long.toString(asset.byteLength()), asset.sha256()))
+                                asset.mimeType(), Long.toString(asset.byteLength()), asset.sha256(), asset.target(),
+                                asset.adoption()))
                         .toList());
     }
 

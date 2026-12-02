@@ -83,6 +83,7 @@ export const STEP_ERROR: Record<string, string> = {
   SCRIPT_REJECTED: '사용자가 대본을 승인하지 않아 종료했습니다.',
   MEDIA_SPEC_REVIEW_REQUIRED: '제작 명세에 사람의 확인이 필요한 항목이 있습니다.',
   MEDIA_SPEC_BLOCKED: '제작 명세가 검사를 통과하지 못했습니다.',
+  MEDIA_REFERENCE_INTEGRITY: '요청에 고정된 캐릭터 참조 파일이 없거나 바뀌어 중단했습니다.',
   MEDIA_SCRIPT_NOT_APPROVED: '승인된 대본과 현재 제작 입력이 다릅니다.',
   MEDIA_REVIEW_UNCERTAIN: '결과물 검수 판정이 확실하지 않습니다. 결과물을 확인하고 결정해 주세요.',
   MEDIA_EXECUTED_FAILED: '비용이 발생했을 수 있는 실행이 실패했습니다. 다시 실행하면 비용이 추가됩니다.',

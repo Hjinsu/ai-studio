@@ -4,7 +4,9 @@ import java.awt.Color;
 import java.awt.Font;
 import java.awt.GradientPaint;
 import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -21,6 +23,7 @@ import com.aistudio.production.contract.MediaEffectPort.Payload;
 import com.aistudio.production.contract.MediaProcessRunner.Purpose;
 import com.aistudio.production.contract.MediaProcessRunner.Scratch;
 import com.aistudio.production.contract.ProductionPlanning.Script;
+import com.aistudio.production.contract.ProductionSpec.Reference;
 import com.aistudio.production.contract.ProductionSpec.Shot;
 import com.aistudio.production.cost.EffectAttemptService.Observation;
 
@@ -35,15 +38,20 @@ final class FakeAttemptSuppliers implements AttemptMediaWork.Providers {
     private static final int RATE = 24_000;
     private static final int MS_PER_CHARACTER = 62;
     private static final int PAUSE_MS = 400;
+    /** Largest area the motion check still reads as one subject in front of a still background. */
+    private static final int SUBJECT_WIDTH = 300;
+    private static final int SUBJECT_HEIGHT = 480;
 
     private final StageSupport support;
     private final JsonMapper json;
+    private final CharacterReferences library;
     /** What this process already produced; a repeated query delivers the same files again. */
     private final Map<Long, Supplier<Observation>> produced = new ConcurrentHashMap<>();
 
-    FakeAttemptSuppliers(StageSupport support, JsonMapper json) {
+    FakeAttemptSuppliers(StageSupport support, JsonMapper json, CharacterReferences library) {
         this.support = support;
         this.json = json;
+        this.library = library;
     }
 
     @Override
@@ -57,19 +65,26 @@ final class FakeAttemptSuppliers implements AttemptMediaWork.Providers {
     }
 
     @Override
-    public Observation image(AttemptMediaWork.Job job, Shot shot, List<String> referenceSha256) {
-        return deliver(job, () -> AttemptBundles.image(draw(shot), "image/png", Map.of("shot", shot.id(), "references",
-                referenceSha256), rights()));
+    public Observation image(AttemptMediaWork.Job job, Shot shot, List<Reference> references) {
+        BufferedImage characters = characters(references);
+        return deliver(job, () -> AttemptBundles.image(png(draw(shot, characters)), "image/png",
+                Map.of("shot", shot.id(), "references", references), rights()));
     }
 
+    /**
+     * A character clip moves the same reference file from where the start image shows it, over the same background, so
+     * its first frame is the start image.
+     */
     @Override
-    public Observation clip(AttemptMediaWork.Job job, Shot shot, byte[] startImage, int seconds) {
+    public Observation clip(AttemptMediaWork.Job job, Shot shot, byte[] startImage, int seconds,
+            List<Reference> references) {
+        BufferedImage characters = characters(references);
         return deliver(job, () -> {
             var context = job.context();
             var tools = MediaTools.open(support.runner(), new Scratch(context.owner().requestId(), job.itemId(),
                     context.attemptNo()), context.cancelled());
-            tools.write("start.png", startImage);
-            tools.write("subject.png", subject(shot));
+            tools.write("start.png", characters == null ? startImage : png(draw(shot, null)));
+            tools.write("subject.png", png(characters == null ? subject() : characters));
             tools.ffmpeg(Purpose.RENDER, List.of("-hide_banner", "-loop", "1", "-framerate", "30", "-t",
                     Integer.toString(seconds), "-i", "start.png", "-loop", "1", "-framerate", "30", "-t",
                     Integer.toString(seconds), "-i", "subject.png", "-filter_complex",
@@ -78,8 +93,39 @@ final class FakeAttemptSuppliers implements AttemptMediaWork.Providers {
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", "30", "clip.mp4"));
             byte[] clip = tools.read("clip.mp4", 16L * 1024 * 1024);
             return AttemptBundles.clip(tools, new RealComposer(tools, json), clip, Map.of("shot", shot.id(), "seconds",
-                    seconds), rights());
+                    seconds, "references", references), rights());
         });
+    }
+
+    /** The unchanged reference pictures side by side, only scaled into the moving area; null without a character. */
+    private BufferedImage characters(List<Reference> references) {
+        if (references.isEmpty()) {
+            return null;
+        }
+        List<BufferedImage> pictures = references.stream().map(reference -> {
+            try {
+                BufferedImage picture = ImageIO.read(new ByteArrayInputStream(library.read(reference)));
+                if (picture == null) {
+                    throw new IOException("Not a picture: " + reference.file());
+                }
+                return picture;
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }).toList();
+        double ratio = pictures.stream().mapToDouble(p -> (double) p.getWidth() / p.getHeight()).sum();
+        int height = (int) Math.min(SUBJECT_HEIGHT, SUBJECT_WIDTH / ratio);
+        var subject = new BufferedImage((int) Math.ceil(height * ratio), height, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = subject.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+        double x = 0;
+        for (BufferedImage picture : pictures) {
+            double width = (double) picture.getWidth() / picture.getHeight() * height;
+            g.drawImage(picture, (int) x, 0, (int) Math.round(width), height, null);
+            x += width;
+        }
+        g.dispose();
+        return subject;
     }
 
     @Override
@@ -135,7 +181,7 @@ final class FakeAttemptSuppliers implements AttemptMediaWork.Providers {
         return RATE / 1000 * ms;
     }
 
-    private static byte[] draw(Shot shot) {
+    private static BufferedImage draw(Shot shot, BufferedImage characters) {
         var image = new BufferedImage(1080, 1920, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = image.createGraphics();
         int hue = shot.imagePrompt().hashCode();
@@ -150,11 +196,14 @@ final class FakeAttemptSuppliers implements AttemptMediaWork.Providers {
         g.setColor(Color.WHITE);
         g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 64));
         g.drawString("FAKE " + shot.id(), 80, 300);
+        if (characters != null) {
+            g.drawImage(characters, 345, 760, null); // where the clip's movement begins
+        }
         g.dispose();
-        return png(image);
+        return image;
     }
 
-    private static byte[] subject(Shot shot) {
+    private static BufferedImage subject() {
         var image = new BufferedImage(300, 300, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = image.createGraphics();
         g.setColor(new Color(0xFFFFC040, true));
@@ -166,7 +215,7 @@ final class FakeAttemptSuppliers implements AttemptMediaWork.Providers {
             }
         }
         g.dispose();
-        return png(image);
+        return image;
     }
 
     private static byte[] png(BufferedImage image) {

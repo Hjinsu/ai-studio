@@ -43,7 +43,7 @@ export function ProductionRequestStartPage() {
   const [contentType, setContentType] = useState<ContentType>('SHORTS')
   const [mode, setMode] = useState<SelectionMode>('AUTO')
   const [count, setCount] = useState(DEFAULT_CANDIDATES)
-  const [useWorker, setUseWorker] = useState(false)
+  const [pipeline, setPipeline] = useState<'default' | 'v2-media-2' | 'v2-media-3'>('default')
   const [confirming, setConfirming] = useState(false)
   const [key, setKey] = useState(newIdempotencyKey)
   const [missingChannel, setMissingChannel] = useState(false)
@@ -64,7 +64,7 @@ export function ProductionRequestStartPage() {
   const shorts = contentType === 'SHORTS'
   const body: CreateProductionRequest = shorts
     ? { channelId, contentType, selectionMode: mode, candidateCount: count,
-        ...(useWorker ? { pipelineVersion: 'v2-media-2' as const } : {}) }
+        ...(pipeline === 'default' ? {} : { pipelineVersion: pipeline }) }
     : { channelId, contentType }
   const channelName = channels.data?.find((channel) => channel.id === channelId)?.name ?? ''
   const spending = control.data ? spendingView(control.data.spendingEnabled, control.data.consistency.status) : null
@@ -118,9 +118,10 @@ export function ProductionRequestStartPage() {
             {shorts ? (
               <FormSection title="소재 발굴" description="후보를 만들고 중복·금지 소재·근거 없는 주장을 거른 뒤 6개 항목 100점 기준으로 평가합니다.">
                 <FormField label="제작 방식" error={errors.pipelineVersion}>
-                  <Select value={useWorker ? 'worker' : 'default'} onChange={(e) => setUseWorker(e.target.value === 'worker')}>
+                  <Select value={pipeline} onChange={(e) => setPipeline(e.target.value as typeof pipeline)}>
                     <option value="default">기본 제작</option>
-                    <option value="worker">사용자 실행 Worker · 통합 검증용</option>
+                    <option value="v2-media-2">사용자 실행 Worker · 통합 검증용</option>
+                    <option value="v2-media-3">대본 승인 제작(v2-media-3) · 가짜 공급자 시험용</option>
                   </Select>
                 </FormField>
                 <fieldset className="grid gap-2">
@@ -175,7 +176,10 @@ export function ProductionRequestStartPage() {
         <p>
           <strong>{channelName || '선택한 채널'}</strong>의 {text(CONTENT_TYPE, contentType)} 제작 요청을 만듭니다.
         </p>
-        {shorts && useWorker && <p>소재 발굴은 사용자가 Worker를 실행하면 시작됩니다.</p>}
+        {shorts && pipeline !== 'default' && <p>소재 발굴은 사용자가 Worker를 실행하면 시작됩니다.</p>}
+        {shorts && pipeline === 'v2-media-3' && (
+          <p className="text-sm">서버에서 이 방식을 켠 경우에만 접수합니다. 등록된 캐릭터 참조 파일은 지금 이 요청에 고정됩니다.</p>
+        )}
         {shorts && (
           <p className="text-sm">
             {SELECTION_MODE[mode].text} · 후보 {count}개

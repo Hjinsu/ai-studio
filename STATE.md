@@ -15,6 +15,21 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05B-UI-TEST · IMPLEMENTED · NOVA 파일 대기 (2026-12-02 KST)
+
+- **브랜치**: `feat/v2-05b-fake-core`. 기준 `eb335d4`(Codex 리뷰 대상, 변경 없음) 위의 후속 커밋. 작업은 별도 worktree `ai-studio-v2-05b-ui-test`에서 했다.
+- **캐릭터 참조**: 요청에 파일 경로·해시·버전·방향을 고정하고, SCENES 지시문에 목록을 넣고, 같은 파일을 이미지·영상 공급자에 전달한다. 로컬 가짜 공급자는 그 파일의 픽셀을 그대로 그린다. 프롬프트에만 등장하는 캐릭터는 `SPEC_REFERENCE_MISSING`으로 차단한다. 등록 방법은 `docs/guides/CHARACTER_LIBRARY_GUIDE.md` §0.
+- **화면**: 제작 시작의 `v2-media-3` 선택(서버 스위치는 기본 OFF), 제작 명세·캐릭터 참조 카드, 채택 결과 우선 표시와 미채택 이력.
+- **실제 앱**: 격리 MariaDB(3318), bootJar, 보호 미디어 실행기(`S:` 16 GiB, 전용 하위 폴더), Vite, Edge로 요청 → Worker 파일 교환 → 대본 보류·화면 승인 → 생성 → 재생·seek·다운로드 해시 → 비용 원장까지 통과. 다크·모바일 가로 넘침 0, 페이지 오류 0.
+- **정정**: IMPL2 기록의 "전용 scratch 볼륨이 이 PC에는 없다"는 확인하지 않은 잘못된 기록이었다. `S:`(AISCRATCH, 16 GiB)가 있고 그대로 쓸 수 있다. 시스템 설정은 바꾸지 않았다.
+- **테스트**: 단위 477(실패 0, skip 11), 통합 356(실패 0, skip 9, 격리 MariaDB 3317, FFmpeg 변수 없이). FFmpeg 변수를 주고 `AttemptProductionE2eIT`·`AttemptPipelineExecutionIT` 17건 통과. 프론트 lint·typecheck·test 113·build, OpenAPI lint·생성 타입 일치. 단위 첫 실행에서 `WindowsJobProcessTest` 1건이 JUnit 임시 폴더 삭제 실패로 떨어졌고 재실행에서 통과했다. 통합 첫 실행은 DB를 `--max-connections=300` 없이 띄운 실행 실수로 실패해 가이드 옵션으로 다시 실행했다.
+- **미검증**
+  - **NOVA 외형**: NOVA 원본 6개가 이 PC에 없고 작업 지시에도 첨부되지 않았다. 위 시험은 NOVA가 아닌 대역 그림(STANDIN)으로 했다. NOVA 파일을 등록한 뒤 `LIVE_CHARACTER=NOVA`로 다시 실행해야 한다.
+  - 미채택 결과의 브라우저 표시: 가짜 검수는 모두 통과하므로 실제 앱에서 생기지 않는다. 통합 테스트(조회)와 컴포넌트 테스트(화면)로 확인했다.
+  - 실제 공급자·구독 Worker, CI.
+- **DB**: migration 변경 없음.
+- **다음**: 사용자의 NOVA 파일 등록과 화면 확인, Codex 독립 리뷰.
+
 ### V2-05B-IMPL2 · IMPLEMENTED · 독립 리뷰 전 (2026-12-02 KST)
 
 - **브랜치**: `feat/v2-05b-fake-core`(푸시됨). `bca8a14`(I-RV-01~04), `797ec05`(로컬 제작·복구·E2E), `77f4f60`(보류 API·화면), 롤백 도구와 이 기록 커밋.
@@ -27,7 +42,7 @@
 - **E2E**: `AttemptProductionE2eIT`가 파일 교환(DISCOVER→SCENES, 대본 REVISE 후 PASS)부터 MP4까지 실행한다. 생성된 MP4는 H.264 1080×1920, 38.77초, 1163프레임, 전체 디코딩 오류 0. API 다운로드 해시와 확정 비용(원장 합계)이 일치한다.
 - **테스트**(격리 MariaDB 3317): 단위 475(실패 0, skip 11), 통합 356(실패 0, skip 9, FFmpeg 변수 없이). `AttemptProductionE2eIT` 2건은 FFmpeg 변수를 주고 따로 통과했다. 프론트 lint·typecheck·test 110·build 통과, OpenAPI lint·생성 타입 일치. 빌드된 jar의 `rollback`을 빈 임시 DB에서 실행해 종료 코드를 확인했다.
 - **미검증**
-  - 실제 앱 기동으로 만드는 제작과 브라우저 화면(라이트·다크·모바일). 보호 미디어 실행기가 전용 scratch 볼륨을 요구하며 이 PC에는 없다. E2E는 보호 장치 없이 FFmpeg를 직접 실행하는 테스트 실행기를 썼다.
+  - 실제 앱 기동으로 만드는 제작과 브라우저 화면(라이트·다크·모바일). (정정: 전용 scratch 볼륨 `S:`는 있다. V2-05B-UI-TEST 참고.) E2E는 보호 장치 없이 FFmpeg를 직접 실행하는 테스트 실행기를 썼다.
   - §25-5 이전 앱 실제 빌드 회귀와 롤백 리허설, CI, `ProductMediaIT`(fixture·폰트 환경 없음), 실제 공급자·구독 Worker.
   - 제작 시작 화면에는 `v2-media-3` 선택이 없다(API `pipelineVersion`으로만 생성).
   - 검수 탈락으로 다시 만든 이미지·클립도 미디어 목록에 함께 보인다.

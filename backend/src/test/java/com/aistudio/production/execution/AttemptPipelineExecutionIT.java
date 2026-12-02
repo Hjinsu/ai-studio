@@ -176,6 +176,7 @@ class AttemptPipelineExecutionIT {
         assertThat(suppliers.sent).containsExactly("tts", "image:A", "review:image:A", "video:A", "review:video:A",
                 "image:B", "review:image:B", "video:B", "review:video:B");
         assertThat(suppliers.references).containsEntry("A", List.of("1".repeat(64))).containsEntry("B", List.of());
+        assertThat(adoption(id).values()).containsOnly("ADOPTED");
         // 100 + 2 x (image 100 + 5 s x 30 + 2 reviews x 10)
         assertThat(recognized(id)).isEqualByComparingTo("640");
         assertThat(open(id)).isZero();
@@ -242,6 +243,17 @@ class AttemptPipelineExecutionIT {
         int sent = suppliers.sent.size();
         run();
         assertThat(suppliers.sent).hasSize(sent);
+        assertThat(adoption(id).values().stream().filter("NOT_ADOPTED"::equals)).hasSize(2); // first image, first clip
+
+        suppliers.reset();
+        long finished = request("3000", spec(null));
+        suppliers.reviews("image:A", "REJECT", "PASS");
+        run();
+        assertThat(steps(finished)).containsEntry("IMAGE", "SUCCEEDED");
+        var adopted = adoption(finished);
+        assertThat(adopted.entrySet().stream().filter(e -> e.getValue().equals("NOT_ADOPTED")).map(Map.Entry::getKey))
+                .singleElement().asString().startsWith("image:A@");
+        assertThat(adopted.values()).doesNotContain("PENDING");
     }
 
     @Test
@@ -449,6 +461,19 @@ class AttemptPipelineExecutionIT {
                         request);
             }
         }
+    }
+
+    /** Adoption by item key, as the owner reads it. */
+    private Map<String, String> adoption(long id) throws Exception {
+        Map<String, String> found = new HashMap<>();
+        var user = new com.aistudio.security.AdminPrincipal(actorId(id), "owner", 1);
+        String media = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                "/api/v1/production-requests/" + id + "/media").with(com.aistudio.ApiTestSupport.as(user)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        for (var asset : tools.jackson.databind.json.JsonMapper.builder().build().readTree(media).path("assets")) {
+            found.put(asset.path("target").asString(), asset.path("adoption").asString());
+        }
+        return found;
     }
 
     private boolean blocked(long request) {
@@ -708,13 +733,14 @@ class AttemptPipelineExecutionIT {
         }
 
         @Override
-        public Observation image(AttemptMediaWork.Job job, Shot shot, List<String> referenceSha256) {
-            references.put(shot.id(), referenceSha256);
+        public Observation image(AttemptMediaWork.Job job, Shot shot, List<Reference> used) {
+            references.put(shot.id(), used.stream().map(Reference::sha256).toList());
             return send(job.operationId(), "image:" + shot.id());
         }
 
         @Override
-        public Observation clip(AttemptMediaWork.Job job, Shot shot, byte[] startImage, int seconds) {
+        public Observation clip(AttemptMediaWork.Job job, Shot shot, byte[] startImage, int seconds, List<Reference> used) {
+            assertThat(used.stream().map(Reference::sha256).toList()).isEqualTo(references.get(shot.id()));
             assertThat(new String(startImage, java.nio.charset.StandardCharsets.UTF_8)).startsWith("nimage:" + shot.id());
             return send(job.operationId(), "video:" + shot.id());
         }

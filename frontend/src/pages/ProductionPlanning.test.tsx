@@ -106,6 +106,23 @@ function api(detailBody: unknown, planningHandler: ReturnType<typeof on>) {
   )
 }
 
+describe('Production specification (v2-media-3)', () => {
+  it('shows the frozen character reference files and which shot uses which file', async () => {
+    const reference = { characterId: 'NOVA', version: '1.0', view: 'SIDE', file: 'nova/1.0/side.png', sha256: 'e'.repeat(64), approved: true }
+    const shot = { id: 'A', sceneId: '1', segmentIds: ['s1'], imagePrompt: 'a stage', videoPrompt: 'NOVA walks', mustNot: ['logo'],
+      characters: [{ characterId: 'NOVA', version: '1.0', view: 'SIDE', pose: 'stands', action: 'walks' }] }
+    api(detail('SUCCEEDED', () => 'SUCCEEDED'), on('GET', '/api/v1/production-requests/42/planning', 200,
+      { ...done, references: [reference], shots: [shot, { ...shot, id: 'B', characters: [] }] }))
+    renderApp('/production/42')
+    const files = await screen.findByRole('list', { name: '캐릭터 참조 파일' })
+    expect(files).toHaveTextContent('NOVA 1.0측면nova/1.0/side.png')
+    expect(files).toHaveTextContent(reference.sha256)
+    const shots = within(screen.getByRole('list', { name: '샷 목록' })).getAllByRole('listitem')
+    expect(shots[0]).toHaveTextContent('NOVA 1.0 측면 → nova/1.0/side.png')
+    expect(shots[1]).toHaveTextContent('캐릭터 참조없음')
+  })
+})
+
 describe('Production planning results (V2-03)', () => {
   it('separates facts, hypotheses and scenarios, marks FIXTURE sources and shows script and scenes read-only', async () => {
     api(detail('SUCCEEDED', () => 'SUCCEEDED'), on('GET', '/api/v1/production-requests/42/planning', 200, done))

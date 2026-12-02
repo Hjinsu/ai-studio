@@ -28,6 +28,7 @@ import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.media.MediaAvailability;
 import com.aistudio.production.media.storage.MediaProfileMapper;
 import com.aistudio.production.contract.ProductionPlanning;
+import com.aistudio.production.contract.ProductionSpec;
 import com.aistudio.production.planning.PlanningResultMapper;
 import com.aistudio.production.planning.PlanningAvailability;
 import com.aistudio.production.discovery.persistence.ProductionDiscoveryMapper;
@@ -121,8 +122,31 @@ class ProductionRequestService {
                     result.stage(), result.bodyHash(), body,
                     json.readValue(result.validationJson(), ProductionPlanning.Validation.class));
         }).toList();
+        List<ProductionSpec.Reference> catalog = List.of();
+        List<ProductionRequestController.PlannedShot> shots = List.of();
+        if (RealMediaProfile.ATTEMPT_PIPELINE.equals(request.pipelineVersion())) {
+            var profile = profiles.find(id);
+            if (profile == null || !PlanningJson.matches(profile.json(), profile.hash())) {
+                throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "Request profile integrity check failed.");
+            }
+            var frozen = json.readValue(profile.json(), RealMediaProfile.class).references();
+            catalog = frozen == null ? List.of() : frozen;
+            shots = shots(id);
+        }
         return new ProductionRequestController.Planning(
-                RealMediaProfile.workerPipeline(request.pipelineVersion()) ? "USER_FILE_WORKER" : "FAKE", results);
+                RealMediaProfile.workerPipeline(request.pipelineVersion()) ? "USER_FILE_WORKER" : "FAKE", results,
+                catalog, shots);
+    }
+
+    /** The shots of the adopted production specification, as they will be generated. */
+    private List<ProductionRequestController.PlannedShot> shots(long id) {
+        return planningResults.applied(id).stream().filter(r -> r.stage() == ProductionStage.SCENES)
+                .map(r -> json.readValue(r.bodyJson(), ProductionPlanning.SpecScenes.class).spec())
+                .filter(Objects::nonNull).flatMap(spec -> spec.scenes().stream())
+                .flatMap(scene -> scene.shots().stream().map(shot -> new ProductionRequestController.PlannedShot(shot.id(),
+                        scene.id(), shot.segmentIds(), shot.imagePrompt(), shot.videoPrompt(), shot.mustNot(),
+                        shot.characters())))
+                .toList();
     }
 
     Created create(long actorId, long channelId, String type, String key, Mode selectionMode, Integer candidateCount,
@@ -200,10 +224,12 @@ class ProductionRequestService {
                                 attempts && attemptFakeSuppliers ? RealMediaProfile.SupplierMode.FAKE
                                         : realMedia.supplierMode());
                         // A-H02: the final Worker instructions and TTS styles of this request are frozen now.
-                        profile = attempts
-                                ? base.withPrompts(com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base))
-                                        .withReferences(references.load())
-                                : base.withPrompts(com.aistudio.production.worker.WorkerInstructions.freeze(base));
+                        if (attempts) {
+                            base = base.withReferences(references.load()); // the instructions list them
+                        }
+                        profile = base.withPrompts(attempts
+                                ? com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base)
+                                : com.aistudio.production.worker.WorkerInstructions.freeze(base));
                     } else {
                         profile = media.snapshot(configId, channel.language());
                     }

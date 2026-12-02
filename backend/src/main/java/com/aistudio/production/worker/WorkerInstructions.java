@@ -60,7 +60,8 @@ public final class WorkerInstructions {
         base.worker().forEach((stage, prompt) -> {
             String extra = switch (stage) {
                 case SCRIPT -> read("attempt-script.md");
-                case SCENES -> read("attempt-scenes.md") + "\n" + WorkerOutputContract.describeSpecScenes();
+                case SCENES -> read("attempt-scenes.md") + "\n" + references(profile) + "\n"
+                        + WorkerOutputContract.describeSpecScenes();
                 default -> null;
             };
             String text = extra == null ? prompt.text() : prompt.text() + "\n" + extra;
@@ -70,6 +71,17 @@ public final class WorkerInstructions {
         });
         return new com.aistudio.production.contract.FrozenPrompts(base.schema(), ATTEMPT_OUTPUT_SCHEMA, worker,
                 base.narrationStyle(), base.narrationHookStyle());
+    }
+
+    /** The character references frozen into the request: the only characters a shot may show. */
+    private static String references(RealMediaProfile profile) {
+        var approved = profile.references() == null
+                ? java.util.List.<com.aistudio.production.contract.ProductionSpec.Reference>of()
+                : profile.references().stream().filter(r -> r.approved()).toList();
+        return approved.isEmpty() ? "승인된 캐릭터 참조: 없음. `characters`는 모두 빈 배열이다.\n"
+                : "승인된 캐릭터 참조(`characterId` / `version` / `view`):\n" + approved.stream()
+                        .map(r -> "- " + r.characterId() + " / " + r.version() + " / " + r.view() + "\n")
+                        .collect(java.util.stream.Collectors.joining());
     }
 
     /** Freezes the final instruction of every Worker stage and the TTS styles for a request being created. */

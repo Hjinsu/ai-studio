@@ -64,7 +64,11 @@ class ProductionRequestController {
     record PlanningResult(String operationId, String workerExchangeId, ProductionStage stage,
             String bodyHash, Object body, com.aistudio.production.contract.ProductionPlanning.Validation validation) {}
 
-    record Planning(String executionMode, List<PlanningResult> results) {}
+    record PlannedShot(String id, String sceneId, List<String> segmentIds, String imagePrompt, String videoPrompt,
+            List<String> mustNot, List<com.aistudio.production.contract.ProductionSpec.Character> characters) {}
+
+    record Planning(String executionMode, List<PlanningResult> results,
+            List<com.aistudio.production.contract.ProductionSpec.Reference> references, List<PlannedShot> shots) {}
 
     private final ProductionRequestService service;
     private final MediaCueReviews cueReviews;

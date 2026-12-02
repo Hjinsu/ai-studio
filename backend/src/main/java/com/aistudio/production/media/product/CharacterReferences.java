@@ -6,6 +6,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -26,6 +28,8 @@ public class CharacterReferences {
             boolean approved) {}
 
     record Catalog(int schemaVersion, List<Entry> references) {}
+
+    private static final Logger log = LoggerFactory.getLogger(CharacterReferences.class);
 
     private final String root;
     private final JsonMapper json;
@@ -50,14 +54,30 @@ public class CharacterReferences {
             for (Entry entry : catalog.references()) {
                 Path file = directory.resolve(entry.file()).normalize();
                 if (!file.startsWith(directory) || !entry.sha256().equals(FixtureCatalog.sha256(Files.readAllBytes(file)))) {
-                    throw new IOException("Reference file differs from its catalog");
+                    throw new IOException("Reference file differs from its catalog: " + entry.file());
                 }
-                references.add(new Reference(entry.characterId(), entry.version(), entry.view(), entry.sha256(),
-                        entry.approved()));
+                references.add(new Reference(entry.characterId(), entry.version(), entry.view(), entry.file(),
+                        entry.sha256(), entry.approved()));
             }
             return List.copyOf(references);
         } catch (IOException | RuntimeException e) {
+            log.warn("Character reference library refused: {}", e.getMessage());
             throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "The character reference library is not intact.");
+        }
+    }
+
+    /** Exactly the file frozen into the request. A missing or changed file stops the work; nothing replaces it. */
+    byte[] read(Reference reference) {
+        try {
+            Path directory = Path.of(root).toRealPath();
+            Path file = directory.resolve(reference.file()).normalize();
+            byte[] content = file.startsWith(directory) ? Files.readAllBytes(file) : new byte[0];
+            if (!reference.sha256().equals(FixtureCatalog.sha256(content))) {
+                throw new IOException("Reference file changed");
+            }
+            return content;
+        } catch (IOException | RuntimeException e) {
+            throw MediaFailure.blocked("MEDIA_REFERENCE_INTEGRITY", "A frozen character reference is missing or changed");
         }
     }
 }

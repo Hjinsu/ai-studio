@@ -20,6 +20,8 @@ import com.aistudio.production.contract.ProductionPlanning.Segment;
 public record ProductionSpec(String scriptHash, String mood, List<Scene> scenes, List<Pause> pauses,
         List<String> subtitleEmphasis, Thumbnail thumbnail, List<String> riskNotes) {
     public static final int MAX_REFERENCES = 14;
+    private static final String OFFICIAL_CHARACTER = "NOVA";
+    private static final String OFFICIAL_CHARACTER_KO = "노바";
     private static final Pattern NUMBER = Pattern.compile("\\d+(?:[.,:]\\d+)*");
 
     public enum View { MULTI_VIEW, FRONT, FRONT_THREE_QUARTER, SIDE, BACK_THREE_QUARTER, BACK }
@@ -52,8 +54,13 @@ public record ProductionSpec(String scriptHash, String mood, List<Scene> scenes,
         }
     }
 
-    /** A frozen catalog entry. Only {@code approved} ones may be used; the file is bound by its hash. */
-    public record Reference(String characterId, String version, View view, String sha256, boolean approved) {}
+    /** A frozen catalog entry; {@code file} is relative to the library. Only {@code approved} ones may be used. */
+    public record Reference(String characterId, String version, View view, String file, String sha256,
+            boolean approved) {
+        public Reference(String characterId, String version, View view, String sha256, boolean approved) {
+            this(characterId, version, view, null, sha256, approved);
+        }
+    }
 
     public record Finding(Decision severity, String code, String location) {}
 
@@ -101,6 +108,9 @@ public record ProductionSpec(String scriptHash, String mood, List<Scene> scenes,
                         block(found, "SPEC_REFERENCE_UNAPPROVED", at);
                     }
                 }
+                if (unreferenced(shot, catalog)) {
+                    block(found, "SPEC_REFERENCE_MISSING", at);
+                }
                 if (shot.characters().size() > MAX_REFERENCES) {
                     block(found, "SPEC_TOO_MANY_REFERENCES", at);
                 }
@@ -133,12 +143,17 @@ public record ProductionSpec(String scriptHash, String mood, List<Scene> scenes,
 
     /** Approved reference hashes of the shot in character order; empty without characters, never a substitute. */
     public static List<String> references(Shot shot, List<Reference> catalog) {
+        return referenceFiles(shot, catalog).stream().map(Reference::sha256).toList();
+    }
+
+    /** The approved references of the shot, in character order. */
+    public static List<Reference> referenceFiles(Shot shot, List<Reference> catalog) {
         return shot.characters().stream().map(character -> {
             Reference reference = reference(catalog, character);
             if (reference == null) {
                 throw new IllegalStateException("No approved reference for shot " + shot.id());
             }
-            return reference.sha256();
+            return reference;
         }).toList();
     }
 
@@ -149,10 +164,24 @@ public record ProductionSpec(String scriptHash, String mood, List<Scene> scenes,
                         .map(c -> c.characterId() + "@" + c.version() + "/" + c.view()).toList()));
     }
 
-    /** Identity of a clip: the adopted start image it animates, its prompt and its length. */
-    public static String videoInput(Shot shot, String imageSha256, int bucketSeconds) {
+    /** Identity of a clip: the adopted start image it animates, its prompt, its length and the same references. */
+    public static String videoInput(Shot shot, String imageSha256, int bucketSeconds, List<Reference> catalog) {
         return CanonicalJson.sha256(Map.of("kind", "video", "prompt", shot.videoPrompt(), "mustNot", shot.mustNot(),
-                "image", imageSha256, "seconds", bucketSeconds));
+                "image", imageSha256, "seconds", bucketSeconds, "references", references(shot, catalog)));
+    }
+
+    /** A character named in a prompt but not listed with its reference would be invented from text. */
+    private static boolean unreferenced(Shot shot, List<Reference> catalog) {
+        String prompts = shot.imagePrompt() + "\n" + shot.videoPrompt();
+        Set<String> names = new LinkedHashSet<>(List.of(OFFICIAL_CHARACTER));
+        catalog.forEach(reference -> names.add(reference.characterId()));
+        return names.stream().filter(name -> shot.characters().stream().noneMatch(c -> name.equals(c.characterId())))
+                .anyMatch(name -> named(prompts, name)
+                        || OFFICIAL_CHARACTER.equals(name) && named(prompts, OFFICIAL_CHARACTER_KO));
+    }
+
+    private static boolean named(String text, String name) {
+        return Pattern.compile("(?i)(?<![A-Za-z가-힣])" + Pattern.quote(name) + "(?![A-Za-z])").matcher(text).find();
     }
 
     private static Reference reference(List<Reference> catalog, Character character) {

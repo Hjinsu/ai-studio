@@ -105,6 +105,8 @@ import tools.jackson.databind.json.JsonMapper;
 class AttemptProductionE2eIT {
     private static final String PATH = "/api/v1/production-requests";
     private static final String VENUS = "Why is a day on Venus longer than its year?";
+    private static final List<ProductionSpec.View> VIEWS = List.of(ProductionSpec.View.FRONT,
+            ProductionSpec.View.FRONT_THREE_QUARTER, ProductionSpec.View.SIDE, ProductionSpec.View.BACK);
     private static final String FFMPEG = System.getenv("AI_STUDIO_TEST_FFMPEG_DIR");
     private static final TestDatabases.TestDatabase DB = TestDatabases.create();
     private static final String APP_USER = "it_attempt_e2e_" + ProcessHandle.current().pid();
@@ -123,6 +125,47 @@ class AttemptProductionE2eIT {
         registry.add("spring.flyway.password", () -> DB.server().password());
         String root = Files.createTempDirectory("ai-studio-e2e-media-").toRealPath().toString();
         registry.add("ai-studio.production.media.storage-root", () -> root);
+        Path characters = Files.createTempDirectory("ai-studio-e2e-characters-").toRealPath();
+        List<Map<String, Object>> entries = new ArrayList<>();
+        for (ProductionSpec.View view : VIEWS) {
+            String file = "standin/1.0/" + view.name().toLowerCase(java.util.Locale.ROOT) + ".png";
+            byte[] picture = standIn(view);
+            Files.createDirectories(characters.resolve(file).getParent());
+            Files.write(characters.resolve(file), picture);
+            entries.add(Map.of("characterId", "STANDIN", "version", "1.0", "view", view, "file", file, "sha256",
+                    sha256(picture), "approved", true));
+        }
+        Files.writeString(characters.resolve("references.json"), JsonMapper.builder().build().writeValueAsString(
+                Map.of("schemaVersion", 1, "references", entries)));
+        registry.add("ai-studio.production.media.character-reference-root", characters::toString);
+    }
+
+    /** Not a real character: one flat colour per view with a dark grid, so the drawn picture can be recognised. */
+    private static byte[] standIn(ProductionSpec.View view) throws IOException {
+        var image = new java.awt.image.BufferedImage(328, 690, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var g = image.createGraphics();
+        g.setColor(new java.awt.Color(colour(view)));
+        g.fillRect(0, 0, 328, 690);
+        g.setColor(java.awt.Color.BLACK);
+        for (int y = 0; y < 690; y += 120) {
+            g.fillRect(0, y, 328, 40);
+        }
+        g.dispose();
+        var out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "png", out);
+        return out.toByteArray();
+    }
+
+    private static int colour(ProductionSpec.View view) {
+        return 0xE02020 + view.ordinal() * 0x2030;
+    }
+
+    private static String sha256(byte[] content) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -203,6 +246,7 @@ class AttemptProductionE2eIT {
     private AdminPrincipal admin;
     private ScriptVerdict.Word verdict = ScriptVerdict.Word.PASS;
     private String rewrite = "";
+    private String sceneInstructions;
 
     @Test
     void oneFakeRequestBecomesAPlayableFileWithItsCost(@TempDir Path files) throws Exception {
@@ -226,6 +270,11 @@ class AttemptProductionE2eIT {
         assertThat(worker(id, files)).isIn(Status.LEASE_UNAVAILABLE, Status.NOT_A_WORKER_STAGE);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
                 Integer.class, id)).isZero();
+        assertThat(sceneInstructions).contains("STANDIN / 1.0 / FRONT_THREE_QUARTER");
+        JsonNode planning = body(PATH + "/" + id + "/planning");
+        assertThat(planning.path("references")).hasSize(VIEWS.size());
+        assertThat(planning.path("references").get(0).path("file").asString()).isEqualTo("standin/1.0/front.png");
+        assertThat(planning.path("shots").get(0).path("characters").get(0).path("view").asString()).isEqualTo("FRONT");
 
         assumeTrue(FFMPEG != null, "real FFmpeg media environment not configured");
         for (int i = 0; i < 4 && "RUNNING".equals(requestStatus(id)); i++) {
@@ -237,12 +286,37 @@ class AttemptProductionE2eIT {
 
         JsonNode media = body(PATH + "/" + id + "/media");
         JsonNode mp4 = null;
+        int drawn = 0;
         for (JsonNode asset : media.path("assets")) {
+            assertThat(asset.path("adoption").asString()).isEqualTo("ADOPTED");
+            if ("NORMALIZED_IMAGE".equals(asset.path("role").asString())) {
+                String shot = asset.path("target").asString().replaceAll("^image:|@.*", "");
+                JsonNode character = null;
+                for (JsonNode planned : planning.path("shots")) {
+                    character = planned.path("id").asString().equals(shot) ? planned.path("characters").get(0) : character;
+                }
+                var view = ProductionSpec.View.valueOf(character.path("view").asString());
+                var picture = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(mvc.perform(get(PATH + "/" + id
+                        + "/media/" + asset.path("id").asString()).with(ApiTestSupport.as(admin))).andReturn().getResponse()
+                        .getContentAsByteArray()));
+                int at = picture.getWidth() * 420 / 1080; // inside the reference, between two of its bars
+                int rgb = picture.getRGB(at, picture.getHeight() * 815 / 1920) & 0xFFFFFF;
+                for (int shift = 0; shift <= 16; shift += 8) {
+                    assertThat(rgb >> shift & 0xFF).as(view + " " + Integer.toHexString(rgb))
+                            .isCloseTo(colour(view) >> shift & 0xFF, org.assertj.core.data.Offset.offset(8));
+                }
+                String lineage = jdbc.queryForObject("SELECT lineage_json FROM production_media_asset WHERE id = ?",
+                        String.class, asset.path("id").asString());
+                assertThat(json.readTree(lineage).path("references").get(0).path("file").asString())
+                        .isEqualTo("standin/1.0/" + view.name().toLowerCase(java.util.Locale.ROOT) + ".png");
+                drawn++;
+            }
             if ("MP4".equals(asset.path("role").asString())) {
                 mp4 = asset;
             }
         }
         assertThat(mp4).as(media.toString()).isNotNull();
+        assertThat(drawn).isEqualTo(planning.path("shots").size());
         byte[] content = mvc.perform(get(PATH + "/" + id + "/media/" + mp4.path("id").asString())
                 .with(ApiTestSupport.as(admin))).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
         assertThat(java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content)))
@@ -346,7 +420,10 @@ class AttemptProductionE2eIT {
                             scores, List.of(), pass ? List.of() : List.of("Tighten the ending."), ScriptVerdict.REVIEWER,
                             ScriptVerdict.POLICY, draft.hash(), input.researchRef().bodyHash()));
                 }
-                case SCENES -> review = draft = PlanningJson.encode(scenes(id));
+                case SCENES -> {
+                    sceneInstructions = issued.path("instructions").asString();
+                    review = draft = PlanningJson.encode(scenes(id));
+                }
                 default -> throw new IllegalStateException();
             }
             exchange.publish(Kind.DRAFT, identity, WorkerEnvelopes.writeDraft(identity, draft.json(), json));
@@ -397,7 +474,9 @@ class AttemptProductionE2eIT {
                 int parts = draft.segmentIds().size() == 1 && segments.get(segment).narration().length() > 120 ? 2 : 1;
                 for (int part = 0; part < parts; part++) {
                     shots.add(new ProductionSpec.Shot(draft.id() + "." + segment + (part == 0 ? "" : "b"), List.of(segment),
-                            "a drawn view of the subject", "the subject moves", List.of(), List.of(),
+                            "a drawn view of the subject", "the subject moves", List.of(new ProductionSpec.Character(
+                            "STANDIN", "1.0", VIEWS.get((specs.size() + shots.size()) % VIEWS.size()), "stands",
+                            "turns")), List.of("logo"),
                             draft.order() == 1 && shots.isEmpty() ? 9 : 0));
                 }
             }

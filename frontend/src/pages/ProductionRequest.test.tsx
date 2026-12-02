@@ -124,6 +124,23 @@ describe('Production start', () => {
     expect(posts[1].headers['Idempotency-Key']).toBe(posts[0].headers['Idempotency-Key'])
   })
 
+  it('starts the v2-media-3 fake production and shows the refusal while the server keeps it off', async () => {
+    const calls = mockApi(me, csrf, health, allChannels, control,
+      on('POST', '/api/v1/production-requests', 409, error('PREREQUISITE_NOT_MET', 'Media production is not ready.')))
+    renderApp('/production')
+    const user = userEvent.setup()
+    await waitFor(() => expect(within(screen.getByLabelText('채널')).getByRole('option', { name: 'science' })).toBeInTheDocument())
+    await user.selectOptions(screen.getByLabelText('채널'), '5')
+    await user.selectOptions(screen.getByLabelText('제작 방식'), 'v2-media-3')
+    await user.click(screen.getByRole('button', { name: '제작 시작…' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('캐릭터 참조 파일은 지금 이 요청에 고정됩니다')
+    await user.click(within(dialog).getByRole('button', { name: '제작 시작' }))
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/v1/production-requests')?.body).toEqual({
+      channelId: '5', contentType: 'SHORTS', selectionMode: 'AUTO', candidateCount: 8, pipelineVersion: 'v2-media-3' })
+  })
+
   it('warns that discovery will not run while spending is blocked', async () => {
     mockApi(me, csrf, health, allChannels, on('GET', '/api/v1/budget/control', 200, {
       spendingEnabled: false, version: 1, spendingChangedAt: null, spendingChangedBy: null, spendingChangeReason: null,

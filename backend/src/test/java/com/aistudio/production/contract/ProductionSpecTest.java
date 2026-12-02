@@ -76,8 +76,26 @@ class ProductionSpecTest {
         String image = ProductionSpec.imageInput(a, CATALOG);
         assertThat(ProductionSpec.imageInput(a, List.of(new Reference("NOVA", "1.0", View.FRONT, "3".repeat(64), true))))
                 .isNotEqualTo(image);
-        assertThat(ProductionSpec.videoInput(a, "4".repeat(64), 5)).isNotEqualTo(ProductionSpec.videoInput(a, "5".repeat(64), 5))
-                .isNotEqualTo(ProductionSpec.videoInput(a, "4".repeat(64), 10));
+        assertThat(ProductionSpec.videoInput(a, "4".repeat(64), 5, CATALOG))
+                .isNotEqualTo(ProductionSpec.videoInput(a, "5".repeat(64), 5, CATALOG))
+                .isNotEqualTo(ProductionSpec.videoInput(a, "4".repeat(64), 10, CATALOG))
+                .isNotEqualTo(ProductionSpec.videoInput(a, "4".repeat(64), 5,
+                        List.of(new Reference("NOVA", "1.0", View.FRONT, "3".repeat(64), true))));
+    }
+
+    @Test
+    void aCharacterNamedOnlyInAPromptIsBlocked() {
+        Shot a = shot("A", "S1", List.of(NOVA));
+        for (String prompt : List.of("NOVA waves", "nova on the moon", "노바가 손을 흔든다")) {
+            Shot invented = new Shot("B", List.of("S2"), "a field", prompt, List.of(), List.of(), 0);
+            assertThat(codes(spec(a, invented))).containsExactly("SPEC_REFERENCE_MISSING");
+            assertThat(spec(shot("A", "S1", List.of()), invented).review(SCRIPT, HASH, List.of()).findings())
+                    .extracting(ProductionSpec.Finding::code).containsExactly("SPEC_REFERENCE_MISSING");
+        }
+        assertThat(codes(spec(a, new Shot("B", List.of("S2"), "IFNOVA studio light", "a supernova", List.of(), List.of(),
+                0)))).isEmpty();
+        assertThat(codes(spec(new Shot("A", List.of("S1"), "NOVA waves", "v", List.of(NOVA), List.of(), 0),
+                shot("B", "S2", List.of())))).isEmpty();
     }
 
     private static ProductionSpec.Review review(ProductionSpec spec) {
