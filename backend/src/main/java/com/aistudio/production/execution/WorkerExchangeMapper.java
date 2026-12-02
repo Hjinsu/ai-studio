@@ -55,16 +55,16 @@ interface WorkerExchangeMapper {
     int recordLate(@Param("owner") StepOwner owner, @Param("jobId") long jobId, @Param("draftHash") String draftHash,
             @Param("resultHash") String resultHash);
 
-    /** The adopted exchange whose draft is this script. */
+    /** The adopted exchange, if its draft is this script. */
     @Select("""
             SELECT w.id, s.stage, w.attempt_no, w.issued_epoch, w.input_json, w.input_sha256, w.selection_sha256,
                 w.draft_sha256, w.result_sha256, TRUE AS applied
             FROM production_worker_exchange w JOIN production_step s ON s.id = w.production_step_id
             WHERE w.production_step_id = #{stepId} AND w.production_request_id = #{requestId}
-                AND w.applied_at IS NOT NULL AND w.draft_sha256 = #{hash}
-            ORDER BY w.id DESC LIMIT 1
+                AND w.applied_at IS NOT NULL AND w.id = #{jobId} AND w.draft_sha256 = #{hash}
             """)
-    Exchange byDraft(@Param("requestId") long requestId, @Param("stepId") long stepId, @Param("hash") String hash);
+    Exchange applied(@Param("requestId") long requestId, @Param("stepId") long stepId, @Param("jobId") long jobId,
+            @Param("hash") String hash);
 
     /** Called after stage validation, in the same request-locked transaction as domain result application. */
     @Update("""

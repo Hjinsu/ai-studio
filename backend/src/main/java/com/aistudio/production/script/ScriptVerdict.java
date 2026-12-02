@@ -16,6 +16,30 @@ public record ScriptVerdict(Word verdict, int score, Map<String, Integer> criter
 
     public enum Decision { APPROVED, REVISION_REQUIRED, BLOCKED, HOLD_HUMAN, NOT_APPLIED }
 
+    /** Frozen into the Worker instructions of {@code worker-output-2}; a verdict by anyone else is not the one issued. */
+    public static final String REVIEWER = "codex";
+    public static final String POLICY = "script-verdict-1";
+
+    /**
+     * The one review a script revision waits for.
+     *
+     * @param exchange identity of the issued exchange; its verdict never counts for a revision of another one, even when
+     *        both hold the same text (I-RV-03)
+     */
+    public record Issued(String exchange, String reviewer, String policyVersion) {
+        public Issued {
+            if (exchange == null || exchange.isBlank() || exchange.length() > 64 || reviewer == null || reviewer.isBlank()
+                    || reviewer.length() > 64 || reviewer.startsWith("human:") || policyVersion == null
+                    || policyVersion.isBlank() || policyVersion.length() > 64) {
+                throw new IllegalArgumentException("An issued review names its exchange, reviewer and policy");
+            }
+        }
+
+        public static Issued worker(long exchangeId) {
+            return new Issued("worker:" + exchangeId, REVIEWER, POLICY);
+        }
+    }
+
     public static final int PASS_SCORE = 90;
 
     /** Seven criteria, 100 points (U6). */

@@ -8,12 +8,14 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 interface ScriptApprovalMapper {
-    record Revision(long id, int revisionNo, String bodySha256, String evidenceSha256, Long causeVerdictId, String state) {}
+    /** @param exchange what the script was submitted with; @param reviewer who was asked under which policy */
+    record Revision(long id, int revisionNo, String bodySha256, String evidenceSha256, Long causeVerdictId, String state,
+            String exchange, String reviewer, String policyVersion) {}
 
     record Verdict(long id, String decision, String payloadSha256) {}
 
-    String REVISION = "SELECT id, revision_no, body_sha256, evidence_sha256, cause_verdict_id, state "
-            + "FROM production_script_revision WHERE production_request_id = #{requestId}";
+    String REVISION = "SELECT id, revision_no, body_sha256, evidence_sha256, cause_verdict_id, state, exchange_ref AS "
+            + "exchange, reviewer, policy_version FROM production_script_revision WHERE production_request_id = #{requestId}";
 
     /** Serialises with every other change of the request and proves the caller's lease. */
     @Select("""
@@ -32,18 +34,18 @@ interface ScriptApprovalMapper {
     @Select(REVISION + " ORDER BY revision_no DESC LIMIT 1")
     Revision latest(long requestId);
 
-    @Select(REVISION + " AND body_sha256 = #{hash} AND evidence_sha256 = #{evidence} ORDER BY revision_no DESC LIMIT 1")
-    Revision reviewed(@Param("requestId") long requestId, @Param("hash") String hash,
-            @Param("evidence") String evidence);
+    @Select(REVISION + " AND exchange_ref = #{exchange}")
+    Revision byExchange(@Param("requestId") long requestId, @Param("exchange") String exchange);
 
     @Insert("""
             INSERT INTO production_script_revision (production_request_id, production_step_id, revision_no, body_json,
-                body_sha256, evidence_sha256, cause_verdict_id, state)
-            VALUES (#{requestId}, #{stepId}, #{no}, #{body}, #{hash}, #{evidence}, #{cause}, 'CANDIDATE')
+                body_sha256, evidence_sha256, cause_verdict_id, state, exchange_ref, reviewer, policy_version)
+            VALUES (#{requestId}, #{stepId}, #{no}, #{body}, #{hash}, #{evidence}, #{cause}, 'CANDIDATE',
+                #{issued.exchange}, #{issued.reviewer}, #{issued.policyVersion})
             """)
     int insertRevision(@Param("requestId") long requestId, @Param("stepId") long stepId, @Param("no") int no,
             @Param("body") String body, @Param("hash") String hash, @Param("evidence") String evidence,
-            @Param("cause") Long cause);
+            @Param("cause") Long cause, @Param("issued") ScriptVerdict.Issued issued);
 
     @Update("UPDATE production_script_revision SET state = #{to} WHERE id = #{id} AND state = #{from}")
     int move(@Param("id") long id, @Param("from") String from, @Param("to") String to);

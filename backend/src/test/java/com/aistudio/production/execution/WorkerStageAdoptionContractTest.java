@@ -45,7 +45,7 @@ class WorkerStageAdoptionContractTest {
     @SuppressWarnings("unchecked")
     final ObjectProvider<PlanningReview> review = mock(ObjectProvider.class);
     final WorkerStageAdoption adoption = new WorkerStageAdoption(exchanges, requests, discovery, evaluator, planning,
-            review, JSON);
+            review, JSON, null, null, null, null, null);
 
     @Test
     @SuppressWarnings("unchecked")
@@ -55,6 +55,8 @@ class WorkerStageAdoptionContractTest {
                 List.of("scienceAccuracy"))).json();
         var identity = new WorkerExchange.Identity(1, 33, 9, 90, ProductionStage.DISCOVER, 1, 4,
                 CanonicalJson.sha256Hex(fixed), null);
+        when(requests.lock(9)).thenReturn(new ExecutionMapper.RequestRow(9, 7, "SHORTS", "v2-media-2",
+                com.aistudio.production.contract.ProductionStatus.RUNNING, null, null, "user-worker", 4, true, false));
         when(exchanges.adopt(eq(OWNER), eq(ProductionStage.DISCOVER), any(), any(), any())).thenAnswer(call -> {
             ((Consumer<String>) call.getArgument(4)).accept(((WorkerExchange.Review) call.getArgument(3)).payload());
             return true;

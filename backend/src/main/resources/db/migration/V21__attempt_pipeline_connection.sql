@@ -41,6 +41,13 @@ CREATE TABLE production_spending_hold (
         OR (cause = 'COST_EVIDENCE' AND rollback_id = ''))
 ) ENGINE=InnoDB;
 
+-- A verdict counts only for the revision submitted with the same issued exchange, by its reviewer and policy.
+ALTER TABLE production_script_revision
+    ADD exchange_ref VARCHAR(64) NOT NULL,
+    ADD reviewer VARCHAR(64) NOT NULL,
+    ADD policy_version VARCHAR(64) NOT NULL,
+    ADD UNIQUE KEY uk_psv_exchange (production_request_id, exchange_ref);
+
 DELIMITER $$
 CREATE TRIGGER trg_phd_update BEFORE UPDATE ON production_hold_decision FOR EACH ROW
 BEGIN
@@ -63,7 +70,9 @@ BEGIN
     IF NOT (NEW.id <=> OLD.id AND NEW.production_request_id <=> OLD.production_request_id
             AND NEW.production_step_id <=> OLD.production_step_id AND NEW.revision_no <=> OLD.revision_no
             AND BINARY NEW.body_json <=> BINARY OLD.body_json AND NEW.body_sha256 <=> OLD.body_sha256
-            AND NEW.evidence_sha256 <=> OLD.evidence_sha256 AND NEW.cause_verdict_id <=> OLD.cause_verdict_id)
+            AND NEW.evidence_sha256 <=> OLD.evidence_sha256 AND NEW.cause_verdict_id <=> OLD.cause_verdict_id
+            AND NEW.exchange_ref <=> OLD.exchange_ref AND NEW.reviewer <=> OLD.reviewer
+            AND NEW.policy_version <=> OLD.policy_version)
         OR NOT (NEW.state = OLD.state
             OR (OLD.state = 'CANDIDATE' AND NEW.state IN ('REVISION_REQUIRED', 'APPROVED', 'BLOCKED', 'HOLD_HUMAN'))
             OR (OLD.state = 'HOLD_HUMAN' AND NEW.state IN ('APPROVED', 'BLOCKED'))

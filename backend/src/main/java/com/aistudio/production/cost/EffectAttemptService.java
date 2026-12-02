@@ -171,32 +171,67 @@ public class EffectAttemptService {
     }
 
     // ---------------------------------------------------------------- verdicts
+    /** Input identity of a review effect: which result, under which revision, by which reviewer. */
+    public static String reviewInput(String resultSha256, String revisionSha256, String reviewer) {
+        return CanonicalJson.sha256(Map.of("result", resultSha256, "spec", revisionSha256, "reviewer", reviewer));
+    }
+
     /**
-     * Records a review of a settled result. The first verdict for the current (revision, policy, reviewer) is adopted;
-     * a later, different one is not recorded and the adopted one is returned.
+     * Records the answer of an applied review effect under the policy that review was dispatched with, never under the
+     * one in force when the answer arrives.
+     *
+     * @return the verdict when it counts under the current revision, policy and reviewer, else null: the stored answer is
+     *         evidence of its own conditions only and the result needs a new review
      */
-    public Review recordVerdict(StepOwner owner, long operationId, Review outcome, String detailSha256) {
+    public Review recordVerdict(StepOwner owner, long operationId, long reviewOperationId) {
+        return transactions.execute(() -> {
+            control.shared();
+            requireRequest(owner);
+            requireStep(owner);
+            Attempt review = requireAttempt(owner, reviewOperationId);
+            Adopted answer = adopted(review);
+            var pointer = mapper.pointer(owner.requestId());
+            if (pointer == null || !review.inputSha256().equals(
+                    reviewInput(resultHash(operationId), pointer.revisionSha256(), pointer.reviewer()))) {
+                return null; // reviewed another revision or by another reviewer; the operation keeps that answer
+            }
+            Review outcome = Review.UNCERTAIN; // anything but a clear answer is uncertain and never passes
+            for (Review value : Review.values()) {
+                if (value.name().equals(answer.resultRef())) {
+                    outcome = value;
+                }
+            }
+            return storeVerdict(owner, operationId, review.policyGeneration(), outcome, answer.resultSha256());
+        });
+    }
+
+    /** @param policy generation the review was dispatched under */
+    Review recordVerdict(StepOwner owner, long operationId, long policy, Review outcome, String detailSha256) {
         requireHash(detailSha256, "detailSha256");
         return transactions.execute(() -> {
             control.shared();
             requireRequest(owner);
             requireStep(owner);
-            Attempt attempt = requireAttempt(owner, operationId);
-            String result = resultHash(operationId);
-            var pointer = mapper.pointer(owner.requestId());
-            if (!"SETTLED".equals(attempt.status()) || !Outcome.RESULT_ADOPTED.name().equals(attempt.receiptOutcome())
-                    || pointer == null) {
-                throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "Only a settled result can be reviewed.");
-            }
-            long policy = mapper.policyGeneration();
-            Verdict adopted = mapper.verdict(operationId, result, pointer.revisionSha256(), policy, pointer.reviewer());
-            if (adopted == null) {
-                mapper.insertVerdict(new Verdict(0, operationId, result, pointer.revisionSha256(), policy,
-                        pointer.reviewer(), outcome.name(), detailSha256));
-                return outcome;
-            }
-            return Review.valueOf(adopted.outcome());
+            return storeVerdict(owner, operationId, policy, outcome, detailSha256);
         });
+    }
+
+    /** The first verdict of a (result, revision, policy, reviewer) is adopted; a later, different one is not recorded. */
+    private Review storeVerdict(StepOwner owner, long operationId, long policy, Review outcome, String detailSha256) {
+        Attempt attempt = requireAttempt(owner, operationId);
+        String result = resultHash(operationId);
+        var pointer = mapper.pointer(owner.requestId());
+        if (!"SETTLED".equals(attempt.status()) || !Outcome.RESULT_ADOPTED.name().equals(attempt.receiptOutcome())
+                || pointer == null) {
+            throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "Only a settled result can be reviewed.");
+        }
+        Verdict adopted = mapper.verdict(operationId, result, pointer.revisionSha256(), policy, pointer.reviewer());
+        if (adopted == null) {
+            mapper.insertVerdict(new Verdict(0, operationId, result, pointer.revisionSha256(), policy,
+                    pointer.reviewer(), outcome.name(), detailSha256));
+            adopted = mapper.verdict(operationId, result, pointer.revisionSha256(), policy, pointer.reviewer());
+        }
+        return policy == mapper.policyGeneration() ? Review.valueOf(adopted.outcome()) : null;
     }
 
     // ---------------------------------------------------------------- authorization of the next attempt
@@ -234,6 +269,7 @@ public class EffectAttemptService {
             if (kind == Kind.INPUT_CHANGE && previous != null && "RESERVED".equals(previous.status())
                     && !previous.dispatched()) {
                 closeUnsent(request, previous, "SUPERSEDED_BEFORE_DISPATCH");
+                files.applied(owner, mapper.byId(previous.id()), request.cancelled());
                 costs.apply(previous.id());
                 previous = mapper.byId(previous.id());
             }
@@ -251,6 +287,10 @@ public class EffectAttemptService {
             switch (kind) {
                 case UNEXECUTED_RETRY -> {
                     requireOutcome(previous, Outcome.NOT_EXECUTED);
+                    if (!permitted(owner, from, pointer)) {
+                        // The unsent attempt was itself a regeneration whose rejection no longer counts (I-RV-01).
+                        throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "The regeneration is no longer permitted.");
+                    }
                     basisType = "UNEXECUTED_EVIDENCE";
                     id = "operation:" + previous.id();
                     basisHash = previous.basisSha256();
@@ -522,6 +562,39 @@ public class EffectAttemptService {
                 files.item(attempt.id()));
     }
 
+    /** An effect of the step that is not settled and applied yet. */
+    public record Open(long operationId, String target, boolean dispatched, boolean settled) {}
+
+    public java.util.List<Open> open(StepOwner owner) {
+        return mapper.open(owner.requestId(), owner.stepId());
+    }
+
+    /**
+     * Ends a reservation that was never sent and can no longer be: not the current attempt, or reserved under an earlier
+     * policy or permission. One that is still valid is left for its own execution.
+     *
+     * @return true when the reservation was closed as not executed and applied
+     */
+    public boolean closeSuperseded(StepOwner owner, long operationId) {
+        return transactions.execute(() -> {
+            control.shared();
+            Request request = requireRequest(owner);
+            requireStep(owner);
+            Attempt attempt = requireAttempt(owner, operationId);
+            var target = new Target(attempt.logicalTarget(), attempt.inputGeneration(), attempt.retryNo());
+            var pointer = mapper.pointer(owner.requestId());
+            if (attempt.dispatched() || attempt.evidenceHash() != null || !"RESERVED".equals(attempt.status())
+                    || pointer == null || (attempt.policyGeneration() == mapper.policyGeneration()
+                            && target.equals(current(owner, target.key())) && permitted(owner, target, pointer))) {
+                return false;
+            }
+            closeUnsent(request, attempt, "SUPERSEDED_BEFORE_DISPATCH");
+            files.applied(owner, mapper.byId(operationId), request.cancelled());
+            costs.apply(operationId);
+            return true;
+        });
+    }
+
     public boolean dispatched(StepOwner owner, long operationId) {
         return requireAttempt(owner, operationId).dispatched();
     }
@@ -628,10 +701,22 @@ public class EffectAttemptService {
                 || !call.target().equals(current(owner, call.target().key()))) {
             return false;
         }
-        Authorization authorization = mapper.byTo(owner.requestId(), owner.stepId(), call.target().key(),
-                call.target().generation(), call.target().retry());
+        return permitted(owner, call.target(), pointer);
+    }
+
+    /** A retry of something never executed exercises the permission of the attempt it repeats. */
+    private boolean permitted(StepOwner owner, Target target, EffectAttemptMapper.Pointer pointer) {
+        Authorization authorization = mapper.byTo(owner.requestId(), owner.stepId(), target.key(), target.generation(),
+                target.retry());
+        while (authorization != null && Kind.UNEXECUTED_RETRY.name().equals(authorization.kind())) {
+            if (authorization.fromGeneration() == 1 && authorization.fromRetry() == 1) {
+                return true;
+            }
+            authorization = mapper.byTo(owner.requestId(), owner.stepId(), target.key(), authorization.fromGeneration(),
+                    authorization.fromRetry());
+        }
         if (authorization == null) {
-            return call.target().generation() == 1 && call.target().retry() == 1;
+            return target.generation() == 1 && target.retry() == 1;
         }
         if (!Kind.QUALITY_RETRY.name().equals(authorization.kind())) {
             return true;

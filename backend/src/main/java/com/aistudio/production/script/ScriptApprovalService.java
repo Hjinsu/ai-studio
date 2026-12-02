@@ -29,7 +29,8 @@ public class ScriptApprovalService {
     public record Candidate(int revisionNo, String scriptHash) {}
 
     /** Newest revision with the verdict that decided it, for the next rewrite and for the review screen. */
-    public record Latest(int revisionNo, String state, String scriptHash, String scriptJson, String verdictJson) {}
+    public record Latest(int revisionNo, String state, String scriptHash, String scriptJson, String verdictJson,
+            String exchange) {}
 
     private final ScriptApprovalMapper mapper;
     private final BudgetControlLock control;
@@ -48,45 +49,49 @@ public class ScriptApprovalService {
     }
 
     /** Stores the first script, or the rewrite that answers the latest "revision required" verdict. Replays return it. */
-    public Candidate submit(StepOwner owner, Script script, String evidenceSha256) {
+    public Candidate submit(StepOwner owner, Script script, String evidenceSha256, ScriptVerdict.Issued issued) {
         return transactions.execute(() -> {
             control.shared();
             lock(owner);
-            return doSubmit(owner, script, evidenceSha256);
+            return doSubmit(owner, script, evidenceSha256, issued);
         });
     }
 
     /**
-     * Applies a review to the current candidate once. A verdict for an older revision, or a second one for a decided
-     * revision, is only recorded; a verdict for a script or evidence this request never had is refused.
+     * Applies the verdict of one issued review to the revision submitted with it, once. A verdict for a revision that is
+     * no longer the candidate is only recorded with that revision; one for another script, evidence, reviewer or policy
+     * than issued is refused.
      *
      * @param serverPassed result of the deterministic server review of the same revision
      */
-    public Decision review(StepOwner owner, ScriptVerdict verdict, boolean serverPassed) {
+    public Decision review(StepOwner owner, ScriptVerdict.Issued issued, ScriptVerdict verdict, boolean serverPassed) {
         return transactions.execute(() -> {
             control.shared();
             lock(owner);
-            return doReview(owner.requestId(), verdict, serverPassed, true);
+            return doReview(owner.requestId(), issued, verdict, serverPassed, true);
         });
     }
 
     /** Both steps of one Worker exchange, inside the adoption transaction that already holds the request lock. */
     @Transactional(propagation = Propagation.MANDATORY)
-    public Decision decide(StepOwner owner, Script script, String evidenceSha256, ScriptVerdict verdict,
-            boolean serverPassed) {
+    public Decision decide(StepOwner owner, Script script, String evidenceSha256, ScriptVerdict.Issued issued,
+            ScriptVerdict verdict, boolean serverPassed) {
         lock(owner);
-        doSubmit(owner, script, evidenceSha256);
-        return doReview(owner.requestId(), verdict, serverPassed, true);
+        doSubmit(owner, script, evidenceSha256, issued);
+        return doReview(owner.requestId(), issued, verdict, serverPassed, true);
     }
 
-    /** A verdict issued under an earlier lease: kept as evidence when its script is known, never applied (§25-1). */
+    /**
+     * A verdict issued under an earlier lease: kept with the revision of its own exchange and never applied (§25-1).
+     * Without such a revision only the exchange keeps it, even if a later revision holds the same text.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
-    public boolean recordLate(StepOwner owner, ScriptVerdict verdict) {
+    public boolean recordLate(StepOwner owner, ScriptVerdict.Issued issued, ScriptVerdict verdict) {
         lock(owner);
-        if (mapper.reviewed(owner.requestId(), verdict.reviewedScriptHash(), verdict.evidenceHash()) == null) {
+        if (mapper.byExchange(owner.requestId(), issued.exchange()) == null) {
             return false;
         }
-        doReview(owner.requestId(), verdict, false, false);
+        doReview(owner.requestId(), issued, verdict, false, false);
         return true;
     }
 
@@ -120,23 +125,28 @@ public class ScriptApprovalService {
     public Latest latest(long requestId) {
         Revision revision = mapper.latest(requestId);
         return revision == null ? null : new Latest(revision.revisionNo(), revision.state(), revision.bodySha256(),
-                mapper.body(revision.id()), mapper.decidingVerdict(revision.id()));
+                mapper.body(revision.id()), mapper.decidingVerdict(revision.id()), revision.exchange());
     }
 
     public List<ScriptApprovalMapper.History> history(long requestId) {
         return mapper.history(requestId);
     }
 
-    private Candidate doSubmit(StepOwner owner, Script script, String evidenceSha256) {
+    private Candidate doSubmit(StepOwner owner, Script script, String evidenceSha256, ScriptVerdict.Issued issued) {
         requireHash(evidenceSha256);
         PlanningJson.Encoded body = PlanningJson.body(script);
         String hash = body.hash();
-        Revision latest = mapper.latest(owner.requestId());
-        if (latest != null && latest.bodySha256().equals(hash) && latest.evidenceSha256().equals(evidenceSha256)) {
-            return new Candidate(latest.revisionNo(), hash);
+        Revision same = mapper.byExchange(owner.requestId(), issued.exchange());
+        if (same != null) {
+            if (!same.bodySha256().equals(hash) || !same.evidenceSha256().equals(evidenceSha256)
+                    || !same.reviewer().equals(issued.reviewer()) || !same.policyVersion().equals(issued.policyVersion())) {
+                throw new ApiException(ErrorCode.RESOURCE_CONFLICT, "The exchange already submitted a different script.");
+            }
+            return new Candidate(same.revisionNo(), hash);
         }
+        Revision latest = mapper.latest(owner.requestId());
         if (latest == null) {
-            mapper.insertRevision(owner.requestId(), owner.stepId(), 1, body.json(), hash, evidenceSha256, null);
+            mapper.insertRevision(owner.requestId(), owner.stepId(), 1, body.json(), hash, evidenceSha256, null, issued);
             return new Candidate(1, hash);
         }
         if (!"REVISION_REQUIRED".equals(latest.state())) {
@@ -147,21 +157,23 @@ public class ScriptApprovalService {
             throw new ApiException(ErrorCode.RESOURCE_CONFLICT);
         }
         mapper.insertRevision(owner.requestId(), owner.stepId(), latest.revisionNo() + 1, body.json(), hash,
-                evidenceSha256, cause);
+                evidenceSha256, cause, issued);
         return new Candidate(latest.revisionNo() + 1, hash);
     }
 
-    private Decision doReview(long requestId, ScriptVerdict verdict, boolean serverPassed, boolean apply) {
+    private Decision doReview(long requestId, ScriptVerdict.Issued issued, ScriptVerdict verdict, boolean serverPassed,
+            boolean apply) {
         var payload = PlanningJson.encode(verdict);
-        Revision current = mapper.reviewed(requestId, verdict.reviewedScriptHash(), verdict.evidenceHash());
-        if (current == null) {
-            throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The verdict is not for a script of this request.");
+        Revision current = mapper.byExchange(requestId, issued.exchange());
+        if (current == null || !current.bodySha256().equals(verdict.reviewedScriptHash())
+                || !current.evidenceSha256().equals(verdict.evidenceHash())) {
+            throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The verdict is not for the script it was issued for.");
         }
-        String reviewer = verdict.reviewer() == null || verdict.reviewer().isBlank() ? "unknown" : verdict.reviewer();
-        String policy = verdict.policyVersion() == null || verdict.policyVersion().isBlank() ? "unknown"
-                : verdict.policyVersion();
-        if (reviewer.length() > 64 || policy.length() > 64 || reviewer.startsWith("human:")) {
-            throw ApiException.validation("verdict", "reviewer and policy are bounded");
+        String reviewer = current.reviewer();
+        String policy = current.policyVersion();
+        if (!reviewer.equals(verdict.reviewer()) || !policy.equals(verdict.policyVersion())
+                || !reviewer.equals(issued.reviewer()) || !policy.equals(issued.policyVersion())) {
+            throw ApiException.validation("verdict", "must come from the issued reviewer under the issued policy");
         }
         var stored = mapper.verdict(current.id(), policy, reviewer);
         if (stored != null) {

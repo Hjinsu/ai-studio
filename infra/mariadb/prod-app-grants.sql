@@ -53,3 +53,8 @@ GRANT SELECT, INSERT ON @DB@.production_script_revision TO '@APP_USER@'@'@APP_HO
 GRANT UPDATE (state) ON @DB@.production_script_revision TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT, INSERT ON @DB@.production_script_verdict TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT, INSERT ON @DB@.production_script_approval TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_hold TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (production_step_id, hold_code, subject_sha256, subject_ref, created_at) ON @DB@.production_hold TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_hold_decision TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_spending_hold TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (released_at) ON @DB@.production_spending_hold TO '@APP_USER@'@'@APP_HOST@';

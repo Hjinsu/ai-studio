@@ -113,7 +113,7 @@ class EffectAttemptIT {
             attempts.apply(owner, done.operationId());
             Target from = target;
             assertThatThrownBy(() -> next(owner, Kind.QUALITY_RETRY, from)).isInstanceOf(ApiException.class); // no verdict
-            attempts.recordVerdict(owner, done.operationId(), Review.REJECT, DETAIL);
+            attempts.recordVerdict(owner, done.operationId(), attempts.policyGeneration(), Review.REJECT, DETAIL);
             if (retry == 3) {
                 assertThatThrownBy(() -> next(owner, Kind.QUALITY_RETRY, from)).isInstanceOf(ApiException.class);
             } else {
@@ -128,9 +128,9 @@ class EffectAttemptIT {
         StepOwner passed = owner();
         Result done = run(passed, IMAGE, executed());
         attempts.apply(passed, done.operationId());
-        attempts.recordVerdict(passed, done.operationId(), Review.PASS, DETAIL);
+        attempts.recordVerdict(passed, done.operationId(), attempts.policyGeneration(), Review.PASS, DETAIL);
         // a second, different verdict for the same result and conditions never replaces the adopted one
-        assertThat(attempts.recordVerdict(passed, done.operationId(), Review.REJECT, DETAIL)).isEqualTo(Review.PASS);
+        assertThat(attempts.recordVerdict(passed, done.operationId(), attempts.policyGeneration(), Review.REJECT, DETAIL)).isEqualTo(Review.PASS);
         assertThatThrownBy(() -> next(passed, Kind.QUALITY_RETRY, IMAGE)).isInstanceOf(ApiException.class);
         assertThat(count("production_effect_authorization", passed)).isZero();
     }
@@ -140,14 +140,14 @@ class EffectAttemptIT {
         StepOwner owner = owner();
         Result done = run(owner, IMAGE, executed());
         attempts.apply(owner, done.operationId());
-        attempts.recordVerdict(owner, done.operationId(), Review.UNCERTAIN, DETAIL);
+        attempts.recordVerdict(owner, done.operationId(), attempts.policyGeneration(), Review.UNCERTAIN, DETAIL);
         assertThatThrownBy(() -> next(owner, Kind.QUALITY_RETRY, IMAGE)).isInstanceOf(ApiException.class);
 
         Target clip = new Target("video:S1#1", 1, 1);
         for (int i = 0; i < 2; i++) {
             Result clipDone = run(owner, clip, executed());
             attempts.apply(owner, clipDone.operationId());
-            attempts.recordVerdict(owner, clipDone.operationId(), Review.REJECT, DETAIL);
+            attempts.recordVerdict(owner, clipDone.operationId(), attempts.policyGeneration(), Review.REJECT, DETAIL);
             if (i == 0) {
                 clip = next(owner, Kind.QUALITY_RETRY, clip);
             }
@@ -161,7 +161,7 @@ class EffectAttemptIT {
         StepOwner owner = owner();
         Result done = run(owner, IMAGE, executed());
         attempts.apply(owner, done.operationId());
-        attempts.recordVerdict(owner, done.operationId(), Review.REJECT, DETAIL);
+        attempts.recordVerdict(owner, done.operationId(), attempts.policyGeneration(), Review.REJECT, DETAIL);
         List<Object> results = race(6, () -> next(owner, Kind.QUALITY_RETRY, IMAGE));
         assertThat(results).allMatch(new Target("image:S1#1", 1, 2)::equals);
         assertThat(count("production_effect_authorization", owner)).isEqualTo(1);
@@ -201,16 +201,16 @@ class EffectAttemptIT {
         StepOwner owner = owner();
         Result first = run(owner, IMAGE, executed());
         attempts.apply(owner, first.operationId());
-        attempts.recordVerdict(owner, first.operationId(), Review.REJECT, DETAIL);
+        attempts.recordVerdict(owner, first.operationId(), attempts.policyGeneration(), Review.REJECT, DETAIL);
         Target second = next(owner, Kind.QUALITY_RETRY, IMAGE);
         Result secondDone = run(owner, second, executed());
         attempts.apply(owner, secondDone.operationId());
-        attempts.recordVerdict(owner, secondDone.operationId(), Review.REJECT, DETAIL);
+        attempts.recordVerdict(owner, secondDone.operationId(), attempts.policyGeneration(), Review.REJECT, DETAIL);
         Target third = attempts.authorize(owner, Kind.INPUT_CHANGE, second, "plan-2", "e".repeat(64), TEN, BigDecimal.ZERO);
         assertThat(third).isEqualTo(new Target("image:S1#1", 2, 1));
         Result thirdDone = execute(owner, third, "e".repeat(64), executed());
         attempts.apply(owner, thirdDone.operationId());
-        attempts.recordVerdict(owner, thirdDone.operationId(), Review.REJECT, DETAIL);
+        attempts.recordVerdict(owner, thirdDone.operationId(), attempts.policyGeneration(), Review.REJECT, DETAIL);
         Target fourth = next(owner, Kind.QUALITY_RETRY, third); // second and last quality retry of this target
         assertThat(fourth).isEqualTo(new Target("image:S1#1", 2, 2));
 
@@ -321,7 +321,7 @@ class EffectAttemptIT {
         StepOwner owner = owner();
         Result done = run(owner, IMAGE, executed());
         attempts.apply(owner, done.operationId());
-        attempts.recordVerdict(owner, done.operationId(), Review.REJECT, DETAIL);
+        attempts.recordVerdict(owner, done.operationId(), attempts.policyGeneration(), Review.REJECT, DETAIL);
         Target retry = next(owner, Kind.QUALITY_RETRY, IMAGE);
         attempts.advancePolicy(actor(), "new review policy");
         assertThat(run(owner, retry, executed()).status()).isEqualTo(Status.REJECTED); // before reservation
@@ -330,7 +330,7 @@ class EffectAttemptIT {
         StepOwner second = owner();
         Result secondDone = run(second, IMAGE, executed());
         attempts.apply(second, secondDone.operationId());
-        attempts.recordVerdict(second, secondDone.operationId(), Review.REJECT, DETAIL);
+        attempts.recordVerdict(second, secondDone.operationId(), attempts.policyGeneration(), Review.REJECT, DETAIL);
         Target secondRetry = next(second, Kind.QUALITY_RETRY, IMAGE);
         reserveOnly(second, secondRetry);
         attempts.pointTo(second, "1".repeat(64), "vision-1"); // the revision moved after the reservation
@@ -340,7 +340,84 @@ class EffectAttemptIT {
         assertThat(sends).hasValue(0);
         assertThat(reserved(second)).isEqualByComparingTo("0");
         // late evidence of the earlier result is kept but the old revision's verdict is no longer current
-        assertThat(attempts.recordVerdict(second, secondDone.operationId(), Review.PASS, DETAIL)).isEqualTo(Review.PASS);
+        assertThat(attempts.recordVerdict(second, secondDone.operationId(), attempts.policyGeneration(), Review.PASS, DETAIL)).isEqualTo(Review.PASS);
+    }
+
+    /** I-RV-01: what a policy change ended is not an ordinary "never ran"; the plain retry of one still works. */
+    @Test
+    void aRegenerationThatLostItsRejectionIsNeverRetriedAsUnexecuted() throws Exception {
+        StepOwner owner = owner();
+        Result done = run(owner, IMAGE, executed());
+        attempts.apply(owner, done.operationId());
+        attempts.recordVerdict(owner, done.operationId(), attempts.policyGeneration(), Review.REJECT, DETAIL);
+        Target retry = next(owner, Kind.QUALITY_RETRY, IMAGE);
+        reserveOnly(owner, retry);
+        attempts.advancePolicy(actor(), "the rejecting policy is gone");
+        sends.set(0);
+        Result superseded = run(owner, retry, executed());
+        assertThat(superseded.outcome()).isEqualTo(Outcome.NOT_EXECUTED);
+        attempts.apply(owner, superseded.operationId());
+        assertThatThrownBy(() -> next(owner, Kind.UNEXECUTED_RETRY, retry)).isInstanceOf(ApiException.class);
+        assertThat(run(owner, new Target(IMAGE.key(), 1, 3), executed()).status()).isEqualTo(Status.REJECTED);
+        assertThat(sends).hasValue(0);
+        assertThat(count("production_effect_authorization", owner)).isEqualTo(1);
+
+        // a retry granted while the rejection still counted loses its permission together with the rejection
+        StepOwner other = owner();
+        Result first = run(other, IMAGE, executed());
+        attempts.apply(other, first.operationId());
+        attempts.recordVerdict(other, first.operationId(), attempts.policyGeneration(), Review.REJECT, DETAIL);
+        Target second = next(other, Kind.QUALITY_RETRY, IMAGE);
+        reserveOnly(other, second);
+        assertThat(jdbc.update("UPDATE budget_bucket b JOIN budget_policy p ON p.id = b.policy_id JOIN "
+                + "production_request r ON r.channel_id = p.channel_id SET b.period_end = b.period_start + INTERVAL 1 SECOND "
+                + "WHERE r.id = ? AND p.scope = 'CHANNEL'", other.requestId())).isEqualTo(1); // the budget day ended
+        Result ended = run(other, second, executed());
+        assertThat(ended.outcome()).isEqualTo(Outcome.NOT_EXECUTED);
+        attempts.apply(other, ended.operationId());
+        Target third = next(other, Kind.UNEXECUTED_RETRY, second); // the rejection is still current
+        attempts.advancePolicy(actor(), "now it is not");
+        assertThat(run(other, third, executed()).status()).isEqualTo(Status.REJECTED);
+        assertThat(sends).hasValue(1);
+    }
+
+    /** I-RV-02: an answer belongs to the policy, revision and reviewer its review was sent under. */
+    @Test
+    void aReviewCountsOnlyUnderTheConditionsItWasDispatchedWith() throws Exception {
+        StepOwner owner = owner();
+        Result image = run(owner, IMAGE, executed());
+        attempts.apply(owner, image.operationId());
+        long policy = attempts.policyGeneration();
+        long review = review(owner, "review:image:S1#1.1.1.p" + policy, REVISION, "vision-1", "PASS");
+        attempts.advancePolicy(actor(), "changed while the answer was on its way");
+        assertThat(attempts.recordVerdict(owner, image.operationId(), review)).isNull();
+        assertThat(verdictPolicies(owner)).containsExactly(policy); // kept as evidence of the old policy, only there
+
+        long current = review(owner, "review:image:S1#1.1.1.p" + (policy + 1), REVISION, "vision-1", "REJECT");
+        assertThat(attempts.recordVerdict(owner, image.operationId(), current)).isEqualTo(Review.REJECT);
+        assertThat(verdictPolicies(owner)).containsExactly(policy, policy + 1);
+
+        long oldReviewer = review(owner, "review:old", REVISION, "vision-0", "PASS");
+        assertThat(attempts.recordVerdict(owner, image.operationId(), oldReviewer)).isNull();
+        long odd = review(owner, "review:odd", REVISION, "vision-1", "looks fine");
+        attempts.pointTo(owner, "1".repeat(64), "vision-1");
+        assertThat(attempts.recordVerdict(owner, image.operationId(), odd)).isNull(); // another revision now
+        assertThat(verdictPolicies(owner)).hasSize(2);
+        assertThatThrownBy(() -> attempts.recordVerdict(owner, image.operationId(), Long.MAX_VALUE))
+                .isInstanceOf(ApiException.class);
+    }
+
+    private long review(StepOwner owner, String key, String revision, String reviewer, String answer) {
+        Result done = execute(owner, new Target(key, 1, 1), EffectAttemptService.reviewInput("8".repeat(64), revision,
+                reviewer), new Observation.Executed("prov-" + key.length(), "COMPLETED", answer, "9".repeat(64), TEN, PROOF,
+                "review"));
+        attempts.apply(owner, done.operationId());
+        return done.operationId();
+    }
+
+    private List<Long> verdictPolicies(StepOwner owner) {
+        return jdbc.queryForList("SELECT v.policy_generation FROM production_effect_verdict v JOIN provider_operation o "
+                + "ON o.id = v.operation_id WHERE o.production_request_id = ? ORDER BY v.id", Long.class, owner.requestId());
     }
 
     @Test
@@ -349,7 +426,7 @@ class EffectAttemptIT {
             StepOwner owner = owner();
             Result done = run(owner, IMAGE, executed());
             attempts.apply(owner, done.operationId());
-            attempts.recordVerdict(owner, done.operationId(), Review.REJECT, DETAIL);
+            attempts.recordVerdict(owner, done.operationId(), attempts.policyGeneration(), Review.REJECT, DETAIL);
             Target retry = next(owner, Kind.QUALITY_RETRY, IMAGE);
             var go = new CountDownLatch(1);
             try (var pool = Executors.newFixedThreadPool(2)) {
@@ -381,7 +458,7 @@ class EffectAttemptIT {
         StepOwner owner = owner(); // request limit 100
         Result done = run(owner, IMAGE, executed());
         attempts.apply(owner, done.operationId());
-        attempts.recordVerdict(owner, done.operationId(), Review.REJECT, DETAIL);
+        attempts.recordVerdict(owner, done.operationId(), attempts.policyGeneration(), Review.REJECT, DETAIL);
         assertThatThrownBy(() -> attempts.authorize(owner, Kind.QUALITY_RETRY, IMAGE, null, null, TEN,
                 new BigDecimal("81"))).isInstanceOf(ApiException.class); // 10 + 10 + 81 > 100
         Target retry = attempts.authorize(owner, Kind.QUALITY_RETRY, IMAGE, null, null, TEN, new BigDecimal("80"));
@@ -450,8 +527,9 @@ class EffectAttemptIT {
     // ---------------------------------------------------------------- helpers
     private void approveScript(long id) {
         jdbc.update("INSERT INTO production_script_revision (production_request_id, production_step_id, revision_no, "
-                + "body_json, body_sha256, evidence_sha256, state) SELECT production_request_id, id, 1, '{}', "
-                + "SHA2('{}', 256), SHA2('{}', 256), 'APPROVED' FROM production_step WHERE production_request_id = ? "
+                + "body_json, body_sha256, evidence_sha256, state, exchange_ref, reviewer, policy_version) SELECT "
+                + "production_request_id, id, 1, '{}', SHA2('{}', 256), SHA2('{}', 256), 'APPROVED', 'e1', 'r', 'p' "
+                + "FROM production_step WHERE production_request_id = ? "
                 + "AND stage = 'SCRIPT'", id);
         jdbc.update("INSERT INTO production_script_verdict (script_revision_id, policy_version, reviewer, decision, score, "
                 + "payload_json, payload_sha256) SELECT id, 'p', 'r', 'APPROVED', 95, '{}', SHA2('{}', 256) "

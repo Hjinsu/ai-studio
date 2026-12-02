@@ -180,7 +180,8 @@ public class WorkerStageAdoption {
             throw new IllegalArgumentException("The verdict reviews a different script or evidence");
         }
         var validation = scriptValidation(input, script);
-        var decision = scripts.decide(owner, script, input.researchRef().bodyHash(), verdict, !validation.blocked());
+        var decision = scripts.decide(owner, script, input.researchRef().bodyHash(),
+                com.aistudio.production.script.ScriptVerdict.Issued.worker(identity.jobId()), verdict, !validation.blocked());
         int changed = switch (decision) {
             case APPROVED -> {
                 planning.applyWorker(owner, identity.jobId(), ProductionStage.SCRIPT, fixedInput, draft, validation);
@@ -214,9 +215,10 @@ public class WorkerStageAdoption {
     /** Stores the script a person approved; returns the step result reference. The request lock is held. */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public String adoptApprovedScript(long requestId, long stepId, String scriptHash) {
-        var job = jobs.byDraft(requestId, stepId, scriptHash);
         var latest = scripts.latest(requestId);
-        if (job == null || latest == null || !latest.scriptHash().equals(scriptHash)) {
+        var job = latest == null || !latest.exchange().startsWith("worker:") ? null : jobs.applied(requestId, stepId,
+                Long.parseLong(latest.exchange().substring("worker:".length())), scriptHash);
+        if (job == null || !latest.scriptHash().equals(scriptHash)) {
             throw new IllegalStateException("The approved script has no Worker exchange");
         }
         var input = json.readValue(job.inputJson(), ProductionPlanning.ScriptInput.class);
@@ -257,7 +259,9 @@ public class WorkerStageAdoption {
     public boolean recordLate(StepOwner owner, WorkerExchange.Draft draft, WorkerExchange.Review review) {
         return exchanges.recordLate(owner, draft, review, body -> {
             if (review.identity().stage() == ProductionStage.SCRIPT && requests.lock(owner.requestId()).attempts()) {
-                scripts.recordLate(owner, readCanonical(body, com.aistudio.production.script.ScriptVerdict.class));
+                scripts.recordLate(owner,
+                        com.aistudio.production.script.ScriptVerdict.Issued.worker(review.identity().jobId()),
+                        readCanonical(body, com.aistudio.production.script.ScriptVerdict.class));
             }
         });
     }

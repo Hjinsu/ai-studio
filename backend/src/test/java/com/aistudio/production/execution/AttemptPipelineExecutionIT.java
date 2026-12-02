@@ -66,6 +66,8 @@ import com.aistudio.security.AdminAccountService;
         "ai-studio.production.executor.enabled=true",
         "ai-studio.production.executor.auto-start=false",
         "ai-studio.production.executor.recovery-recheck=PT1H",
+        "ai-studio.production.planning-enabled=true",
+        "ai-studio.production.media.enabled=true",
         "ai-studio.production.media.attempt-pipeline-enabled=true" })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -95,10 +97,38 @@ class AttemptPipelineExecutionIT {
         registry.add("spring.datasource.password", () -> APP_PASSWORD);
         registry.add("spring.flyway.user", () -> DB.server().user());
         registry.add("spring.flyway.password", () -> DB.server().password());
+        registry.add("ai-studio.production.media.storage-root", () -> {
+            try {
+                return java.nio.file.Files.createTempDirectory("ai-studio-attempt-it-").toRealPath().toString();
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
     }
 
     @TestConfiguration(proxyBeanMethods = false)
     static class Fakes {
+        @Bean
+        @org.springframework.context.annotation.Primary
+        com.aistudio.production.contract.MediaProcessRunner noProcesses() {
+            return new com.aistudio.production.contract.MediaProcessRunner() {
+                @Override
+                public boolean ready() {
+                    return true;
+                }
+
+                @Override
+                public java.nio.file.Path prepare(Scratch scratch) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public Result run(Command command, java.util.function.BooleanSupplier cancelled) {
+                    throw new UnsupportedOperationException();
+                }
+            };
+        }
+
         @Bean
         AttemptStageWork attemptStageWork(EffectAttemptService attempts, ScriptApprovalService scripts) {
             return new AttemptMediaWork(attempts, scripts, id -> {
@@ -117,6 +147,7 @@ class AttemptPipelineExecutionIT {
     @Autowired BudgetControlService control;
     @Autowired ScriptApprovalService scripts;
     @Autowired ProductionExecutor executor;
+    @Autowired EffectAttemptService attempts;
     private final JdbcTemplate jdbc = new JdbcTemplate(DB.dataSource());
 
     @BeforeAll
@@ -136,8 +167,7 @@ class AttemptPipelineExecutionIT {
     void anApprovedScriptRunsToReviewedClipsOnceAndStopsBeforeTheUnimplementedStages() throws Exception {
         long id = request("3000", spec(null));
         run();
-        assertThat(steps(id)).containsEntry("TTS", "SUCCEEDED").containsEntry("IMAGE", "SUCCEEDED")
-                .containsEntry("SUBTITLE", "PENDING");
+        assertThat(steps(id)).containsEntry("TTS", "SUCCEEDED").containsEntry("IMAGE", "SUCCEEDED");
         assertThat(suppliers.sent).containsExactly("tts", "image:A", "review:image:A", "video:A", "review:video:A",
                 "image:B", "review:image:B", "video:B", "review:video:B");
         assertThat(suppliers.references).containsEntry("A", List.of("1".repeat(64))).containsEntry("B", List.of());
@@ -150,6 +180,48 @@ class AttemptPipelineExecutionIT {
                 .isTrue();
     }
 
+    /** I-RV-02, synchronous: the policy changes between the review's permission and its answer. */
+    @Test
+    void anAnswerGivenUnderAnOldPolicyIsReviewedAgainUnderTheCurrentOne() throws Exception {
+        long id = request("3000", spec(null));
+        suppliers.onReview = () -> attempts.advancePolicy(actor(), "while the reviewer answers");
+        run();
+        assertThat(suppliers.sent).startsWith("tts", "image:A", "review:image:A", "review:image:A", "video:A");
+        assertThat(suppliers.sent.stream().filter("review:image:A"::equals)).hasSize(2);
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(recognized(id)).isEqualByComparingTo("650"); // one more review, no second image
+        assertThat(open(id)).isZero();
+    }
+
+    /** I-RV-02, asynchronous: the old review is found again by its own operation, settled, and not sent a second time. */
+    @Test
+    void aWaitingReviewOfAnOldPolicyIsStillCollectedAndNeverCountsForTheNewOne() throws Exception {
+        for (boolean lost : new boolean[] {true, false}) {
+            suppliers.reset();
+            long id = request("3000", spec(null));
+            (lost ? suppliers.lost : suppliers.accepted).add("review:image:A");
+            suppliers.polls = op -> new Observation.Unknown(null, "UNREACHABLE");
+            run();
+            assertThat(steps(id)).containsEntry("IMAGE", "RECOVERY_REQUIRED");
+            attempts.advancePolicy(actor(), "while the review is outstanding");
+            due(id);
+            run();
+            assertThat(suppliers.sent).containsExactly("tts", "image:A", "review:image:A"); // asked, nothing new sent
+            assertThat(open(id)).isEqualTo(1);
+            suppliers.lost.clear();
+            suppliers.accepted.clear();
+            due(id);
+            suppliers.polls = op -> new Observation.Executed(lost ? "prov-" + op : "job-" + op, "COMPLETED", "PASS",
+                    FakeSuppliers.sha("PASS" + op), BigDecimal.TEN, FakeSuppliers.sha("proof" + op), "fake");
+            suppliers.reviews("image:A", "REJECT", "PASS"); // the current policy rejects what the old one passed
+            run();
+            assertThat(suppliers.sent.subList(0, 6)).containsExactly("tts", "image:A", "review:image:A", "review:image:A",
+                    "image:A", "review:image:A");
+            assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+            assertThat(open(id)).isZero();
+        }
+    }
+
     @Test
     void aRejectedImageIsRegeneratedAndAnExhaustedClipWaitsForAPerson() throws Exception {
         long id = request("3000", spec(null));
@@ -160,7 +232,7 @@ class AttemptPipelineExecutionIT {
         assertThat(suppliers.sent.stream().filter("video:A"::equals)).hasSize(2); // first and one retry (U7)
         assertThat(suppliers.sent).doesNotContain("image:B");
         assertThat(steps(id)).containsEntry("IMAGE", "RETRY_WAIT");
-        assertThat(code(id, "IMAGE")).isEqualTo("MEDIA_HUMAN_REVIEW_REQUIRED");
+        assertThat(code(id, "IMAGE")).isEqualTo("MEDIA_QUALITY_LIMIT");
         assertThat(open(id)).isZero();
         int sent = suppliers.sent.size();
         run();
@@ -173,7 +245,7 @@ class AttemptPipelineExecutionIT {
         suppliers.reviews("image:A", "maybe");
         run();
         assertThat(suppliers.sent).containsExactly("tts", "image:A", "review:image:A");
-        assertThat(code(id, "IMAGE")).isEqualTo("MEDIA_HUMAN_REVIEW_REQUIRED");
+        assertThat(code(id, "IMAGE")).isEqualTo("MEDIA_REVIEW_UNCERTAIN");
     }
 
     @Test
@@ -219,7 +291,7 @@ class AttemptPipelineExecutionIT {
         suppliers.failed.add("image:A");
         run();
         assertThat(suppliers.sent).containsExactly("tts", "image:A");
-        assertThat(code(id, "IMAGE")).isEqualTo("MEDIA_HUMAN_REVIEW_REQUIRED");
+        assertThat(code(id, "IMAGE")).isEqualTo("MEDIA_EXECUTED_FAILED");
         assertThat(recognized(id)).isEqualByComparingTo("200");
         assertThat(open(id)).isZero();
     }
@@ -230,7 +302,7 @@ class AttemptPipelineExecutionIT {
         suppliers.frames = 60;
         run();
         assertThat(suppliers.sent).containsExactly("tts", "image:A", "review:image:A", "video:A");
-        assertThat(code(id, "IMAGE")).isEqualTo("MEDIA_HUMAN_REVIEW_REQUIRED");
+        assertThat(code(id, "IMAGE")).isEqualTo("MEDIA_CLIP_SHORT");
     }
 
     @Test
@@ -242,8 +314,10 @@ class AttemptPipelineExecutionIT {
         run();
         run();
         assertThat(suppliers.sent).isEmpty();
+        var codes = Map.of(unapproved, "MEDIA_SCRIPT_NOT_APPROVED", risky, "MEDIA_SPEC_REVIEW_REQUIRED", small,
+                "EFFECT_REJECTED");
         for (long id : List.of(unapproved, risky, small)) {
-            assertThat(code(id, "TTS")).isEqualTo("MEDIA_HUMAN_REVIEW_REQUIRED");
+            assertThat(code(id, "TTS")).isEqualTo(codes.get(id));
             assertThat(recognized(id)).isEqualByComparingTo("0");
             assertThat(open(id)).isZero();
         }
@@ -335,11 +409,19 @@ class AttemptPipelineExecutionIT {
         jdbc.update("UPDATE production_step SET status = 'RUNNING' WHERE id = ?", step);
         if (approve) {
             var owner = new StepOwner(id, step, "seed", 1);
-            var candidate = scripts.submit(owner, SCRIPT, EVIDENCE);
+            var issued = new ScriptVerdict.Issued("e1", "fake", "p1");
+            var candidate = scripts.submit(owner, SCRIPT, EVIDENCE, issued);
             var scores = new HashMap<>(ScriptVerdict.MAXIMUM);
-            scripts.review(owner, new ScriptVerdict(ScriptVerdict.Word.PASS, 100, scores, List.of(), List.of(), "fake",
-                    "p1", candidate.scriptHash(), EVIDENCE), true);
+            scripts.review(owner, issued, new ScriptVerdict(ScriptVerdict.Word.PASS, 100, scores, List.of(), List.of(),
+                    "fake", "p1", candidate.scriptHash(), EVIDENCE), true);
         }
+        var fixtures = new com.aistudio.content.ContentFixtures(jdbc);
+        long config = jdbc.queryForObject("SELECT channel_config_id FROM production_request WHERE id = ?", Long.class, id);
+        var content = fixtures.content(channel, fixtures.topic(channel), config);
+        long run = fixtures.activate(content.contentId(), content.revisionId(), 1);
+        jdbc.update("UPDATE content_run SET status = 'RUNNING', started_at = UTC_TIMESTAMP(6) WHERE id = ?", run);
+        jdbc.update("UPDATE production_request SET content_id = ?, run_id = ?, selection_hash = SHA2('s', 256) WHERE id = ?",
+                content.contentId(), run, id);
         jdbc.update("UPDATE production_step SET status = 'SUCCEEDED' WHERE production_request_id = ? AND stage IN "
                 + "('DISCOVER', 'SELECT', 'RESEARCH', 'SCRIPT', 'SCENES')", id);
         jdbc.update("UPDATE production_request SET lease_owner = NULL, lease_until = NULL WHERE id = ?", id);
@@ -356,6 +438,7 @@ class AttemptPipelineExecutionIT {
         private final List<String> failed = new ArrayList<>();
         private final short[] narration = narration();
         private Function<Long, Observation> polls;
+        private Runnable onReview = () -> { };
         private int frames;
         private boolean failFramesOnce;
 
@@ -369,6 +452,7 @@ class AttemptPipelineExecutionIT {
             polls = op -> new Observation.Unknown(null, "UNREACHABLE");
             frames = 150;
             failFramesOnce = false;
+            onReview = () -> { };
         }
 
         void reviews(String subject, String... values) {
@@ -424,6 +508,15 @@ class AttemptPipelineExecutionIT {
         @Override
         public Observation review(long op, String subject, String resultSha256) {
             sent.add("review:" + subject);
+            Runnable change = onReview;
+            onReview = () -> { };
+            change.run();
+            if (lost.contains("review:" + subject)) {
+                return new Observation.Unknown(null, "TIMEOUT");
+            }
+            if (accepted.contains("review:" + subject)) {
+                return new Observation.Accepted("job-" + op, "IN_QUEUE");
+            }
             Deque<String> queue = answers.get(subject);
             String answer = queue == null || queue.isEmpty() ? "PASS" : queue.pop();
             return new Observation.Executed("prov-" + op, "COMPLETED", answer, sha(answer + op), BigDecimal.TEN,

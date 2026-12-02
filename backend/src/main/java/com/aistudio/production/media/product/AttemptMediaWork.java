@@ -16,7 +16,7 @@ import com.aistudio.production.contract.ProductionPlanning.Segment;
 import com.aistudio.production.contract.ProductionSpec;
 import com.aistudio.production.contract.ProductionSpec.Reference;
 import com.aistudio.production.contract.ProductionSpec.Shot;
-import com.aistudio.production.contract.ProductionStage;
+import com.aistudio.production.contract.MediaStageWork.Context;
 import com.aistudio.production.cost.EffectAttemptService;
 import com.aistudio.production.cost.EffectAttemptService.Adopted;
 import com.aistudio.production.cost.EffectAttemptService.Call;
@@ -90,21 +90,50 @@ public final class AttemptMediaWork implements AttemptStageWork {
     }
 
     @Override
-    public Outcome run(StepOwner owner, ProductionStage stage) {
+    public Outcome run(Context context) {
+        StepOwner owner = context.owner();
         try {
+            resume(owner); // before anything can stop this run: what was sent is settled whatever changed since
             Plan plan = plans.load(owner.requestId());
             check(owner, plan);
             attempts.pointTo(owner, plan.specHash(), providers.reviewer());
-            switch (stage) {
+            for (var open : attempts.open(owner)) {
+                attempts.closeSuperseded(owner, open.operationId());
+            }
+            switch (context.stage()) {
                 case TTS -> narrate(owner, plan);
                 case IMAGE -> shots(owner, plan);
-                default -> throw new IllegalArgumentException("Not a paid media stage: " + stage);
+                default -> throw new IllegalArgumentException("Not a paid media stage: " + context.stage());
             }
-            return new Outcome(State.DONE, null);
+            return new Outcome(State.DONE, null, null);
         } catch (Stop stop) {
-            return new Outcome(stop.state, stop.code);
+            return new Outcome(stop.state, stop.code, null);
         } catch (MediaFailure held) {
-            return new Outcome(State.HOLD, held.code());
+            return new Outcome(State.HOLD, held.code(), null);
+        }
+    }
+
+    /**
+     * Finishes what an earlier run left open, by the operation's own id: a policy or input that changed meanwhile gives
+     * the next effect another key, and the effect that was already sent must still be queried and settled (I-RV-02).
+     */
+    private void resume(StepOwner owner) {
+        for (var open : attempts.open(owner)) {
+            if (!open.dispatched() && !open.settled()) {
+                continue;
+            }
+            Result result = open.settled() ? new Result(Status.SETTLED, open.operationId(), null)
+                    : query(owner, open.operationId());
+            finish(owner, result);
+        }
+    }
+
+    private void finish(StepOwner owner, Result result) {
+        switch (result.status()) {
+            case WAITING -> throw new Stop(State.WAITING, "MEDIA_SUPPLIER_QUEUED");
+            case RECOVERY_REQUIRED -> throw new Stop(State.UNKNOWN, "EFFECT_UNKNOWN");
+            case REJECTED -> throw new Stop(State.HOLD, "EFFECT_REJECTED");
+            case SETTLED -> attempts.apply(owner, result.operationId());
         }
     }
 
@@ -171,11 +200,13 @@ public final class AttemptMediaWork implements AttemptStageWork {
             Target target = attempts.current(owner, key);
             String subject = "review:" + key + "." + target.generation() + "." + target.retry() + ".p"
                     + attempts.policyGeneration();
-            Adopted review = effect(owner, plan, subject, CanonicalJson.sha256(Map.of("result", result.resultSha256(),
-                    "spec", plan.specHash(), "reviewer", providers.reviewer())), prices.review(), after,
+            Adopted review = effect(owner, plan, subject, EffectAttemptService.reviewInput(result.resultSha256(),
+                    plan.specHash(), providers.reviewer()), prices.review(), after,
                     id -> providers.review(id, key, result.resultSha256()));
-            Review verdict = attempts.recordVerdict(owner, result.operationId(), verdict(review.resultRef()),
-                    review.resultSha256());
+            Review verdict = attempts.recordVerdict(owner, result.operationId(), review.operationId());
+            if (verdict == null) {
+                continue; // the policy changed while the review ran; the result is reviewed under the current one
+            }
             if (verdict == Review.PASS) {
                 return result;
             }
@@ -195,12 +226,7 @@ public final class AttemptMediaWork implements AttemptStageWork {
             if (result.status() == Status.RECOVERY_REQUIRED && result.operationId() != null) {
                 result = query(owner, result.operationId());
             }
-            switch (result.status()) {
-                case WAITING -> throw new Stop(State.WAITING, "MEDIA_SUPPLIER_QUEUED");
-                case RECOVERY_REQUIRED -> throw new Stop(State.UNKNOWN, "EFFECT_UNKNOWN");
-                case REJECTED -> throw new Stop(State.HOLD, "EFFECT_REJECTED");
-                case SETTLED -> attempts.apply(owner, result.operationId());
-            }
+            finish(owner, result);
             if (result.outcome() == ProductionCostPort.Outcome.RESULT_ADOPTED) {
                 return attempts.adopted(owner, result.operationId());
             }
@@ -235,6 +261,9 @@ public final class AttemptMediaWork implements AttemptStageWork {
             if (e.errorCode() == ErrorCode.BUDGET_EXCEEDED) {
                 throw new Stop(State.HOLD, "MEDIA_BUDGET_EXCEEDED");
             }
+            if (e.errorCode() == ErrorCode.PREREQUISITE_NOT_MET) {
+                throw new Stop(State.HOLD, "MEDIA_RETRY_SUPERSEDED");
+            }
             throw e;
         }
     }
@@ -262,9 +291,14 @@ public final class AttemptMediaWork implements AttemptStageWork {
                 pcmHash, PlanningJson.encode(alignment).hash(), plan.bucketMarginFrames()));
     }
 
-    private static Set<String> musts(ProductionSpec spec, Shot shot) {
+    static Set<String> musts(ProductionSpec spec, Shot shot) {
         Set<String> musts = new java.util.HashSet<>();
-        shot.characters().forEach(c -> musts.add("character:" + c.characterId()));
+        shot.characters().forEach(c -> {
+            musts.add("character:" + c.characterId());
+            if (c.action() != null && !c.action().isBlank()) {
+                musts.add("action:" + c.characterId() + ":" + c.action().strip()); // I-RV-04
+            }
+        });
         if (spec.thumbnail() != null && shot.id().equals(spec.thumbnail().shotId())) {
             musts.add("thumbnail");
         }
@@ -291,15 +325,6 @@ public final class AttemptMediaWork implements AttemptStageWork {
         }
     }
 
-    /** Anything but a clear answer is uncertain and never passes. */
-    private static Review verdict(String reference) {
-        for (Review review : Review.values()) {
-            if (review.name().equals(reference)) {
-                return review;
-            }
-        }
-        return Review.UNCERTAIN;
-    }
 
     private static final class Stop extends RuntimeException {
         private final State state;

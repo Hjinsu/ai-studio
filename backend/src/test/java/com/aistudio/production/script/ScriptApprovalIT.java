@@ -60,44 +60,87 @@ class ScriptApprovalIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired BudgetPolicyService policies;
     @Autowired ScriptApprovalService scripts;
+    @Autowired com.aistudio.shared.db.LockRetryingTransactions transactions;
+    private static final ScriptVerdict.Issued E1 = issued("e1");
+    private static final ScriptVerdict.Issued E2 = issued("e2");
+    private static final ScriptVerdict.Issued E3 = issued("e3");
+    private static final ScriptVerdict.Issued E4 = issued("e4");
+
+    private static ScriptVerdict.Issued issued(String exchange) {
+        return new ScriptVerdict.Issued(exchange, "reviewer", "p1");
+    }
 
     @Test
     void aPassedScriptIsApprovedOnceAndOnlyThatExactScriptOpensTheGate() throws Exception {
         StepOwner owner = owner();
-        var first = scripts.submit(owner, script("one"), EVIDENCE);
-        assertThat(scripts.submit(owner, script("one"), EVIDENCE)).isEqualTo(first); // replay
+        var first = scripts.submit(owner, script("one"), EVIDENCE, E1);
+        assertThat(scripts.submit(owner, script("one"), EVIDENCE, E1)).isEqualTo(first); // replay
+        assertThatThrownBy(() -> scripts.submit(owner, script("two"), EVIDENCE, E1)).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> scripts.requireApproved(owner.requestId(), first.scriptHash()))
                 .isInstanceOf(ApiException.class);
         ScriptVerdict pass = verdict(Word.PASS, 92, first.scriptHash());
-        assertThat(scripts.review(owner, pass, true)).isEqualTo(Decision.APPROVED);
-        assertThat(scripts.review(owner, pass, true)).isEqualTo(Decision.APPROVED); // repeated delivery
+        assertThat(scripts.review(owner, E1, pass, true)).isEqualTo(Decision.APPROVED);
+        assertThat(scripts.review(owner, E1, pass, true)).isEqualTo(Decision.APPROVED); // repeated delivery
         scripts.requireApproved(owner.requestId(), first.scriptHash());
         assertThatThrownBy(() -> scripts.requireApproved(owner.requestId(), "f".repeat(64)))
                 .isInstanceOf(ApiException.class);
-        assertThatThrownBy(() -> scripts.submit(owner, script("two"), EVIDENCE)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> scripts.submit(owner, script("two"), EVIDENCE, E2)).isInstanceOf(ApiException.class);
         assertThat(count("production_script_approval", owner)).isEqualTo(1);
     }
 
     @Test
     void revisionsAreLimitedToTwoOverTheWholeRequestAndLateVerdictsAreOnlyRecorded() throws Exception {
         StepOwner owner = owner();
-        var one = scripts.submit(owner, script("one"), EVIDENCE);
+        var one = scripts.submit(owner, script("one"), EVIDENCE, E1);
         ScriptVerdict revise = verdict(Word.REVISE, 80, one.scriptHash());
-        assertThat(scripts.review(owner, revise, true)).isEqualTo(Decision.REVISION_REQUIRED);
-        assertThat(scripts.review(owner, revise, true)).isEqualTo(Decision.REVISION_REQUIRED); // not counted twice
-        var two = scripts.submit(owner, script("two"), EVIDENCE);
-        // a verdict of the superseded revision arrives late from another reviewer
-        ScriptVerdict late = new ScriptVerdict(Word.PASS, 95, scores(95), List.of(), List.of(), "other", "p1",
-                one.scriptHash(), EVIDENCE);
-        assertThat(scripts.review(owner, late, true)).isEqualTo(Decision.NOT_APPLIED);
-        assertThat(scripts.review(owner, verdict(Word.REWRITE, 60, two.scriptHash()), true))
+        assertThat(scripts.review(owner, E1, revise, true)).isEqualTo(Decision.REVISION_REQUIRED);
+        assertThat(scripts.review(owner, E1, revise, true)).isEqualTo(Decision.REVISION_REQUIRED); // not counted twice
+        var two = scripts.submit(owner, script("two"), EVIDENCE, E2);
+        // a different verdict for the decided, superseded revision is refused and never reaches the candidate
+        assertThatThrownBy(() -> scripts.review(owner, E1, verdict(Word.PASS, 95, one.scriptHash()), true))
+                .isInstanceOf(ApiException.class);
+        assertThat(scripts.review(owner, E2, verdict(Word.REWRITE, 60, two.scriptHash()), true))
                 .isEqualTo(Decision.REVISION_REQUIRED);
-        var three = scripts.submit(owner, script("three"), EVIDENCE);
-        assertThat(scripts.review(owner, verdict(Word.REVISE, 85, three.scriptHash()), true))
+        var three = scripts.submit(owner, script("three"), EVIDENCE, E3);
+        assertThat(scripts.review(owner, E3, verdict(Word.REVISE, 85, three.scriptHash()), true))
                 .isEqualTo(Decision.HOLD_HUMAN); // two revisions used
-        assertThatThrownBy(() -> scripts.submit(owner, script("four"), EVIDENCE)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> scripts.submit(owner, script("four"), EVIDENCE, E4)).isInstanceOf(ApiException.class);
         assertThat(count("production_script_revision", owner)).isEqualTo(3);
         assertThat(count("production_script_approval", owner)).isZero();
+    }
+
+    /** I-RV-03: A, then B, then A again. What was issued for an earlier A says nothing about the new A. */
+    @Test
+    void aVerdictOfAnEarlierRevisionNeverCountsForALaterOneWithTheSameText() throws Exception {
+        StepOwner owner = owner();
+        var first = scripts.submit(owner, script("A"), EVIDENCE, E1);
+        assertThat(scripts.review(owner, E1, verdict(Word.REVISE, 80, first.scriptHash()), true))
+                .isEqualTo(Decision.REVISION_REQUIRED);
+        var second = scripts.submit(owner, script("B"), EVIDENCE, E2);
+        assertThat(scripts.review(owner, E2, verdict(Word.REVISE, 80, second.scriptHash()), true))
+                .isEqualTo(Decision.REVISION_REQUIRED);
+        var third = scripts.submit(owner, script("A"), EVIDENCE, E3);
+        assertThat(third.scriptHash()).isEqualTo(first.scriptHash());
+        assertThat(third.revisionNo()).isEqualTo(3);
+        ScriptVerdict pass = verdict(Word.PASS, 95, third.scriptHash());
+        // a PASS of the first A, under its own exchange or an exchange that never submitted a script
+        assertThatThrownBy(() -> scripts.review(owner, E1, pass, true)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> scripts.review(owner, E4, pass, true)).isInstanceOf(ApiException.class);
+        assertThat(transactions.<Boolean>execute(() -> scripts.recordLate(owner, E4, pass))).isFalse();
+        // the issued review, but by another reviewer or under another policy
+        for (var wrong : List.of(new ScriptVerdict(Word.PASS, 95, scores(95), List.of(), List.of(), "other", "p1",
+                third.scriptHash(), EVIDENCE), new ScriptVerdict(Word.PASS, 95, scores(95), List.of(), List.of(),
+                "reviewer", "p2", third.scriptHash(), EVIDENCE))) {
+            assertThatThrownBy(() -> scripts.review(owner, E3, wrong, true)).isInstanceOf(ApiException.class);
+        }
+        assertThatThrownBy(() -> scripts.review(owner, new ScriptVerdict.Issued("e3", "reviewer", "p2"), pass, true))
+                .isInstanceOf(ApiException.class);
+        assertThat(count("production_script_approval", owner)).isZero();
+        assertThat(scripts.latest(owner.requestId()).state()).isEqualTo("CANDIDATE");
+        assertThat(scripts.review(owner, E3, pass, true)).isEqualTo(Decision.APPROVED);
+        assertThat(jdbc.queryForObject("SELECT r.revision_no FROM production_script_approval a JOIN "
+                + "production_script_revision r ON r.id = a.script_revision_id WHERE a.production_request_id = ?",
+                Integer.class, owner.requestId())).isEqualTo(3);
     }
 
     @Test
@@ -108,52 +151,51 @@ class ScriptApprovalIT {
         assertThat(decide(Word.BLOCK, 95, true)).isEqualTo(Decision.BLOCKED);
         assertThat(decide(Word.UNCERTAIN, 95, true)).isEqualTo(Decision.HOLD_HUMAN);
         StepOwner owner = owner();
-        var one = scripts.submit(owner, script("one"), EVIDENCE);
+        var one = scripts.submit(owner, script("one"), EVIDENCE, E1);
         var wrongSum = new ScriptVerdict(Word.PASS, 95, scores(94), List.of(), List.of(), "reviewer", "p1",
                 one.scriptHash(), EVIDENCE);
-        assertThat(scripts.review(owner, wrongSum, true)).isEqualTo(Decision.HOLD_HUMAN);
+        assertThat(scripts.review(owner, E1, wrongSum, true)).isEqualTo(Decision.HOLD_HUMAN);
         StepOwner other = owner();
-        var two = scripts.submit(other, script("one"), EVIDENCE);
+        var two = scripts.submit(other, script("one"), EVIDENCE, E1);
         var issue = new ScriptVerdict(Word.PASS, 95, scores(95), List.of("unsafe"), List.of(), "reviewer", "p1",
                 two.scriptHash(), EVIDENCE);
-        assertThat(scripts.review(other, issue, true)).isEqualTo(Decision.BLOCKED);
+        assertThat(scripts.review(other, E1, issue, true)).isEqualTo(Decision.BLOCKED);
     }
 
     @Test
     void foreignHashesStaleLeasesAndOtherPipelinesAreRefused() throws Exception {
         StepOwner owner = owner();
-        var one = scripts.submit(owner, script("one"), EVIDENCE);
-        assertThatThrownBy(() -> scripts.review(owner, verdict(Word.PASS, 95, "f".repeat(64)), true))
+        var one = scripts.submit(owner, script("one"), EVIDENCE, E1);
+        assertThatThrownBy(() -> scripts.review(owner, E1, verdict(Word.PASS, 95, "f".repeat(64)), true))
                 .isInstanceOf(ApiException.class);
         var stale = new StepOwner(owner.requestId(), owner.stepId(), "test-worker", 2);
-        assertThatThrownBy(() -> scripts.review(stale, verdict(Word.PASS, 95, one.scriptHash()), true))
+        assertThatThrownBy(() -> scripts.review(stale, E1, verdict(Word.PASS, 95, one.scriptHash()), true))
                 .isInstanceOf(ApiException.class);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_script_verdict v JOIN production_script_revision r "
                 + "ON r.id = v.script_revision_id WHERE r.production_request_id = ?", Integer.class, owner.requestId()))
                 .isZero();
         jdbc.update("UPDATE production_request SET pipeline_version = 'v2-fixed-1' WHERE id = ?", owner.requestId());
-        assertThatThrownBy(() -> scripts.submit(owner, script("two"), EVIDENCE)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> scripts.submit(owner, script("two"), EVIDENCE, E2)).isInstanceOf(ApiException.class);
     }
 
     @Test
     void concurrentReviewsDecideOnceAndTheDatabaseKeepsHistory() throws Exception {
         for (int round = 0; round < 10; round++) {
             StepOwner owner = owner();
-            var one = scripts.submit(owner, script("one"), EVIDENCE);
+            var one = scripts.submit(owner, script("one"), EVIDENCE, E1);
             var go = new CountDownLatch(1);
             try (var pool = Executors.newFixedThreadPool(2)) {
-                Future<Decision> a = pool.submit(() -> {
+                Future<Object> a = pool.submit(() -> {
                     go.await(5, TimeUnit.SECONDS);
-                    return scripts.review(owner, verdict(Word.PASS, 95, one.scriptHash()), true);
+                    return outcome(owner, verdict(Word.PASS, 95, one.scriptHash()));
                 });
-                Future<Decision> b = pool.submit(() -> {
+                Future<Object> b = pool.submit(() -> {
                     go.await(5, TimeUnit.SECONDS);
-                    return scripts.review(owner, new ScriptVerdict(Word.REVISE, 80, scores(80), List.of(), List.of(),
-                            "other", "p1", one.scriptHash(), EVIDENCE), true);
+                    return outcome(owner, verdict(Word.REVISE, 80, one.scriptHash()));
                 });
                 go.countDown();
-                List<Decision> both = List.of(a.get(20, TimeUnit.SECONDS), b.get(20, TimeUnit.SECONDS));
-                assertThat(both).containsOnlyOnce(Decision.NOT_APPLIED);
+                List<Object> both = List.of(a.get(20, TimeUnit.SECONDS), b.get(20, TimeUnit.SECONDS));
+                assertThat(both).containsOnlyOnce("REFUSED");
                 assertThat(count("production_script_approval", owner))
                         .isEqualTo(both.contains(Decision.APPROVED) ? 1 : 0);
             }
@@ -164,10 +206,18 @@ class ScriptApprovalIT {
         }
     }
 
+    private Object outcome(StepOwner owner, ScriptVerdict verdict) {
+        try {
+            return scripts.review(owner, E1, verdict, true);
+        } catch (ApiException conflict) {
+            return "REFUSED";
+        }
+    }
+
     private Decision decide(Word word, int score, boolean serverPassed) throws Exception {
         StepOwner owner = owner();
-        var one = scripts.submit(owner, script("one"), EVIDENCE);
-        return scripts.review(owner, verdict(word, score, one.scriptHash()), serverPassed);
+        var one = scripts.submit(owner, script("one"), EVIDENCE, E1);
+        return scripts.review(owner, E1, verdict(word, score, one.scriptHash()), serverPassed);
     }
 
     private static ScriptVerdict verdict(Word word, int score, String hash) {

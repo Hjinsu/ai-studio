@@ -115,6 +115,15 @@ interface EffectAttemptMapper {
             """)
     Attempt adopted(@Param("requestId") long requestId, @Param("target") String target);
 
+    @Select("""
+            SELECT id AS operation_id, logical_target AS target, dispatched_at IS NOT NULL AS dispatched,
+                   status = 'SETTLED' AS settled
+            FROM provider_operation WHERE production_request_id = #{requestId} AND production_step_id = #{stepId}
+              AND logical_target IS NOT NULL AND applied_at IS NULL
+            ORDER BY id
+            """)
+    java.util.List<EffectAttemptService.Open> open(@Param("requestId") long requestId, @Param("stepId") long stepId);
+
     /** Independent of the ledger: a dispatched effect without a basis blocks the request even if it looks settled. */
     @Select("""
             SELECT COUNT(*) FROM provider_operation WHERE production_request_id = #{id}
