@@ -1,6 +1,7 @@
 package com.aistudio.production.cost;
 
 import java.io.IOException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -119,12 +120,12 @@ class AttemptFiles {
         }
         try {
             var assets = media.assets(item.id());
-            if (assets.isEmpty() && payloads != null) {
+            if (assets.isEmpty() && payloads != null && !item.expired()) {
                 stage(owner, item, payloads);
                 assets = media.assets(item.id());
             }
             if (!roles(item).equals(assets.stream().map(MediaCostMapper.Asset::role).collect(Collectors.toSet()))) {
-                return item.expired() ? State.FAILED : State.PENDING;
+                return media.read(item.id()).expired() ? State.FAILED : State.PENDING;
             }
             var store = store();
             for (var asset : assets) {
@@ -158,11 +159,15 @@ class AttemptFiles {
         return PlanningJson.encode(assets).hash();
     }
 
-    /** Re-reads the published files before their receipt is applied. */
-    void verify(long operationId) {
+    /**
+     * Re-reads the published files before their receipt is applied. Lost for good (FAILED): the content is another one, or
+     * the attempt's directory is there without the file. Anything else may pass (PENDING) until the deadline fixed with
+     * the proof.
+     */
+    State stored(long operationId) {
         var item = find(operationId);
         if (item == null || !"FINALIZED".equals(item.state())) {
-            return;
+            return State.READY;
         }
         try {
             var store = store();
@@ -171,19 +176,29 @@ class AttemptFiles {
                     // opening verifies length and hash
                 }
             }
+            return State.READY;
+        } catch (NoSuchFileException | WorkspaceMediaStore.DamagedMediaException lost) {
+            return State.FAILED;
         } catch (IOException e) {
-            throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "Settled media files are unavailable.");
+            return item.expired() ? State.FAILED : State.PENDING;
         }
     }
 
-    void applied(StepOwner owner, Attempt attempt, boolean cancelled) {
+    /** With an adopted receipt: its files were lost before the result could be used. */
+    boolean failed(long operationId) {
+        var item = find(operationId);
+        return item != null && "FAILED".equals(item.state());
+    }
+
+    /** @param lost the adopted files are lost for good; the receipt stands and the item fails */
+    void applied(StepOwner owner, Attempt attempt, boolean cancelled, boolean lost) {
         Long id = media.byOperation(attempt.id());
         if (id == null) {
             return;
         }
         var item = require(attempt);
         boolean adopted = Outcome.RESULT_ADOPTED.name().equals(attempt.receiptOutcome());
-        if (adopted && !cancelled) {
+        if (adopted && !cancelled && !lost) {
             if (!"FINALIZED".equals(item.state()) || media.transition(id, "APPLIED", owner.leaseEpoch()) != 1) {
                 throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION);
             }
@@ -212,6 +227,9 @@ class AttemptFiles {
             }
             if (!media.assets(item.id()).isEmpty()) {
                 return; // another recovery staged the same delivery
+            }
+            if (media.read(item.id()).expired()) {
+                return; // the download ended after the fixed deadline
             }
             for (int i = 0; i < payloads.size(); i++) {
                 Payload payload = payloads.get(i);

@@ -73,7 +73,7 @@ export const SOURCE_TYPE: Record<string, string> = {
 
 /** v2-media-3에서 사람의 결정을 기다리는 단계 코드. */
 export const HOLD_CODES: ReadonlySet<string> = new Set(['SCRIPT_HUMAN_REVIEW_REQUIRED', 'MEDIA_SPEC_REVIEW_REQUIRED',
-  'MEDIA_REVIEW_UNCERTAIN', 'MEDIA_EXECUTED_FAILED', 'EFFECT_REJECTED', 'MEDIA_BUDGET_EXCEEDED',
+  'MEDIA_REVIEW_UNCERTAIN', 'MEDIA_EXECUTED_FAILED', 'MEDIA_RESULT_UNRECOVERABLE', 'EFFECT_REJECTED', 'MEDIA_BUDGET_EXCEEDED',
   'MEDIA_SCRIPT_NOT_APPROVED', 'MEDIA_SPEC_BLOCKED', 'MEDIA_CLIP_SHORT', 'MEDIA_QUALITY_LIMIT',
   'MEDIA_UNEXECUTED_LIMIT', 'MEDIA_RETRY_SUPERSEDED'])
 
@@ -87,6 +87,7 @@ export const STEP_ERROR: Record<string, string> = {
   MEDIA_SCRIPT_NOT_APPROVED: '승인된 대본과 현재 제작 입력이 다릅니다.',
   MEDIA_REVIEW_UNCERTAIN: '결과물 검수 판정이 확실하지 않습니다. 결과물을 확인하고 결정해 주세요.',
   MEDIA_EXECUTED_FAILED: '비용이 발생했을 수 있는 실행이 실패했습니다. 다시 실행하면 비용이 추가됩니다.',
+  MEDIA_RESULT_UNRECOVERABLE: '비용이 확정된 결과 파일이 유실되어 복구할 수 없습니다. 다시 생성하면 비용이 추가됩니다.',
   MEDIA_BUDGET_EXCEEDED: '남은 한도로 필요한 작업을 예약할 수 없습니다.',
   MEDIA_QUALITY_LIMIT: '검수 탈락 재생성 한도에 도달했습니다.',
   MEDIA_UNEXECUTED_LIMIT: '미실행 재시도 한도에 도달했습니다.',

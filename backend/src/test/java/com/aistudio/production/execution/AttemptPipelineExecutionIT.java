@@ -153,6 +153,9 @@ class AttemptPipelineExecutionIT {
     @Autowired EffectAttemptService attempts;
     @Autowired ProductionHolds holds;
     @Autowired com.aistudio.production.cost.ProductionRollback rollback;
+    @Autowired org.springframework.context.ApplicationContext context;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
+    @Autowired JdbcTemplate appJdbc;
     private final JdbcTemplate jdbc = new JdbcTemplate(DB.dataSource());
 
     @BeforeAll
@@ -361,6 +364,251 @@ class AttemptPipelineExecutionIT {
         assertThat(suppliers.sent.stream().filter("tts"::equals)).hasSize(1);
         assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
         assertThat(recognized(id)).isEqualByComparingTo("640");
+    }
+
+    /**
+     * II-RV-02: settled, then the stored file is lost before its receipt is applied. The receipt stands, nothing is settled
+     * or sent again, and a person decides; a directory that cannot be reached only waits until the fixed deadline.
+     */
+    @Test
+    void filesLostAfterSettlementEndInADecisionWithoutASecondSettlementOrSend() throws Exception {
+        for (boolean missing : List.of(true, false)) {
+            suppliers.reset();
+            long id = request("3000", spec(null));
+            stopBeforeUse();
+            var file = storedFile(id);
+            if (missing) {
+                java.nio.file.Files.delete(file);
+            } else {
+                java.nio.file.Files.write(file, new byte[] {1});
+            }
+            var events = events(id);
+            due(id);
+            run();
+            assertThat(code(id, "TTS")).isEqualTo("MEDIA_RESULT_UNRECOVERABLE");
+            assertThat(suppliers.sent).containsExactly("tts");
+            assertThat(events(id)).isEqualTo(events);
+            assertThat(recognized(id)).isEqualByComparingTo("100");
+            assertThat(open(id)).isZero();
+            assertThat(jdbc.queryForObject("SELECT i.state FROM production_media_item i JOIN provider_operation o ON "
+                    + "o.id = i.operation_id WHERE o.production_request_id = ?", String.class, id)).isEqualTo("FAILED");
+            assertThat(jdbc.queryForObject("SELECT receipt_outcome FROM provider_operation WHERE production_request_id = ?",
+                    String.class, id)).isEqualTo("RESULT_ADOPTED");
+            run();
+            assertThat(suppliers.sent).containsExactly("tts"); // held: nothing starts by itself
+
+            var hold = holds.view(id);
+            assertThat(hold.approvable()).isTrue();
+            long owner = jdbc.queryForObject("SELECT requested_by FROM production_request WHERE id = ?", Long.class, id);
+            holds.resolve(id, owner, hold.code(), hold.subjectSha256(), true, "generate it again");
+            run();
+            assertThat(suppliers.sent.stream().filter("tts"::equals)).hasSize(2);
+            assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+            assertThat(recognized(id)).isEqualByComparingTo("740");
+        }
+    }
+
+    @Test
+    void storageThatCannotBeReachedWaitsForTheStoredFileAndOnlyUntilTheFixedDeadline() throws Exception {
+        long id = request("3000", spec(null));
+        stopBeforeUse();
+        var directory = storedFile(id).getParent();
+        var away = directory.resolveSibling("away");
+        java.nio.file.Files.move(directory, away);
+        due(id);
+        run();
+        assertThat(code(id, "TTS")).isEqualTo("MEDIA_INTERRUPTED");
+        assertThat(open(id)).isEqualTo(1);
+        java.nio.file.Files.move(away, directory);
+        due(id);
+        run();
+        assertThat(suppliers.sent.stream().filter("tts"::equals)).hasSize(1);
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(recognized(id)).isEqualByComparingTo("640");
+
+        suppliers.reset();
+        long late = request("3000", spec(null));
+        deadlineIn("1 SECOND", this::stopBeforeUse);
+        var gone = storedFile(late).getParent();
+        java.nio.file.Files.move(gone, gone.resolveSibling("away"));
+        Thread.sleep(1_500);
+        due(late);
+        run();
+        assertThat(code(late, "TTS")).isEqualTo("MEDIA_RESULT_UNRECOVERABLE");
+        assertThat(suppliers.sent).containsExactly("tts");
+        assertThat(recognized(late)).isEqualByComparingTo("100");
+        assertThat(open(late)).isZero();
+    }
+
+    @Test
+    void aCancelledRequestWithLostSettledFilesEnds() throws Exception {
+        long id = request("3000", spec(null));
+        stopBeforeUse();
+        java.nio.file.Files.delete(storedFile(id));
+        var events = events(id);
+        jdbc.update("UPDATE production_request SET cancel_requested_at = UTC_TIMESTAMP(6) WHERE id = ?", id);
+        due(id);
+        run();
+        assertThat(jdbc.queryForObject("SELECT status FROM production_request WHERE id = ?", String.class, id))
+                .isEqualTo("CANCELLED");
+        assertThat(suppliers.sent).containsExactly("tts");
+        assertThat(events(id)).isEqualTo(events);
+        assertThat(recognized(id)).isEqualByComparingTo("100");
+        assertThat(open(id)).isZero();
+    }
+
+    /** II-RV-03: a delivery that arrives, or ends, after the fixed deadline is not adopted; one before it is. */
+    @Test
+    void aDeliveryAfterTheFixedDeadlineIsNeverAdopted() throws Exception {
+        for (boolean slowDownload : List.of(false, true)) {
+            suppliers.reset();
+            long late = request("3000", spec(null));
+            suppliers.failWrites = true;
+            deadlineIn("3 SECOND", this::run); // proved in time, its files are not there yet
+            var deadline = deadline(late);
+            suppliers.failWrites = false;
+            suppliers.polls = op -> {
+                if (!slowDownload) {
+                    pause(3_500); // the stored files were looked for in time, the answer comes too late
+                }
+                return suppliers.executed(op, "tts");
+            };
+            suppliers.writeDelayMs = slowDownload ? 3_500 : 0;
+            due(late);
+            run();
+            assertThat(code(late, "TTS")).isEqualTo("MEDIA_EXECUTED_FAILED");
+            assertThat(deadline(late)).isEqualTo(deadline);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_media_asset a JOIN production_media_item i ON "
+                    + "i.id = a.item_id WHERE i.production_request_id = ?", Integer.class, late)).isZero();
+            assertThat(suppliers.sent).containsExactly("tts");
+            assertThat(recognized(late)).isEqualByComparingTo("100");
+            assertThat(open(late)).isZero();
+        }
+
+        suppliers.reset();
+        long id = request("3000", spec(null));
+        suppliers.failWrites = true;
+        deadlineIn("20 SECOND", this::run);
+        suppliers.failWrites = false;
+        suppliers.polls = op -> suppliers.executed(op, "tts");
+        due(id);
+        run();
+        assertThat(suppliers.sent.stream().filter("tts"::equals)).hasSize(1);
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+    }
+
+    /** Files received in time are published and adopted although the request resumes after the deadline. */
+    @Test
+    void filesStagedInTimeAreAdoptedAfterTheDeadline() throws Exception {
+        long id = request("3000", spec(null));
+        jdbc.execute("CREATE OR REPLACE TRIGGER trg_test_no_final BEFORE UPDATE ON production_media_asset FOR EACH ROW "
+                + "BEGIN IF NEW.state = 'FINAL' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test stop'; END IF; END");
+        try {
+            deadlineIn("1 SECOND", this::run);
+        } finally {
+            jdbc.execute("DROP TRIGGER trg_test_no_final");
+        }
+        assertThat(open(id)).isEqualTo(1);
+        Thread.sleep(1_500);
+        due(id);
+        run();
+        assertThat(suppliers.sent.stream().filter("tts"::equals)).hasSize(1);
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(recognized(id)).isEqualByComparingTo("640");
+    }
+
+    @Test
+    void theDeadlineItselfIsAlreadyTooLate() throws Exception {
+        long id = request("3000", spec(null));
+        suppliers.failWrites = true;
+        run();
+        long item = jdbc.queryForObject("SELECT id FROM production_media_item WHERE production_request_id = ? AND "
+                + "kind = 'TTS'", Long.class, id);
+        var expired = new ArrayList<Boolean>();
+        for (String offset : List.of("-0.000001", "0", "0.000001")) {
+            new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                appJdbc.execute("SET timestamp = (SELECT UNIX_TIMESTAMP(recovery_deadline_at) + " + offset
+                        + " FROM production_media_item WHERE id = " + item + ")");
+                try {
+                    expired.add(com.aistudio.production.cost.MediaCostTestAccess.expired(context, item));
+                } finally {
+                    appJdbc.execute("SET timestamp = DEFAULT");
+                }
+            });
+        }
+        assertThat(expired).containsExactly(false, true, true);
+    }
+
+    /** II-RV-04: subtitles drawn into the picture are refused at intake; other pipelines keep their rules. */
+    @Test
+    void inVideoSubtitlesAreRefusedBeforeAnythingIsReserved() throws Exception {
+        var admin = ApiTestSupport.admin(accounts, jdbc);
+        Actor actor = Actor.admin(admin.id());
+        for (boolean on : List.of(true, false)) {
+            long channel = channels.create(ApiTestSupport.uniqueKey("attempt-sub"), "en", "UTC",
+                    new com.aistudio.channel.ChannelSettings("SHORTS", 40, 60, 480, 720, "strategy", "audience", "calm",
+                            "flat", true, Map.of("realMedia", Map.of("subtitlesEnabled", on, "audioStyle",
+                                    "CALM_EXPLAINER"))), actor).channel().id();
+            policies.create("CONTENT_TYPE", channel, "SHORTS", "LIFETIME", new BigDecimal("3000"), "UTC", null, actor);
+            String key = ApiTestSupport.uniqueKey("attempt-sub");
+            mvc.perform(post("/api/v1/production-requests").with(ApiTestSupport.as(admin)).header("Idempotency-Key", key)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"channelId\":\"" + channel
+                                    + "\",\"contentType\":\"SHORTS\",\"pipelineVersion\":\"v2-media-3\"}"))
+                    .andExpect(on ? status().isUnprocessableContent() : status().isCreated());
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_request WHERE request_key = ?", Integer.class,
+                    key)).isEqualTo(on ? 0 : 1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_reservation WHERE channel_id = ?", Integer.class,
+                    channel)).isZero();
+        }
+        assertThat(suppliers.sent).isEmpty();
+    }
+
+    /** The narration is sent, settled and stored, and the process stops before its receipt is applied. */
+    private void stopBeforeUse() {
+        jdbc.execute("CREATE OR REPLACE TRIGGER trg_test_no_apply BEFORE UPDATE ON provider_operation FOR EACH ROW FOLLOWS "
+                + "trg_provider_operation_immutable BEGIN IF NEW.applied_at IS NOT NULL AND OLD.applied_at IS NULL THEN "
+                + "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test stop before use'; END IF; END");
+        try {
+            run();
+        } finally {
+            jdbc.execute("DROP TRIGGER trg_test_no_apply");
+        }
+        assertThat(suppliers.sent).containsExactly("tts");
+    }
+
+    /** The database fixes the deadline with the proof and refuses to move it, so a short one is planted there. */
+    private void deadlineIn(String interval, Runnable action) {
+        jdbc.execute("CREATE OR REPLACE TRIGGER trg_test_deadline BEFORE UPDATE ON production_media_item FOR EACH ROW "
+                + "FOLLOWS trg_pmi_update BEGIN IF OLD.recovery_deadline_at IS NULL AND NEW.recovery_deadline_at IS NOT NULL "
+                + "THEN SET NEW.recovery_deadline_at = UTC_TIMESTAMP(6) + INTERVAL " + interval + "; END IF; END");
+        try {
+            action.run();
+        } finally {
+            jdbc.execute("DROP TRIGGER trg_test_deadline");
+        }
+    }
+
+    private java.nio.file.Path storedFile(long id) {
+        return mediaRoot().resolve(jdbc.queryForObject("SELECT a.relative_path FROM production_media_asset a JOIN "
+                + "production_media_item i ON i.id = a.item_id WHERE i.production_request_id = ? AND a.role = 'PCM_AUDIO' "
+                + "AND a.state = 'FINAL'", String.class, id));
+    }
+
+    private java.nio.file.Path mediaRoot() {
+        return java.nio.file.Path.of(context.getEnvironment().getProperty("ai-studio.production.media.storage-root"));
+    }
+
+    private int events(long id) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM cost_log c JOIN provider_operation o ON "
+                + "o.reservation_id = c.reservation_id WHERE o.production_request_id = ?", Integer.class, id);
+    }
+
+    private static void pause(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private Object deadline(long id) {
@@ -641,8 +889,10 @@ class AttemptPipelineExecutionIT {
         private int frames;
         private boolean stopBeforeReview;
         private boolean failWrites;
+        private long writeDelayMs;
 
         void reset() {
+            writeDelayMs = 0;
             sent.clear();
             references.clear();
             answers.clear();
@@ -685,6 +935,8 @@ class AttemptPipelineExecutionIT {
                         if (failWrites) {
                             throw new java.io.IOException("the download broke off");
                         }
+                        pause(writeDelayMs);
+                        writeDelayMs = 0;
                         return new java.io.ByteArrayInputStream(content);
                     });
         }

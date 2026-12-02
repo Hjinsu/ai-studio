@@ -269,7 +269,7 @@ public class EffectAttemptService {
             if (kind == Kind.INPUT_CHANGE && previous != null && "RESERVED".equals(previous.status())
                     && !previous.dispatched()) {
                 closeUnsent(request, previous, "SUPERSEDED_BEFORE_DISPATCH");
-                files.applied(owner, mapper.byId(previous.id()), request.cancelled());
+                files.applied(owner, mapper.byId(previous.id()), request.cancelled(), false);
                 costs.apply(previous.id());
                 previous = mapper.byId(previous.id());
             }
@@ -310,7 +310,9 @@ public class EffectAttemptService {
                     limit = qualityLimit(from.key());
                 }
                 case RECOVERY_RETRY -> {
-                    requireOutcome(previous, Outcome.EXECUTED_FAILED);
+                    if (previous == null || !lost(owner, previous.id())) {
+                        requireOutcome(previous, Outcome.EXECUTED_FAILED);
+                    }
                     basisType = "USER_APPROVAL";
                     id = requireBasis(basisId);
                     basisHash = CanonicalJson.sha256(Map.of("approval", id, "operation", previous.id()));
@@ -519,10 +521,17 @@ public class EffectAttemptService {
         return adopted ? settle(owner, operationId) : new Result(Status.RECOVERY_REQUIRED, operationId, null);
     }
 
-    /** Applies a settled receipt in the caller's fenced use; required before any further effect of the request. */
+    /**
+     * Applies a settled receipt in the caller's fenced use; required before any further effect of the request. The receipt
+     * and its cost stand whatever became of the files: lost ones only make the result unusable ({@link #lost}), and a
+     * cancelled request does not need them.
+     */
     public void apply(StepOwner owner, long operationId) {
-        if (!requireAttempt(owner, operationId).applied()) {
-            files.verify(operationId);
+        boolean unneeded = requireAttempt(owner, operationId).applied()
+                || transactions.execute(() -> costs.lockRequest(owner.requestId())).cancelled();
+        var stored = unneeded ? AttemptFiles.State.READY : files.stored(operationId);
+        if (stored == AttemptFiles.State.PENDING) {
+            throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "Settled media files are unavailable.");
         }
         transactions.run(() -> {
             control.shared();
@@ -533,10 +542,16 @@ public class EffectAttemptService {
                 throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The attempt is not settled.");
             }
             if (!attempt.applied()) {
-                files.applied(owner, attempt, request.cancelled());
+                files.applied(owner, attempt, request.cancelled(), stored == AttemptFiles.State.FAILED);
             }
             costs.apply(operationId);
         });
+    }
+
+    /** Whether an adopted result can no longer be used because its stored files were lost before its first use. */
+    public boolean lost(StepOwner owner, long operationId) {
+        Attempt attempt = requireAttempt(owner, operationId);
+        return Outcome.RESULT_ADOPTED.name().equals(attempt.receiptOutcome()) && files.failed(operationId);
     }
 
     /** An applied, adopted result. @param target identity of its attempt, also the target key of its media item */
@@ -554,7 +569,8 @@ public class EffectAttemptService {
     }
 
     private Adopted adopted(Attempt attempt) {
-        if (!Outcome.RESULT_ADOPTED.name().equals(attempt.receiptOutcome()) || !attempt.applied()) {
+        if (!Outcome.RESULT_ADOPTED.name().equals(attempt.receiptOutcome()) || !attempt.applied()
+                || files.failed(attempt.id())) {
             throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The attempt has no adopted result.");
         }
         Evidence evidence = json.readValue(costs.operation(attempt.id()).evidenceJson(),
@@ -590,7 +606,7 @@ public class EffectAttemptService {
                 return false;
             }
             closeUnsent(request, attempt, request.cancelled() ? "CANCELLED_BEFORE_DISPATCH" : "SUPERSEDED_BEFORE_DISPATCH");
-            files.applied(owner, mapper.byId(operationId), request.cancelled());
+            files.applied(owner, mapper.byId(operationId), request.cancelled(), false);
             costs.apply(operationId);
             return true;
         });

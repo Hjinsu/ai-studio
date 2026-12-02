@@ -197,6 +197,11 @@ class ProductionRequestService {
                 } catch (IllegalArgumentException e) {
                     throw new ApiException(ErrorCode.POLICY_VIOLATION, e.getMessage());
                 }
+                if (attempts && ChannelMediaOptions.from(options).subtitlesEnabled()) {
+                    // II-RV-04: v2-media-3 draws no subtitles into the picture. Refused before anything is reserved.
+                    throw new ApiException(ErrorCode.POLICY_VIOLATION,
+                            "v2-media-3 does not support in-video subtitles. Turn them off in the channel settings.");
+                }
                 BigDecimal limit = mapper.typeLimit(channelId, type);
                 if (limit == null) {
                     throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "An active video budget is required.");

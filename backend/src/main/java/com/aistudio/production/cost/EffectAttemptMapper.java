@@ -118,6 +118,7 @@ interface EffectAttemptMapper {
     @Select(ATTEMPT + """
              WHERE o.production_request_id = #{requestId} AND o.logical_target = #{target}
                AND o.status = 'SETTLED' AND o.receipt_outcome = 'RESULT_ADOPTED' AND o.applied_at IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM production_media_item i WHERE i.operation_id = o.id AND i.state = 'FAILED')
              ORDER BY o.input_generation DESC, o.retry_no DESC LIMIT 1
             """)
     Attempt adopted(@Param("requestId") long requestId, @Param("target") String target);

@@ -265,14 +265,15 @@ public final class AttemptMediaWork implements AttemptStageWork {
                 result = query(owner, result.operationId());
             }
             finish(owner, result);
-            if (result.outcome() == ProductionCostPort.Outcome.RESULT_ADOPTED) {
+            boolean lost = attempts.lost(owner, result.operationId());
+            if (result.outcome() == ProductionCostPort.Outcome.RESULT_ADOPTED && !lost) {
                 return attempts.adopted(owner, result.operationId());
             }
-            if (result.outcome() == ProductionCostPort.Outcome.EXECUTED_FAILED) {
+            if (lost || result.outcome() == ProductionCostPort.Outcome.EXECUTED_FAILED) {
                 // charged or possibly charged: only a person may pay for it again
-                long approval = decided(owner, "MEDIA_EXECUTED_FAILED", "operation:" + result.operationId());
-                authorize(owner, Kind.RECOVERY_RETRY, target, "hold-decision:" + approval, maximum, after,
-                        "MEDIA_EXECUTED_FAILED");
+                String code = lost ? "MEDIA_RESULT_UNRECOVERABLE" : "MEDIA_EXECUTED_FAILED";
+                long approval = decided(owner, code, "operation:" + result.operationId());
+                authorize(owner, Kind.RECOVERY_RETRY, target, "hold-decision:" + approval, maximum, after, code);
                 continue;
             }
             authorize(owner, Kind.UNEXECUTED_RETRY, target, null, maximum, after, "MEDIA_UNEXECUTED_LIMIT");
