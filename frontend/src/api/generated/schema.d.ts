@@ -3348,7 +3348,7 @@ export interface operations {
                      */
                     mediaEnabled?: boolean;
                     /**
-                     * @description Explicit user-run Worker SHORTS pipeline
+                     * @description Explicit SHORTS pipeline (v2-media-3 is off by default and limited per channel day)
                      * @enum {string}
                      */
                     pipelineVersion?: "v2-media-2" | "v2-media-3";
