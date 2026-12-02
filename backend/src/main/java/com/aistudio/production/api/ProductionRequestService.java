@@ -297,6 +297,25 @@ class ProductionRequestService {
         });
     }
 
+    ProductionRequestController.Hold hold(long actorId, long id) {
+        var request = mapper.byId(id);
+        var hold = request == null || request.requestedBy() != actorId ? null : holds.view(id);
+        if (hold == null) {
+            throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        var script = hold.script();
+        return new ProductionRequestController.Hold(hold.stage(), hold.code(), hold.subject(), hold.subjectSha256(),
+                hold.approvable(), script == null ? null : json.readTree(script.scriptJson()),
+                script == null || script.verdictJson() == null ? null : json.readTree(script.verdictJson()),
+                hold.assetIds().stream().map(String::valueOf).toList());
+    }
+
+    ProductionRequestController.Detail decideHold(long actorId, long id, String code, String subjectSha256,
+            boolean approve, String reason) {
+        holds.resolve(id, actorId, code, subjectSha256, approve, reason);
+        return get(actorId, id);
+    }
+
     private Batch requireBatch(long id) {
         var batch = discovery.read(id);
         if (batch == null) {

@@ -890,6 +890,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/production-requests/{id}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Read what a held v2-media-3 request waits for */
+        get: operations["getProductionHold"];
+        put?: never;
+        /** Continue or end a held request for exactly the shown subject */
+        post: operations["decideProductionHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/production-requests/{id}/planning": {
         parameters: {
             query?: never;
@@ -948,6 +968,22 @@ export interface components {
                 byteLength: string;
                 sha256: string;
             }[];
+        };
+        ProductionHold: {
+            stage: string;
+            code: string;
+            subject: string;
+            subjectSha256: string;
+            /** @description False when the only decision is to end the request */
+            approvable: boolean;
+            /** @description The held script, when the hold is about one */
+            script: components["schemas"]["PlanningScript"] | null;
+            /** @description The review verdict that held the script */
+            verdict: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Stored files of the held operation */
+            assetIds: components["schemas"]["Id"][];
         };
         MediaMotionReview: {
             sourceSha256: string;
@@ -1211,7 +1247,7 @@ export interface components {
                 /** @enum {string} */
                 stage: "DISCOVER" | "SELECT" | "RESEARCH" | "SCRIPT" | "SCENES";
                 /** @enum {string} */
-                reason: "WAITING_FOR_USER" | "WAITING_FOR_SELECTION" | "LEASE_ACTIVE" | "RETRY_WAIT" | "ATTEMPTS_EXHAUSTED" | "INSTRUCTIONS_UNAVAILABLE";
+                reason: "WAITING_FOR_USER" | "WAITING_FOR_SELECTION" | "LEASE_ACTIVE" | "RETRY_WAIT" | "ATTEMPTS_EXHAUSTED" | "INSTRUCTIONS_UNAVAILABLE" | "WAITING_FOR_REVIEW";
             } | null;
             steps: {
                 /** @enum {string} */
@@ -3647,6 +3683,60 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getProductionHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current hold and its exact subject */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionHold"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    decideProductionHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                    subjectSha256: string;
+                    /** @description Continue with exactly this subject or end the request */
+                    approve: boolean;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["ProductionRequestDetail"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     getProductionPlanning: {

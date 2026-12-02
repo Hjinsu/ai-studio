@@ -30,6 +30,15 @@ interface ProductionHoldMapper {
             """)
     Hold current(long requestId);
 
+    @Select("""
+            SELECT a.id FROM production_media_asset a JOIN production_media_item i ON i.id = a.item_id
+            WHERE i.production_request_id = #{requestId} AND i.operation_id = #{operationId} AND i.state = 'APPLIED'
+              AND a.state = 'FINAL' AND a.attempt_no = i.attempt_no
+              AND a.role IN ('NORMALIZED_IMAGE', 'NORMALIZED_VIDEO', 'PCM_AUDIO')
+            ORDER BY a.id
+            """)
+    java.util.List<Long> assets(@Param("requestId") long requestId, @Param("operationId") long operationId);
+
     @Select("SELECT COUNT(*) FROM production_hold WHERE production_request_id = #{requestId}")
     int exists(long requestId);
 

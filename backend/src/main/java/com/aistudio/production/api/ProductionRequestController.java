@@ -113,6 +113,24 @@ class ProductionRequestController {
                 body.sceneId(), body.reason().strip());
     }
 
+    record Hold(ProductionStage stage, String code, String subject, String subjectSha256, boolean approvable,
+            Object script, Object verdict, List<String> assetIds) {}
+
+    record HoldDecision(@NotNull @Pattern(regexp = "[A-Z_]{1,64}") String code,
+            @NotNull @Pattern(regexp = "[0-9a-f]{64}") String subjectSha256, @NotNull Boolean approve,
+            @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 500) String reason) {}
+
+    @GetMapping("/{id}/hold")
+    Hold hold(@PathVariable @Pattern(regexp = ApiId.PATTERN) String id) {
+        return service.hold(CurrentActor.principal().id(), ApiId.parse("id", id));
+    }
+
+    @PostMapping("/{id}/hold")
+    Detail decideHold(@PathVariable @Pattern(regexp = ApiId.PATTERN) String id, @Valid @RequestBody HoldDecision body) {
+        return service.decideHold(CurrentActor.principal().id(), ApiId.parse("id", id), body.code(),
+                body.subjectSha256(), body.approve(), body.reason().strip());
+    }
+
     @GetMapping
     PageResponse<ListItem> list(@RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {

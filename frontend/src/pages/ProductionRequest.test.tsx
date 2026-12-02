@@ -335,6 +335,56 @@ describe('Production request detail', () => {
   })
 })
 
+describe('Production hold', () => {
+  const held = {
+    stage: 'SCRIPT', code: 'SCRIPT_HUMAN_REVIEW_REQUIRED', subject: 'script:' + TOKEN_1, subjectSha256: TOKEN_2,
+    approvable: true,
+    script: { language: 'en', segments: [{ id: 's1', narration: 'A day on Venus is long.', claimIds: [] }],
+      hookSegmentIds: ['s1'], estimatedDurationMs: 45000, timingRuleVersion: 't1', editorialIntent: 'x' },
+    verdict: { verdict: 'UNCERTAIN', score: 80, blockingIssues: [], revisionRequests: ['Tighten the ending.'] },
+    assetIds: [],
+  }
+  const holding = detail('RUNNING', (stage) => (stage === 'SCRIPT' ? 'RETRY_WAIT' : 'PENDING'),
+    { worker: { stage: 'SCRIPT', reason: 'WAITING_FOR_REVIEW' } },
+    (stage) => (stage === 'SCRIPT' ? 'SCRIPT_HUMAN_REVIEW_REQUIRED' : null))
+  const base = [me, csrf, health, allChannels,
+    on('GET', '/api/v1/production-requests/42', 200, holding),
+    on('GET', '/api/v1/production-requests/42/discovery', 404, error('RESOURCE_NOT_FOUND', 'none'))]
+
+  it('shows the held script and continues only after a reason and confirmation, for exactly that subject', async () => {
+    const calls = mockApi(...base, on('GET', '/api/v1/production-requests/42/hold', 200, held),
+      on('POST', '/api/v1/production-requests/42/hold', 200, holding))
+    renderApp('/production/42')
+    const user = userEvent.setup()
+    expect(await screen.findByText('A day on Venus is long.')).toBeInTheDocument()
+    expect(screen.getByText('Tighten the ending.')).toBeInTheDocument()
+    const proceed = screen.getByRole('button', { name: '확인하고 계속…' })
+    expect(proceed).toBeDisabled()
+    await user.type(screen.getByLabelText(/결정 근거/), 'read it')
+    await user.click(proceed)
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '승인하고 계속' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+      code: held.code, subjectSha256: TOKEN_2, approve: true, reason: 'read it',
+    }))
+  })
+
+  it('offers only ending the request when the hold cannot be approved, and shows a conflict', async () => {
+    const calls = mockApi(...base,
+      on('GET', '/api/v1/production-requests/42/hold', 200, { ...held, approvable: false, script: null, verdict: null }),
+      on('POST', '/api/v1/production-requests/42/hold', 409, error('RESOURCE_CONFLICT', 'changed')))
+    renderApp('/production/42')
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText(/결정 근거/), 'stop')
+    expect(screen.queryByRole('button', { name: '확인하고 계속…' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '제작 종료…' }))
+    const dialog = await screen.findByRole('alertdialog', { name: '이 제작을 종료할까요?' })
+    await user.click(within(dialog).getByRole('button', { name: '제작 종료' }))
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({ approve: false })
+  })
+})
+
 describe('Production request history', () => {
   const items = [
     {

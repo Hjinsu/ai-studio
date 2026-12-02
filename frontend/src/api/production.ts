@@ -48,6 +48,13 @@ type MotionApproval = operations['approveProductionMotionReview']['requestBody']
 export const getMotionReview = (id: string) => request<MediaMotionReview>('GET', `${PATH}/${id}/motion-review`)
 export const approveMotionReview = (id: string, body: MotionApproval) =>
   request<MediaMotionReview>('POST', `${PATH}/${id}/motion-review`, { body })
+export type ProductionHold = Schemas['ProductionHold']
+type HoldDecision = operations['decideProductionHold']['requestBody']['content']['application/json']
+export const holdKey = (id: string) => ['production-request', id, 'hold'] as const
+export const getProductionHold = (id: string) => request<ProductionHold>('GET', `${PATH}/${id}/hold`)
+/** 화면에 보인 대상(code·subjectSha256)을 함께 보낸다. 대상이 바뀌었으면 서버가 409로 거부한다. */
+export const decideProductionHold = (id: string, body: HoldDecision) =>
+  request<ProductionRequestDetail>('POST', `${PATH}/${id}/hold`, { body })
 export const cancelProductionRequest = (id: string) => request<ProductionRequestDetail>('POST', `${PATH}/${id}/cancel`)
 export const getProductionDiscovery = (id: string) => request<ProductionDiscovery>('GET', `${PATH}/${id}/discovery`)
 /** 적용된 조사·대본·장면 본문과 검수 지적(V2-03). 과거 요청과 미실행 단계는 결과가 비어 있다. */

@@ -1,7 +1,9 @@
 package com.aistudio.production.execution;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Service;
 
@@ -21,14 +23,20 @@ import com.aistudio.shared.db.LockRetryingTransactions;
 @Service
 public class ProductionHolds implements AttemptApprovals {
     public static final String SCRIPT = "SCRIPT_HUMAN_REVIEW_REQUIRED";
+    private static final Pattern OPERATION = Pattern.compile("operation:(\\d{1,18})(\\.p\\d+)?");
     /** Approved as a decision about the subject. */
     private static final Set<String> SUBJECT = Set.of("MEDIA_SPEC_REVIEW_REQUIRED", "MEDIA_REVIEW_UNCERTAIN",
             "MEDIA_EXECUTED_FAILED");
     /** Nothing to approve: the cause was outside, so continuing only checks again. */
     private static final Set<String> RETRY = Set.of("EFFECT_REJECTED", "MEDIA_BUDGET_EXCEEDED", "MEDIA_SCRIPT_NOT_APPROVED");
 
-    /** @param approvable a person may continue; otherwise the only decision is to end the request */
-    public record View(ProductionStage stage, String code, String subject, String subjectSha256, boolean approvable) {}
+    /**
+     * @param approvable a person may continue; otherwise the only decision is to end the request
+     * @param script the held script and the verdict that held it, or null
+     * @param assetIds stored files of the held operation
+     */
+    public record View(ProductionStage stage, String code, String subject, String subjectSha256, boolean approvable,
+            ScriptApprovalService.Latest script, List<Long> assetIds) {}
 
     private final ProductionHoldMapper mapper;
     private final ScriptApprovalService scripts;
@@ -65,8 +73,18 @@ public class ProductionHolds implements AttemptApprovals {
 
     public View view(long requestId) {
         var hold = mapper.current(requestId);
-        return hold == null ? null : new View(hold.stage(), hold.code(), hold.subjectRef(), hold.subjectSha256(),
-                SCRIPT.equals(hold.code()) || SUBJECT.contains(hold.code()) || RETRY.contains(hold.code()));
+        if (hold == null) {
+            return null;
+        }
+        boolean script = SCRIPT.equals(hold.code());
+        return new View(hold.stage(), hold.code(), hold.subjectRef(), hold.subjectSha256(),
+                script || SUBJECT.contains(hold.code()) || RETRY.contains(hold.code()),
+                script ? scripts.latest(requestId) : null, assets(requestId, hold.subjectRef()));
+    }
+
+    private List<Long> assets(long requestId, String subject) {
+        var operation = OPERATION.matcher(subject);
+        return operation.matches() ? mapper.assets(requestId, Long.parseLong(operation.group(1))) : List.of();
     }
 
     public void resolve(long requestId, long actorId, String code, String subjectSha256, boolean approve, String reason) {

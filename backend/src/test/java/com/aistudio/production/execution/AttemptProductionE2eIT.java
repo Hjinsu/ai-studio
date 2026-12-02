@@ -196,7 +196,7 @@ class AttemptProductionE2eIT {
     @Autowired PlanningExecutionPort planningPort;
     @Autowired PlanningProvider author;
     @Autowired ScriptedDiscoveryProvider discovery;
-    @Autowired ProductionHolds holds;
+
     @Autowired JsonMapper json;
     @MockitoSpyBean TrustedDocuments documents;
     private final JdbcTemplate jdbc = new JdbcTemplate(DB.dataSource());
@@ -287,9 +287,15 @@ class AttemptProductionE2eIT {
         assertThat(worker(id, files)).isEqualTo(Status.HELD);
         verdict = ScriptVerdict.Word.PASS;
         assertThat(worker(id, files)).isEqualTo(Status.LEASE_UNAVAILABLE); // held: nothing to exchange
-        var hold = holds.view(id);
-        assertThat(hold.code()).isEqualTo(ProductionHolds.SCRIPT);
-        holds.resolve(id, admin.id(), hold.code(), hold.subjectSha256(), true, "read and accepted");
+        JsonNode hold = body(PATH + "/" + id + "/hold");
+        assertThat(hold.path("code").asString()).isEqualTo(ProductionHolds.SCRIPT);
+        assertThat(hold.path("approvable").asBoolean()).isTrue();
+        assertThat(hold.path("script").path("segments").size()).isPositive();
+        assertThat(hold.path("verdict").path("verdict").asString()).isEqualTo("UNCERTAIN");
+        assertThat(body(PATH + "/" + id).path("worker").path("reason").asString()).isEqualTo("WAITING_FOR_REVIEW");
+        decide(id, hold.path("code").asString(), "0".repeat(64), admin, 409);
+        decide(id, hold.path("code").asString(), hold.path("subjectSha256").asString(), admin, 200);
+        mvc.perform(get(PATH + "/" + id + "/hold").with(ApiTestSupport.as(admin))).andExpect(status().isNotFound());
         assertThat(jdbc.queryForObject("SELECT status FROM production_step WHERE production_request_id = ? AND "
                 + "stage = 'SCRIPT'", String.class, id)).isEqualTo("SUCCEEDED");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_script_approval WHERE production_request_id = ?",
@@ -402,6 +408,12 @@ class AttemptProductionE2eIT {
     }
 
     // ---------------------------------------------------------------- helpers
+    private void decide(long id, String code, String subject, AdminPrincipal by, int expected) throws Exception {
+        mvc.perform(post(PATH + "/" + id + "/hold").with(ApiTestSupport.as(by)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("code", code, "subjectSha256", subject, "approve", true, "reason",
+                        "read and accepted")))).andExpect(status().is(expected)).andExpect(ApiTestSupport.matchesContract());
+    }
+
     private long request() throws Exception {
         admin = ApiTestSupport.admin(accounts, jdbc);
         Actor actor = Actor.admin(admin.id());

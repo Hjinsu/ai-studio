@@ -1450,6 +1450,49 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/production-requests/{id}/hold:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    get:
+      operationId: getProductionHold
+      summary: Read what a held v2-media-3 request waits for
+      tags: [Production]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Current hold and its exact subject
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductionHold' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      operationId: decideProductionHold
+      summary: Continue or end a held request for exactly the shown subject
+      tags: [Production]
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, subjectSha256, approve, reason]
+              properties:
+                code: { type: string, pattern: '^[A-Z_]{1,64}$' }
+                subjectSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+                approve: { type: boolean, description: Continue with exactly this subject or end the request }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '200': { $ref: '#/components/responses/ProductionRequestDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /api/v1/production-requests/{id}/planning:
     parameters:
       - $ref: '#/components/parameters/ProductionRequestId'
@@ -1669,6 +1712,29 @@ components:
               contentType: { type: string }
               byteLength: { type: string, pattern: '^[1-9][0-9]*$' }
               sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+
+    ProductionHold:
+      type: object
+      required: [stage, code, subject, subjectSha256, approvable, script, verdict, assetIds]
+      properties:
+        stage: { type: string }
+        code: { type: string }
+        subject: { type: string }
+        subjectSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        approvable: { type: boolean, description: False when the only decision is to end the request }
+        script:
+          description: The held script, when the hold is about one
+          anyOf:
+            - $ref: '#/components/schemas/PlanningScript'
+            - type: 'null'
+        verdict:
+          type: [object, 'null']
+          description: The review verdict that held the script
+          additionalProperties: true
+        assetIds:
+          description: Stored files of the held operation
+          type: array
+          items: { $ref: '#/components/schemas/Id' }
 
     MediaMotionReview:
       type: object
@@ -2148,7 +2214,7 @@ components:
           required: [stage, reason]
           properties:
             stage: { type: string, enum: [DISCOVER, SELECT, RESEARCH, SCRIPT, SCENES] }
-            reason: { type: string, enum: [WAITING_FOR_USER, WAITING_FOR_SELECTION, LEASE_ACTIVE, RETRY_WAIT, ATTEMPTS_EXHAUSTED, INSTRUCTIONS_UNAVAILABLE] }
+            reason: { type: string, enum: [WAITING_FOR_USER, WAITING_FOR_SELECTION, LEASE_ACTIVE, RETRY_WAIT, ATTEMPTS_EXHAUSTED, INSTRUCTIONS_UNAVAILABLE, WAITING_FOR_REVIEW] }
         steps:
           type: array
           items:
