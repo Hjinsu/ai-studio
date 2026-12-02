@@ -1,0 +1,471 @@
+package com.aistudio.production.execution;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.math.BigDecimal;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+
+import com.aistudio.ApiTestSupport;
+import com.aistudio.TestDatabases;
+import com.aistudio.audit.AuditService.Actor;
+import com.aistudio.budget.BudgetControlService;
+import com.aistudio.budget.BudgetPolicyService;
+import com.aistudio.channel.ChannelService;
+import com.aistudio.production.contract.AttemptStageWork;
+import com.aistudio.production.contract.PlanningJson;
+import com.aistudio.production.contract.ProductionCostPort.StepOwner;
+import com.aistudio.production.contract.ProductionPlanning.Script;
+import com.aistudio.production.contract.ProductionPlanning.Segment;
+import com.aistudio.production.contract.ProductionSpec;
+import com.aistudio.production.contract.ProductionSpec.Character;
+import com.aistudio.production.contract.ProductionSpec.Reference;
+import com.aistudio.production.contract.ProductionSpec.Scene;
+import com.aistudio.production.contract.ProductionSpec.Shot;
+import com.aistudio.production.contract.ProductionSpec.View;
+import com.aistudio.production.cost.EffectAttemptService;
+import com.aistudio.production.cost.EffectAttemptService.Observation;
+import com.aistudio.production.media.product.AttemptMediaWork;
+import com.aistudio.production.script.ScriptApprovalService;
+import com.aistudio.production.script.ScriptVerdict;
+import com.aistudio.security.AdminAccountService;
+
+/**
+ * V2-05B paid media stages of {@code v2-media-3} through the real executor, ledger and attempt records with the production
+ * database account, and fake suppliers. Planning stages are seeded; the script approval runs through its service.
+ */
+@Tag("integration")
+@SpringBootTest(properties = {
+        "ai-studio.production.executor.enabled=true",
+        "ai-studio.production.executor.auto-start=false",
+        "ai-studio.production.executor.recovery-recheck=PT1H",
+        "ai-studio.production.media.attempt-pipeline-enabled=true" })
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Import(AttemptPipelineExecutionIT.Fakes.class)
+class AttemptPipelineExecutionIT {
+    private static final TestDatabases.TestDatabase DB = TestDatabases.create();
+    private static final String APP_USER = "it_attempt_" + ProcessHandle.current().pid();
+    private static final String APP_PASSWORD = UUID.randomUUID().toString();
+    private static final String EVIDENCE = "e".repeat(64);
+    private static final int RATE = 24_000;
+    private static final Script SCRIPT = new Script("en", List.of(
+            new Segment("S1", "The little robot looks up at the moon.", List.of()),
+            new Segment("S2", "Then it waits for an answer all night.", List.of())), List.of("S1"), 8000, "t", "e");
+    private static final List<Reference> CATALOG = List.of(new Reference("NOVA", "1.0", View.FRONT, "1".repeat(64), true));
+    private static final Map<Long, ProductionSpec> specs = new ConcurrentHashMap<>();
+    private static final FakeSuppliers suppliers = new FakeSuppliers();
+
+    static {
+        DB.provisionProductionAccount(APP_USER, APP_PASSWORD);
+    }
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        DB.register(registry);
+        registry.add("spring.datasource.username", () -> APP_USER);
+        registry.add("spring.datasource.password", () -> APP_PASSWORD);
+        registry.add("spring.flyway.user", () -> DB.server().user());
+        registry.add("spring.flyway.password", () -> DB.server().password());
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class Fakes {
+        @Bean
+        AttemptStageWork attemptStageWork(EffectAttemptService attempts, ScriptApprovalService scripts) {
+            return new AttemptMediaWork(attempts, scripts, id -> {
+                ProductionSpec spec = specs.get(id);
+                return new AttemptMediaWork.Plan(SCRIPT, PlanningJson.encode(SCRIPT).hash(), spec,
+                        PlanningJson.encode(spec).hash(), CATALOG, 0);
+            }, suppliers, new AttemptMediaWork.Prices(new BigDecimal("100"), new BigDecimal("100"),
+                    new BigDecimal("30"), new BigDecimal("10")));
+        }
+    }
+
+    @Autowired MockMvc mvc;
+    @Autowired AdminAccountService accounts;
+    @Autowired ChannelService channels;
+    @Autowired BudgetPolicyService policies;
+    @Autowired BudgetControlService control;
+    @Autowired ScriptApprovalService scripts;
+    @Autowired ProductionExecutor executor;
+    private final JdbcTemplate jdbc = new JdbcTemplate(DB.dataSource());
+
+    @BeforeAll
+    void globalPolicies() {
+        Actor actor = actor();
+        policies.create("SYSTEM", null, null, "DAY", new BigDecimal("1000000"), "UTC", null, actor);
+        policies.create("SYSTEM", null, null, "MONTH", new BigDecimal("1000000"), "UTC", null, actor);
+        control.setSpending(true, "attempt pipeline test", control.get().version(), actor);
+    }
+
+    @BeforeEach
+    void reset() {
+        suppliers.reset();
+    }
+
+    @Test
+    void anApprovedScriptRunsToReviewedClipsOnceAndStopsBeforeTheUnimplementedStages() throws Exception {
+        long id = request("3000", spec(null));
+        run();
+        assertThat(steps(id)).containsEntry("TTS", "SUCCEEDED").containsEntry("IMAGE", "SUCCEEDED")
+                .containsEntry("SUBTITLE", "PENDING");
+        assertThat(suppliers.sent).containsExactly("tts", "image:A", "review:image:A", "video:A", "review:video:A",
+                "image:B", "review:image:B", "video:B", "review:video:B");
+        assertThat(suppliers.references).containsEntry("A", List.of("1".repeat(64))).containsEntry("B", List.of());
+        // 100 + 2 x (image 100 + 5 s x 30 + 2 reviews x 10)
+        assertThat(recognized(id)).isEqualByComparingTo("640");
+        assertThat(open(id)).isZero();
+        run();
+        assertThat(suppliers.sent).hasSize(9);
+        assertThat(jdbc.queryForObject("SELECT lease_owner IS NULL FROM production_request WHERE id = ?", Boolean.class, id))
+                .isTrue();
+    }
+
+    @Test
+    void aRejectedImageIsRegeneratedAndAnExhaustedClipWaitsForAPerson() throws Exception {
+        long id = request("3000", spec(null));
+        suppliers.reviews("image:A", "REJECT", "PASS");
+        suppliers.reviews("video:A", "REJECT", "REJECT");
+        run();
+        assertThat(suppliers.sent.stream().filter("image:A"::equals)).hasSize(2);
+        assertThat(suppliers.sent.stream().filter("video:A"::equals)).hasSize(2); // first and one retry (U7)
+        assertThat(suppliers.sent).doesNotContain("image:B");
+        assertThat(steps(id)).containsEntry("IMAGE", "RETRY_WAIT");
+        assertThat(code(id, "IMAGE")).isEqualTo("MEDIA_HUMAN_REVIEW_REQUIRED");
+        assertThat(open(id)).isZero();
+        int sent = suppliers.sent.size();
+        run();
+        assertThat(suppliers.sent).hasSize(sent);
+    }
+
+    @Test
+    void anUncertainReviewNeverPassesOrRegenerates() throws Exception {
+        long id = request("3000", spec(null));
+        suppliers.reviews("image:A", "maybe");
+        run();
+        assertThat(suppliers.sent).containsExactly("tts", "image:A", "review:image:A");
+        assertThat(code(id, "IMAGE")).isEqualTo("MEDIA_HUMAN_REVIEW_REQUIRED");
+    }
+
+    @Test
+    void anUnknownOutcomeIsOnlyQueriedUntilItIsProvedAndThenAdoptedOnce() throws Exception {
+        long id = request("3000", spec(null));
+        suppliers.lost.add("image:A");
+        run();
+        assertThat(steps(id)).containsEntry("IMAGE", "RECOVERY_REQUIRED");
+        assertThat(open(id)).isEqualTo(1);
+        due(id);
+        suppliers.polls = op -> new Observation.Unknown(null, "UNREACHABLE");
+        run();
+        assertThat(suppliers.sent).containsExactly("tts", "image:A"); // no second send, no other dispatch
+        due(id);
+        suppliers.polls = op -> suppliers.executed(op, "image:A");
+        run();
+        assertThat(suppliers.sent.stream().filter("image:A"::equals)).hasSize(1);
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(recognized(id)).isEqualByComparingTo("640");
+    }
+
+    @Test
+    void anAcceptedJobIsPolledAndAnInterruptedStepResumesWithoutRepeatingEffects() throws Exception {
+        long id = request("3000", spec(null));
+        suppliers.accepted.add("video:A");
+        suppliers.polls = op -> new Observation.Accepted("job-" + op, "IN_PROGRESS");
+        run();
+        assertThat(steps(id)).containsEntry("IMAGE", "RECOVERY_REQUIRED");
+        due(id);
+        suppliers.polls = op -> suppliers.executed(op, "video:A", "job-" + op);
+        suppliers.failFramesOnce = true; // the process stops after settlement, before the review
+        run();
+        due(id);
+        run();
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(suppliers.sent).hasSize(9).doesNotHaveDuplicates();
+        assertThat(recognized(id)).isEqualByComparingTo("640");
+    }
+
+    @Test
+    void aProvenFailureIsChargedAndWaitsForAPerson() throws Exception {
+        long id = request("3000", spec(null));
+        suppliers.failed.add("image:A");
+        run();
+        assertThat(suppliers.sent).containsExactly("tts", "image:A");
+        assertThat(code(id, "IMAGE")).isEqualTo("MEDIA_HUMAN_REVIEW_REQUIRED");
+        assertThat(recognized(id)).isEqualByComparingTo("200");
+        assertThat(open(id)).isZero();
+    }
+
+    @Test
+    void aShortClipIsHeldAndNeverStretched() throws Exception {
+        long id = request("3000", spec(null));
+        suppliers.frames = 60;
+        run();
+        assertThat(suppliers.sent).containsExactly("tts", "image:A", "review:image:A", "video:A");
+        assertThat(code(id, "IMAGE")).isEqualTo("MEDIA_HUMAN_REVIEW_REQUIRED");
+    }
+
+    @Test
+    void nothingIsPaidForWithoutAnApprovalForARiskySpecOrBeyondTheBudget() throws Exception {
+        long unapproved = request("3000", spec(null), false);
+        long risky = request("3000", spec(List.of("injury")));
+        long small = request("500", spec(null)); // 640 is needed including mandatory reviews
+        run();
+        run();
+        run();
+        assertThat(suppliers.sent).isEmpty();
+        for (long id : List.of(unapproved, risky, small)) {
+            assertThat(code(id, "TTS")).isEqualTo("MEDIA_HUMAN_REVIEW_REQUIRED");
+            assertThat(recognized(id)).isEqualByComparingTo("0");
+            assertThat(open(id)).isZero();
+        }
+    }
+
+    @Test
+    void aCancelledRequestAdoptsTheLateResultStartsNothingNewAndFinishes() throws Exception {
+        long id = request("3000", spec(null));
+        suppliers.lost.add("image:A");
+        run();
+        jdbc.update("UPDATE production_request SET cancel_requested_at = UTC_TIMESTAMP(6) WHERE id = ?", id);
+        due(id);
+        suppliers.polls = op -> suppliers.executed(op, "image:A");
+        run();
+        assertThat(suppliers.sent).containsExactly("tts", "image:A");
+        assertThat(jdbc.queryForObject("SELECT status FROM production_request WHERE id = ?", String.class, id))
+                .isEqualTo("CANCELLED");
+        assertThat(recognized(id)).isEqualByComparingTo("200");
+        assertThat(open(id)).isZero();
+    }
+
+    // ---------------------------------------------------------------- fixtures
+    private void run() {
+        executor.runOnce("attempt-it-" + UUID.randomUUID());
+    }
+
+    /** Parked requests of finished tests wait for an hour; only this one becomes due. */
+    private void due(long id) {
+        jdbc.update("UPDATE production_step SET retry_at = NULL WHERE production_request_id = ?", id);
+    }
+
+    private Map<String, String> steps(long id) {
+        Map<String, String> steps = new HashMap<>();
+        jdbc.query("SELECT stage, status FROM production_step WHERE production_request_id = ?",
+                row -> { steps.put(row.getString(1), row.getString(2)); }, id);
+        return steps;
+    }
+
+    private String code(long id, String stage) {
+        return jdbc.queryForObject("SELECT last_error_code FROM production_step WHERE production_request_id = ? AND "
+                + "stage = ?", String.class, id, stage);
+    }
+
+    private BigDecimal recognized(long id) {
+        return jdbc.queryForObject("SELECT COALESCE(SUM(r.recognized_cost_krw), 0) FROM provider_operation o JOIN "
+                + "budget_reservation r ON r.id = o.reservation_id WHERE o.production_request_id = ?", BigDecimal.class, id);
+    }
+
+    private int open(long id) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation o JOIN budget_reservation r ON "
+                + "r.id = o.reservation_id WHERE o.production_request_id = ? AND (o.status <> 'SETTLED' OR "
+                + "o.applied_at IS NULL OR r.reserved_remaining_krw <> 0)", Integer.class, id);
+    }
+
+    private Actor actor() {
+        return Actor.admin(ApiTestSupport.admin(accounts, jdbc).id());
+    }
+
+    private static ProductionSpec spec(List<String> risks) {
+        Shot a = new Shot("A", List.of("S1"), "a robot under the moon", "it looks up",
+                List.of(new Character("NOVA", "1.0", View.FRONT, "stands", "looks up")), List.of("mouth"), 0);
+        Shot b = new Shot("B", List.of("S2"), "a quiet night sky", "stars turn", List.of(), List.of(), 0);
+        return new ProductionSpec(PlanningJson.encode(SCRIPT).hash(), "calm", List.of(
+                new Scene("1", "open", List.of("S1"), List.of(a)), new Scene("2", "close", List.of("S2"), List.of(b))),
+                null, null, null, risks);
+    }
+
+    private long request(String limit, ProductionSpec spec) throws Exception {
+        return request(limit, spec, true);
+    }
+
+    private long request(String limit, ProductionSpec spec, boolean approve) throws Exception {
+        var admin = ApiTestSupport.admin(accounts, jdbc);
+        Actor actor = Actor.admin(admin.id());
+        long channel = channels.create(ApiTestSupport.uniqueKey("attempt-run"), "en", "UTC", null, actor).channel().id();
+        policies.create("CONTENT_TYPE", channel, "SHORTS", "LIFETIME", new BigDecimal(limit), "UTC", null, actor);
+        policies.create("CHANNEL", channel, null, "DAY", new BigDecimal("100000"), "UTC", null, actor);
+        String key = ApiTestSupport.uniqueKey("attempt-run");
+        mvc.perform(post("/api/v1/production-requests").with(ApiTestSupport.as(admin)).header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"channelId\":\"" + channel
+                                + "\",\"contentType\":\"SHORTS\",\"pipelineVersion\":\"v2-media-3\"}"))
+                .andExpect(status().isCreated());
+        long id = jdbc.queryForObject("SELECT id FROM production_request WHERE request_key = ?", Long.class, key);
+        specs.put(id, spec);
+        long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND "
+                + "stage = 'SCRIPT'", Long.class, id);
+        jdbc.update("UPDATE production_request SET status = 'RUNNING', lease_owner = 'seed', lease_epoch = 1, "
+                + "lease_until = UTC_TIMESTAMP(6) + INTERVAL 5 MINUTE WHERE id = ?", id);
+        jdbc.update("UPDATE production_step SET status = 'RUNNING' WHERE id = ?", step);
+        if (approve) {
+            var owner = new StepOwner(id, step, "seed", 1);
+            var candidate = scripts.submit(owner, SCRIPT, EVIDENCE);
+            var scores = new HashMap<>(ScriptVerdict.MAXIMUM);
+            scripts.review(owner, new ScriptVerdict(ScriptVerdict.Word.PASS, 100, scores, List.of(), List.of(), "fake",
+                    "p1", candidate.scriptHash(), EVIDENCE), true);
+        }
+        jdbc.update("UPDATE production_step SET status = 'SUCCEEDED' WHERE production_request_id = ? AND stage IN "
+                + "('DISCOVER', 'SELECT', 'RESEARCH', 'SCRIPT', 'SCENES')", id);
+        jdbc.update("UPDATE production_request SET lease_owner = NULL, lease_until = NULL WHERE id = ?", id);
+        return id;
+    }
+
+    /** Scripted suppliers. Every method records one send. */
+    private static final class FakeSuppliers implements AttemptMediaWork.Providers {
+        private final List<String> sent = new ArrayList<>();
+        private final Map<String, List<String>> references = new HashMap<>();
+        private final Map<String, Deque<String>> answers = new HashMap<>();
+        private final List<String> lost = new ArrayList<>();
+        private final List<String> accepted = new ArrayList<>();
+        private final List<String> failed = new ArrayList<>();
+        private final short[] narration = narration();
+        private Function<Long, Observation> polls;
+        private int frames;
+        private boolean failFramesOnce;
+
+        void reset() {
+            sent.clear();
+            references.clear();
+            answers.clear();
+            lost.clear();
+            accepted.clear();
+            failed.clear();
+            polls = op -> new Observation.Unknown(null, "UNREACHABLE");
+            frames = 150;
+            failFramesOnce = false;
+        }
+
+        void reviews(String subject, String... values) {
+            answers.put(subject, new ArrayDeque<>(List.of(values)));
+        }
+
+        Observation executed(long op, String name) {
+            return executed(op, name, "prov-" + op);
+        }
+
+        Observation executed(long op, String name, String providerId) {
+            BigDecimal amount = name.startsWith("video:") ? new BigDecimal("150") : new BigDecimal("100");
+            return new Observation.Executed(providerId, "COMPLETED", name, sha(name + op), amount, sha("proof" + op), "fake");
+        }
+
+        private Observation send(long op, String name) {
+            sent.add(name);
+            if (lost.contains(name)) {
+                return new Observation.Unknown(null, "TIMEOUT");
+            }
+            if (accepted.contains(name)) {
+                return new Observation.Accepted("job-" + op, "IN_QUEUE");
+            }
+            if (failed.contains(name)) {
+                return new Observation.ExecutedFailed("prov-" + op, "FAILED", null, sha("proof" + op), "fake failure");
+            }
+            return executed(op, name);
+        }
+
+        @Override
+        public String reviewer() {
+            return "fake-vision-1";
+        }
+
+        @Override
+        public Observation narrate(long op, Script script) {
+            sent.add("tts");
+            return new Observation.Executed("prov-" + op, "COMPLETED", "pcm", AttemptMediaWork.pcmHash(narration),
+                    new BigDecimal("100"), sha("proof" + op), "fake");
+        }
+
+        @Override
+        public Observation image(long op, Shot shot, List<String> referenceSha256) {
+            references.put(shot.id(), referenceSha256);
+            return send(op, "image:" + shot.id());
+        }
+
+        @Override
+        public Observation clip(long op, Shot shot, String imageSha256, int seconds) {
+            return send(op, "video:" + shot.id());
+        }
+
+        @Override
+        public Observation review(long op, String subject, String resultSha256) {
+            sent.add("review:" + subject);
+            Deque<String> queue = answers.get(subject);
+            String answer = queue == null || queue.isEmpty() ? "PASS" : queue.pop();
+            return new Observation.Executed("prov-" + op, "COMPLETED", answer, sha(answer + op), BigDecimal.TEN,
+                    sha("proof" + op), "fake");
+        }
+
+        @Override
+        public Observation poll(long op) {
+            return polls.apply(op);
+        }
+
+        @Override
+        public short[] pcm(String resultSha256) {
+            return narration;
+        }
+
+        @Override
+        public int sampleRate() {
+            return RATE;
+        }
+
+        @Override
+        public int clipFrames(String resultSha256) {
+            if (failFramesOnce) {
+                failFramesOnce = false;
+                throw new IllegalStateException("process stopped");
+            }
+            return frames;
+        }
+
+        private static String sha(String text) {
+            return com.aistudio.content.command.CanonicalJson.sha256Hex(text);
+        }
+
+        /** Two spoken halves of four seconds around a half second pause. */
+        private static short[] narration() {
+            short[] pcm = new short[RATE * 17 / 2];
+            for (int i = 0; i < pcm.length; i++) {
+                boolean pause = i >= RATE * 4 && i < RATE * 9 / 2;
+                pcm[i] = pause ? 0 : (short) (8000 * Math.sin(2 * Math.PI * 220 * i / RATE));
+            }
+            return pcm;
+        }
+    }
+}

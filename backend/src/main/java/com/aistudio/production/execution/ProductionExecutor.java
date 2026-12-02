@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 
 import com.aistudio.production.contract.DiscoveryEvaluator.CatalogEntry;
 import com.aistudio.production.contract.DiscoveryExecutionPort.SelectionBatch;
+import com.aistudio.production.contract.AttemptStageWork;
 import com.aistudio.production.contract.EffectKey;
 import com.aistudio.production.contract.MediaStageWork;
 import com.aistudio.production.contract.PlanningExecutionPort;
@@ -89,6 +90,7 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
     private final DiscoveryFlow discovery;
     private final PlanningFlow planning;
     private final MediaFlow media;
+    private final AttemptStageWork attempts;
 
     public ProductionExecutor(ExecutionMapper mapper, BudgetControlLock control, LockRetryingTransactions transactions,
             ProductionCostPort cost, ProductionSelectionPort selection, StageWork work,
@@ -116,6 +118,15 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
     ProductionExecutor(ExecutionMapper mapper, BudgetControlLock control, LockRetryingTransactions transactions,
             ProductionCostPort cost, ProductionSelectionPort selection, StageWork work,
             ExecutionProperties properties, DiscoveryFlow discovery, PlanningFlow planning, MediaFlow media) {
+        this(mapper, control, transactions, cost, selection, work, properties, discovery, planning, media, null);
+    }
+
+    /** @param attempts V2-05B paid media stages; {@code null} (the default) never claims {@code v2-media-3} requests */
+    ProductionExecutor(ExecutionMapper mapper, BudgetControlLock control, LockRetryingTransactions transactions,
+            ProductionCostPort cost, ProductionSelectionPort selection, StageWork work,
+            ExecutionProperties properties, DiscoveryFlow discovery, PlanningFlow planning, MediaFlow media,
+            AttemptStageWork attempts) {
+        this.attempts = attempts;
         StageWork.validate(work);
         if (planning != null && discovery == null) {
             throw new IllegalArgumentException("The planning flow requires the discovery flow");
@@ -168,7 +179,7 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
                 return Optional.<Lease>empty();
             }
             return claimLocked(mapper.nextClaimable(discovery != null, planning != null, mediaReady, realMediaReady,
-                    media != null), owner);
+                    media != null, attempts != null), owner);
         });
     }
 
@@ -285,6 +296,10 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
                 release(lease);
                 return;
             }
+            if (snapshot.request().attempts() && attempts == null) {
+                release(lease);
+                return;
+            }
             StepPlanner.Action action = StepPlanner.next(snapshot.steps(), snapshot.request().cancelRequested(),
                     snapshot.awaitingChoice(), stage -> snapshot.request().media() && MediaFlow.stage(stage)
                             ? (MediaFlow.paidStage(stage) ? StageWork.Kind.EFFECT : StageWork.Kind.LOCAL)
@@ -292,7 +307,8 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
                     snapshot.request().pipelineVersion());
             switch (action) {
                 case StepPlanner.Recover recover -> {
-                    boolean more = isDiscover(snapshot.request(), recover.step())
+                    boolean more = snapshot.request().attempts()
+                            ? runAttempts(lease, snapshot.request(), recover.step(), 0) : isDiscover(snapshot.request(), recover.step())
                             ? runDiscover(lease, snapshot.request(), recover.step(), 0)
                             : isPlanning(snapshot.request(), recover.step())
                                     ? runPlanning(lease, snapshot.request(), recover.step(), 0)
@@ -327,6 +343,9 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
 
     /** @return true to continue driving the request in this claim */
     private boolean execute(Lease lease, RequestRow request, StepRow step) {
+        if (request.attempts()) {
+            return runAttempts(lease, request, step, 1);
+        }
         if (request.discovery() && step.stage() == ProductionStage.DISCOVER) {
             return runDiscover(lease, request, step, 1);
         }
@@ -495,6 +514,58 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
                 return stopped;
             }
         };
+    }
+
+    // ------------------------------------------------------------------ V2-05B effect attempts
+
+    /** Only the paid media stages are implemented; every other stage of the pipeline waits. */
+    private boolean runAttempts(Lease lease, RequestRow request, StepRow step, int increment) {
+        if (step.stage() != ProductionStage.TTS && step.stage() != ProductionStage.IMAGE) {
+            release(lease);
+            return false;
+        }
+        start(lease, step, increment);
+        AttemptStageWork.Outcome outcome;
+        try {
+            outcome = withHeartbeat(lease, () -> attempts.run(lease.stepOwner(step.id()), step.stage()));
+        } catch (LeaseLostException lost) {
+            throw lost;
+        } catch (RuntimeException e) {
+            log.warn("Production step {} {} effects interrupted", step.id(), step.stage(), e);
+            park(lease, step, "MEDIA_INTERRUPTED");
+            return false;
+        }
+        if (outcome.state() == AttemptStageWork.State.WAITING || outcome.state() == AttemptStageWork.State.UNKNOWN) {
+            park(lease, step, outcome.code());
+            return false;
+        }
+        boolean settled = fenced(lease, locked -> {
+            CostState state = cost.readCostState(locked.id());
+            if (state.unresolved() || !state.unappliedReceipts().isEmpty()) {
+                return false;
+            }
+            if (locked.cancelRequested()) {
+                mapper.endStep(locked.id(), step.id(), StepStatus.CANCELLED, "CANCELLED");
+            } else if (outcome.state() == AttemptStageWork.State.DONE) {
+                mapper.succeedStep(locked.id(), step.id(), "attempts:" + step.id());
+            } else if (mapper.holdMedia(locked.id(), step.id(), "MEDIA_HUMAN_REVIEW_REQUIRED") == 1) {
+                resumeRequest(locked);
+                mapper.release(locked.id(), lease.owner(), lease.epoch());
+                return true;
+            } else {
+                throw new IllegalStateException("Cannot hold step " + step.id());
+            }
+            resumeRequest(locked);
+            return true;
+        });
+        if (!settled) {
+            park(lease, step, outcome.code() == null ? "MEDIA_APPLY_PENDING" : outcome.code());
+            return false;
+        }
+        if (outcome.state() == AttemptStageWork.State.HOLD) {
+            log.warn("Production step {} {} waits for a person: {}", step.id(), step.stage(), outcome.code());
+        }
+        return outcome.state() != AttemptStageWork.State.HOLD || request.cancelRequested();
     }
 
     // ------------------------------------------------------------------ local work

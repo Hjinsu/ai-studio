@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import com.aistudio.production.contract.AttemptStageWork;
 import com.aistudio.production.contract.DiscoveryEvaluator;
 import com.aistudio.production.contract.DiscoveryExecutionPort;
 import com.aistudio.production.contract.PlanningExecutionPort;
@@ -39,7 +40,8 @@ class ProductionExecutionConfiguration {
             ObjectProvider<StageWork> work, ExecutionProperties properties,
             ObjectProvider<DiscoveryExecutionPort> discoveryPort, ObjectProvider<DiscoveryEvaluator> evaluator,
             ObjectProvider<PlanningExecutionPort> planningPort, ObjectProvider<PlanningReview> review,
-            PlanningAvailability planningAvailability, JdbcTemplate jdbc, MediaFlow media) {
+            PlanningAvailability planningAvailability, JdbcTemplate jdbc, MediaFlow media,
+            ObjectProvider<AttemptStageWork> attempts) {
         DiscoveryExecutionPort port = discoveryPort.getIfAvailable();
         // V2-02: discovery requests are claimed only when the discovery persistence/cost adapter is present
         DiscoveryFlow flow = port == null ? null
@@ -50,7 +52,7 @@ class ProductionExecutionConfiguration {
         return new ProductionExecutor(mapper, control, transactions, cost, selection,
                 work.getIfAvailable(() -> new FakeStageWork(properties.fakeEffectMaxKrw(),
                         FakeStageWork.frozenRanges(jdbc))), properties, flow,
-                planningFlow, media);
+                planningFlow, media, attempts.getIfAvailable());
     }
 
     @Bean

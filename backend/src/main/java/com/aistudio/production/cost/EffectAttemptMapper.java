@@ -60,10 +60,15 @@ interface EffectAttemptMapper {
     @Insert("""
             INSERT INTO production_effect_pointer (production_request_id, revision_sha256, reviewer)
             VALUES (#{id}, #{revision}, #{reviewer})
-            ON DUPLICATE KEY UPDATE revision_sha256 = VALUES(revision_sha256), reviewer = VALUES(reviewer),
-                version = version + 1
             """)
-    int point(@Param("id") long id, @Param("revision") String revision, @Param("reviewer") String reviewer);
+    int insertPointer(@Param("id") long id, @Param("revision") String revision, @Param("reviewer") String reviewer);
+
+    @Update("""
+            UPDATE production_effect_pointer SET revision_sha256 = #{revision}, reviewer = #{reviewer},
+                version = version + 1
+            WHERE production_request_id = #{id}
+            """)
+    int movePointer(@Param("id") long id, @Param("revision") String revision, @Param("reviewer") String reviewer);
 
     @Select(AUTHORIZATION + TARGET + " ORDER BY to_generation DESC, to_retry DESC LIMIT 1")
     Authorization latest(@Param("requestId") long requestId, @Param("stepId") long stepId,
@@ -101,6 +106,14 @@ interface EffectAttemptMapper {
 
     @Select(ATTEMPT + " WHERE o.id = #{id}")
     Attempt byId(long id);
+
+    /** The newest applied, adopted result of a logical target of the request, whichever step produced it. */
+    @Select(ATTEMPT + """
+             WHERE o.production_request_id = #{requestId} AND o.logical_target = #{target}
+               AND o.status = 'SETTLED' AND o.receipt_outcome = 'RESULT_ADOPTED' AND o.applied_at IS NOT NULL
+             ORDER BY o.input_generation DESC, o.retry_no DESC LIMIT 1
+            """)
+    Attempt adopted(@Param("requestId") long requestId, @Param("target") String target);
 
     /** Independent of the ledger: a dispatched effect without a basis blocks the request even if it looks settled. */
     @Select("""

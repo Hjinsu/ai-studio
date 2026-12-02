@@ -39,6 +39,11 @@ interface ExecutionMapper {
             return "v2-media-1".equals(pipelineVersion) || realMedia();
         }
 
+        /** V2-05B: paid media stages run through effect attempts (ADR-093). */
+        boolean attempts() {
+            return com.aistudio.production.contract.RealMediaProfile.ATTEMPT_PIPELINE.equals(pipelineVersion);
+        }
+
         boolean realMedia() {
             return com.aistudio.production.contract.RealMediaProfile.PIPELINE.equals(pipelineVersion);
         }
@@ -95,12 +100,19 @@ interface ExecutionMapper {
                                    WHERE p.production_request_id = r.id AND p.kind = 'PROFILE')
                        AND (SELECT COUNT(DISTINCT s.stage) FROM production_step s
                             WHERE s.production_request_id = r.id AND s.status = 'SUCCEEDED'
-                              AND s.stage IN ('DISCOVER', 'SELECT', 'RESEARCH', 'SCRIPT', 'SCENES')) = 5))
+                              AND s.stage IN ('DISCOVER', 'SELECT', 'RESEARCH', 'SCRIPT', 'SCENES')) = 5)
+                   OR (#{attempts} AND r.pipeline_version = 'v2-media-3' AND (r.cancel_requested_at IS NOT NULL
+                       OR ((SELECT COUNT(DISTINCT s.stage) FROM production_step s
+                            WHERE s.production_request_id = r.id AND s.status = 'SUCCEEDED'
+                              AND s.stage IN ('DISCOVER', 'SELECT', 'RESEARCH', 'SCRIPT', 'SCENES')) = 5
+                           AND EXISTS (SELECT 1 FROM production_step s WHERE s.production_request_id = r.id
+                               AND s.stage IN ('TTS', 'IMAGE') AND s.status <> 'SUCCEEDED')))))
               AND r.status IN ('QUEUED', 'RUNNING', 'RECOVERY_REQUIRED')
               AND (r.cancel_requested_at IS NOT NULL OR NOT EXISTS (
                   SELECT 1 FROM production_step h WHERE h.production_request_id = r.id
                     AND h.status = 'RETRY_WAIT' AND h.last_error_code IN
-                        ('MEDIA_PLAN_HOLD', 'MEDIA_CUE_REVIEW_REQUIRED', 'MEDIA_SUBJECT_MOTION_REVIEW_REQUIRED')))
+                        ('MEDIA_PLAN_HOLD', 'MEDIA_CUE_REVIEW_REQUIRED', 'MEDIA_SUBJECT_MOTION_REVIEW_REQUIRED',
+                         'MEDIA_HUMAN_REVIEW_REQUIRED')))
               AND (r.lease_owner IS NULL OR r.lease_until <= UTC_TIMESTAMP(6))
               AND ((r.cancel_requested_at IS NOT NULL AND r.status <> 'RECOVERY_REQUIRED')
                    OR NOT EXISTS (SELECT 1 FROM production_step s
@@ -111,7 +123,7 @@ interface ExecutionMapper {
             """)
     Long nextClaimable(@Param("discovery") boolean discovery, @Param("planning") boolean planning,
             @Param("mediaReady") boolean mediaReady, @Param("realMediaReady") boolean realMediaReady,
-            @Param("mediaRecovery") boolean mediaRecovery);
+            @Param("mediaRecovery") boolean mediaRecovery, @Param("attempts") boolean attempts);
 
     /** The wait condition of {@link #nextClaimable}: MANUAL, evaluated, and neither chosen nor selected yet. */
     @Select("""

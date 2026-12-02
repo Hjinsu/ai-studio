@@ -140,7 +140,12 @@ public class EffectAttemptService {
             control.shared();
             requireRequest(owner);
             requireStep(owner);
-            mapper.point(owner.requestId(), revisionSha256, reviewer);
+            var pointer = mapper.pointer(owner.requestId());
+            if (pointer == null) {
+                mapper.insertPointer(owner.requestId(), revisionSha256, reviewer);
+            } else if (!pointer.revisionSha256().equals(revisionSha256) || !pointer.reviewer().equals(reviewer)) {
+                mapper.movePointer(owner.requestId(), revisionSha256, reviewer);
+            }
         });
     }
 
@@ -421,6 +426,36 @@ public class EffectAttemptService {
             }
             costs.apply(operationId);
         });
+    }
+
+    /** An applied, adopted result. */
+    public record Adopted(long operationId, String inputSha256, String resultRef, String resultSha256) {}
+
+    public Adopted adopted(StepOwner owner, long operationId) {
+        return adopted(requireAttempt(owner, operationId));
+    }
+
+    /** @return null when no step of the request has an adopted result for the target */
+    public Adopted adopted(long requestId, String key) {
+        Attempt attempt = mapper.adopted(requestId, key);
+        return attempt == null ? null : adopted(attempt);
+    }
+
+    private Adopted adopted(Attempt attempt) {
+        if (!Outcome.RESULT_ADOPTED.name().equals(attempt.receiptOutcome()) || !attempt.applied()) {
+            throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The attempt has no adopted result.");
+        }
+        Evidence evidence = json.readValue(costs.operation(attempt.id()).evidenceJson(),
+                ProductionCostService.EvidenceRecord.class).evidence();
+        return new Adopted(attempt.id(), attempt.inputSha256(), evidence.resultRef(), evidence.resultHash());
+    }
+
+    public boolean dispatched(StepOwner owner, long operationId) {
+        return requireAttempt(owner, operationId).dispatched();
+    }
+
+    public long policyGeneration() {
+        return mapper.policyGeneration();
     }
 
     /** The target's current (generation, retry); only that attempt may be reserved or dispatched. */
