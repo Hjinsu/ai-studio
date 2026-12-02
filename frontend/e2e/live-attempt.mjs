@@ -10,7 +10,8 @@ import { chromium, expect as playwrightExpect } from '@playwright/test'
  * decided on the screen, the character references, media, playback, download, cost ledger, and dark mobile layout.
  *
  * Env: LIVE_URL, LIVE_LOGIN, LIVE_PASSWORD_FILE, LIVE_OUT, LIVE_JAVA, LIVE_JAR, LIVE_CONFIG, LIVE_DB_URL,
- * LIVE_DB_PASSWORD_FILE, LIVE_EXCHANGE, LIVE_REPO, LIVE_CHARACTER (expected characterId), LIVE_BROWSER (default msedge).
+ * LIVE_DB_PASSWORD_FILE, LIVE_EXCHANGE, LIVE_REPO, LIVE_CHARACTER (expected characterId), LIVE_CHARACTER_VERSION,
+ * LIVE_FFMPEG_DIR, LIVE_BROWSER (default msedge).
  */
 const expect = playwrightExpect.configure({ timeout: 20_000 })
 const env = (name) => {
@@ -169,9 +170,15 @@ try {
   const planning = await get(`${base}/planning`)
   results.references = planning.references
   results.shots = planning.shots.map((s) => ({ id: s.id, characters: s.characters.map((c) => `${c.characterId} ${c.version} ${c.view}`) }))
-  if (!results.shots.every((s) => s.characters.length === 1 && s.characters[0].startsWith(`${character} `))) {
+  const version = env('LIVE_CHARACTER_VERSION')
+  if (!results.shots.every((s) => s.characters.length === 1 && s.characters[0].startsWith(`${character} ${version} `))) {
     throw new Error(`a shot without ${character}: ${JSON.stringify(results.shots)}`)
   }
+  results.referenceUse = planning.shots.map((s) => {
+    const used = s.characters[0]
+    const file = planning.references.find((r) => r.characterId === used.characterId && r.version === used.version && r.view === used.view)
+    return { shot: s.id, view: used.view, file: file.file, sha256: file.sha256 }
+  })
   const media = await get(`${base}/media`)
   results.adoption = media.assets.map((a) => `${a.role} ${a.target} ${a.adoption}`)
   for (const asset of media.assets.filter((a) => a.role === 'NORMALIZED_IMAGE')) {
@@ -204,6 +211,30 @@ try {
   results.download = { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
     listed: media.assets.find((a) => a.role === 'MP4').sha256 }
   expect(results.download.sha256).toBe(results.download.listed)
+  const ffmpeg = env('LIVE_FFMPEG_DIR')
+  results.probe = JSON.parse(spawnSync(join(ffmpeg, 'ffprobe'), ['-v', 'error', '-show_entries',
+    'format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,channels', '-of', 'json', file],
+  { encoding: 'utf8' }).stdout)
+  const decode = spawnSync(join(ffmpeg, 'ffmpeg'), ['-v', 'error', '-xerror', '-i', file, '-f', 'null', '-'], { encoding: 'utf8' })
+  const volume = spawnSync(join(ffmpeg, 'ffmpeg'), ['-hide_banner', '-i', file, '-af', 'volumedetect', '-vn', '-f', 'null', '-'], { encoding: 'utf8' })
+  results.decode = { code: decode.status, errors: decode.stderr.trim() }
+  results.meanVolume = /mean_volume: (.*)/.exec(volume.stderr)?.[1]
+  expect(results.decode).toEqual({ code: 0, errors: '' })
+  expect(results.probe.streams.map((s) => s.codec_name).sort()).toEqual(['aac', 'h264'])
+  expect(Number.parseFloat(results.meanVolume)).toBeGreaterThan(-50)
+  // The channel is new, so its ledger is the ledger of this request.
+  const units = (text) => {
+    const [whole, fraction = ''] = text.replace('-', '').split('.')
+    const value = BigInt(whole) * 10n ** 10n + BigInt(fraction.padEnd(10, '0'))
+    return text.startsWith('-') ? -value : value
+  }
+  const ledger = await get(`/api/v1/cost-ledger?channelId=${channel.id}&size=100`)
+  expect(ledger.totalElements).toBe(ledger.items.length)
+  const total = (field) => ledger.items.reduce((sum, entry) => sum + units(entry[field]), 0n)
+  results.ledger = { entries: ledger.items.length, costKrw: `${total('costDeltaKrw') / 10n ** 10n}`,
+    equalsScreenCost: total('costDeltaKrw') === units(detail.recognizedKrw), openReservation: `${total('reserveDeltaKrw')}` }
+  expect(results.ledger).toMatchObject({ equalsScreenCost: true, openReservation: '0' })
+  expect(units(detail.reservedKrw)).toBe(0n)
   await expect(page.getByRole('list', { name: '캐릭터 참조 파일' })).toContainText(character)
   await shot('05-finished-light.png')
 

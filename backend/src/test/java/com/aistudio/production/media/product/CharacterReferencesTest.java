@@ -14,6 +14,30 @@ import com.aistudio.shared.api.ApiException;
 import tools.jackson.databind.json.JsonMapper;
 
 class CharacterReferencesTest {
+    /** A new version becomes the one new requests freeze; what earlier requests froze keeps its own file. */
+    @Test
+    void aNewVersionIsUsedByNewRequestsOnly(@TempDir Path root) throws Exception {
+        var library = new CharacterReferences(root.toString(), JsonMapper.builder().build());
+        register(root, "1.0");
+        var earlier = library.load().getFirst();
+        register(root, "1.1");
+        assertThat(library.load()).singleElement().satisfies(reference -> {
+            assertThat(reference.version()).isEqualTo("1.1");
+            assertThat(library.read(reference)).asString().isEqualTo("picture 1.1");
+        });
+        assertThat(earlier.version()).isEqualTo("1.0");
+        assertThat(library.read(earlier)).asString().isEqualTo("picture 1.0");
+    }
+
+    private static void register(Path root, String version) throws Exception {
+        String picture = "picture " + version;
+        Files.writeString(Files.createDirectories(root.resolve("nova/" + version)).resolve("side.png"), picture);
+        Files.writeString(root.resolve("references.json"), """
+                {"schemaVersion":1,"references":[{"characterId":"NOVA","version":"%s","view":"SIDE",
+                "file":"nova/%s/side.png","sha256":"%s","approved":true}]}
+                """.formatted(version, version, FixtureCatalog.sha256(picture.getBytes())));
+    }
+
     @Test
     void onlyTheRegisteredBytesAreFrozenAndRead(@TempDir Path root) throws Exception {
         Path file = Files.createDirectories(root.resolve("nova/1.0")).resolve("side.png");

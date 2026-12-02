@@ -5,9 +5,28 @@
 ## 0. 구현된 등록 방법 (v2-media-3)
 
 - 설정은 `ai-studio.production.media.character-reference-root` 하나다. 이 폴더의 `references.json`만 읽는다(아래 §4의 `characters.json`은 읽지 않는다). 설정이 없으면 어떤 샷에도 캐릭터를 쓸 수 없다.
-- NOVA 1.0의 기본 세트는 [nova-1.0-references.json](nova-1.0-references.json)이다. 이 파일을 `references.json`으로 복사하고, 사용자의 원본 6개를 바이트 그대로 `nova/1.0/`에 둔다.
-  - 파일명: `reference.png`, `front.png`, `front_three_quarter.png`, `side.png`, `back_three_quarter.png`, `back.png`
-  - §3 표의 하이픈 이름(`front_three-quarter.png` 등)은 밑줄 이름으로 바꾼다. 내용은 바꾸지 않는다.
+- **신규 요청의 기본은 NOVA 1.1**([nova-1.1-references.json](nova-1.1-references.json))이다. 앱은 `references.json`에 적힌 것만 신규 요청에 고정하므로 이 파일을 `references.json`으로 복사하면 1.1이 기본이 된다.
+  - 폴더: `<character-reference-root>/nova/1.1/`
+  - 파일 6개: `reference.jpg`(MULTI_VIEW), `front.png`, `front_three_quarter.png`, `side.png`, `back_three_quarter.png`, `back.png`
+  - 사용자 원본(이 PC): `%USERPROFILE%\AI-Studio-Assets\characters
+ova.1`. 바이트 그대로 복사하고 다시 저장·편집하지 않는다.
+- NOVA 1.0([nova-1.0-references.json](nova-1.0-references.json))은 이전 버전 기록으로 남긴다. 1.0으로 만든 요청은 `nova/1.0/`의 파일을 계속 쓰므로 그 파일을 지우지 않는다. 1.1 파일의 해시는 1.0과 달라야 정상이다.
+- **다른 PC 등록**: 원본 6개를 옮긴 뒤 저장소 루트에서 실행한다(PowerShell). 해시가 다르거나 파일이 없으면 아무것도 바꾸지 않고 멈춘다.
+
+  ```powershell
+  $source = '<원본 6개 폴더>'; $root = '<character-reference-root>'
+  $manifest = 'docs/guides/nova-1.1-references.json'
+  $refs = (Get-Content $manifest -Raw | ConvertFrom-Json).references
+  foreach ($r in $refs) {
+      $f = Join-Path $source (Split-Path $r.file -Leaf)
+      if (-not (Test-Path -LiteralPath $f)) { throw "Missing: $f" }
+      if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne $r.sha256) { throw "Different file: $f" }
+  }
+  New-Item -ItemType Directory -Force "$root/nova/1.1" | Out-Null
+  foreach ($r in $refs) { Copy-Item -LiteralPath (Join-Path $source (Split-Path $r.file -Leaf)) -Destination (Join-Path $root $r.file) }
+  Copy-Item $manifest "$root/references.json"
+  ```
+
 - 요청을 만들 때 모든 파일의 SHA-256을 확인하고 경로·해시·버전·방향을 요청에 고정한다. 파일이 없거나 다르면 요청을 거부한다(`PREREQUISITE_NOT_MET`, 파일명은 앱 로그).
 - Worker의 SCENES 지시문에 고정된 참조 목록이 들어간다. 샷은 구도에 맞는 방향을 고르고, 같은 파일이 이미지와 영상 단계에 모두 전달된다.
 - 프롬프트에 NOVA(노바)나 등록된 캐릭터를 쓰면서 그 샷의 `characters`에 없으면 명세를 차단한다(`SPEC_REFERENCE_MISSING`).
