@@ -64,3 +64,11 @@
 | https://fal.ai/models/google/nano-banana-2.1/edit | 토큰 과금 단가, 참조 최대 14장, 해상도 1K/2K/4K |
 | https://fal.ai/models/wan/v2.6/image-to-video/flash , https://fal.ai/models/wan/v2.6/image-to-video/flash/api | `duration` 5/10/15, `resolution` 720p/1080p(기본 1080p), `generate_audio` 기본 true, 무음·음성 요율 문구, $0.05/초(720p) |
 | https://docs.pollo.ai/pricing , https://api.pollo.ai/explore | Pollo API 요금 페이지. 검색 결과의 모델별 금액이 엇갈려 확정하지 않음 |
+
+### V2-05B 2차 (2026-12-02 확인)
+
+| 출처 | 확인 내용 |
+|---|---|
+| https://github.com/Jakeschincariol/youtube-agent-skill (커밋 a2feb2104981a375ffd4f87ee04f4f5344ac43c6) | README, LICENSE(MIT), 플러그인 매니페스트(1.0.0), 스킬 11개 SKILL.md, Python 도구 6개(표준 라이브러리, 네트워크 없음), hooks.json(21종). 읽기 전용 조사이며 실행·설치하지 않음 |
+| https://ai.google.dev/gemini-api/docs/video-understanding | Gemini 영상 직접 입력, 기본 1 FPS, fps 지정 |
+| https://developers.openai.com/api/docs/guides/images-vision | OpenAI 이미지 입력 방식(URL, base64, 파일 ID), detail |

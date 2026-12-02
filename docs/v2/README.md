@@ -20,3 +20,11 @@
 V2-04는 [상세 설계](V2-04_IMPLEMENTATION_PLAN.md), [공통 계약](V2-04_COMMON_CONTRACT.md), [Claude 착수 지시서](V2-04_CLAUDE_HANDOFF.md)를 적용한다. [V2-05 최종 상세 설계](V2-05_FINAL_DESIGN.md)과 [V2-05 요구사항](V2-05_IFNOVA_CONTENT.md)에 한국어 기본값과 움직임 검토 및 캐릭터 BACKLOG를 기록한다. [V2-06 요구사항](V2-06_YOUTUBE_LOCALIZATION.md)은 YouTube 번역·더빙과 게시 전 확인을 다룬다.
 
 [V2-05B 참조 이미지 기반 영상 제작 설계](V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md)(PROPOSED, 2026-12-02)는 NOVA v1.0 기본 캐릭터, 참조 이미지 시작 프레임과 검증 게이트, 절차적 애니메이션 제외를 제안한다. 승인 전까지 V2-05 최종 설계가 유효하다.
+
+V2-05B 2차 통합본(2026-12-02, PROPOSED)은 다음을 다룬다. 등록·이전 절차는 [캐릭터 라이브러리 가이드](../guides/CHARACTER_LIBRARY_GUIDE.md)에 있다.
+
+- YouTube Agent Skill 지침
+- Claude 작성·GPT 검수
+- NOVA v1.0 공식 리소스
+- Vision 자동 검수 모드
+- AI 클립 전용 편집

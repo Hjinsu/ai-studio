@@ -447,3 +447,40 @@ V10의 `ck_pd_response`는 DISCOVER 응답 존재와 유료 provider_operation �
 - Worker: 기존 요청의 동결 지시문과 출력 계약
 
 **사용자 결정 필요**: 설계 §11의 U1~U12. 예: YouTube Agent Skill의 실체, 우선 이미지 모델, NOVA 로고 제거본과 권리 증빙, 재생성 상한, Pollo 비교 시험의 예산.
+
+### V2-05B 2차 통합 설계 제안 (2026-12-02 KST)
+
+**상태: PROPOSED.** 1차 ADR-077~081을 유지하고 아래를 추가·보완한다. 상세는 [V2-05B 설계(2차 통합본)](docs/v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md)와 [캐릭터 라이브러리 가이드](docs/guides/CHARACTER_LIBRARY_GUIDE.md)에 있다.
+
+**사용자 확정(2026-12-02)**:
+
+- 자동화 운영 목표. 최종 게시 승인은 사용자가 유지한다.
+- YouTube Agent Skill 활용
+- 대본은 Claude가 작성하고 GPT가 독립 검수한다. 실패하면 Claude가 수정한다.
+- Codex는 개발·리뷰 담당이며 제작 런타임에 들어가지 않는다.
+- NOVA v1.0 공식 리소스 6종을 확정했다. 재디자인·수정은 금지한다.
+- Vision AI 자동 품질 검수: 초기 검증 모드와 자동 운영 모드를 둔다.
+- 21단계 제작 순서
+- 새 기본 경로에서 제외: 정지 이미지 + 카메라 이동, 길이 보정용 슬로모션, 과도한 정지 프레임
+- 재생성 한도 후보: 이미지 +2, 영상 +1
+
+| ADR | 결정(제안) |
+|---|---|
+| ADR-082 | YouTube Agent Skill(`Jakeschincariol/youtube-agent-skill`, 커밋 `a2feb21`, v1.0.0, MIT, 외부 의존 없음)은 **지침 추출 방식**으로만 쓴다. 채택 지침은 훅·구조(`yt-script`), 제목·썸네일(`yt-package`), 설명·태그(`yt-seo`)다. AI Studio 지침 팩(MIT 고지, 원본 URL·커밋·blob SHA)으로 재구성해 요청마다 동결한다. 우선순위는 공통 규칙 > 채널 전략 > Skill 지침이다. Worker CLI에 Skill을 설치하지 않는다. Claude API Skills·Agent SDK 연동은 보류한다 |
+| ADR-083 | 자동 운영용 실행 모드는 기존 `EXPLICIT_LLM_API`다. Claude API로 작성·수정하고 GPT API로 독립 검수한다. 검수 결과는 구조화 계약(`ScriptReview`: verdict·score·criteriaScores·blockingIssues·revisionRequests·evidence·reviewerModel·reviewPolicyVersion·reviewedScriptHash)으로 받는다. 수정 루프는 최대 2회다. 검수 실패·장애·해시 불일치면 유료 미디어 단계를 시작하지 않는다. 기존 서버 결정적 검수는 계속 적용한다. 기존 파일 Worker는 초기 검증과 기존 요청용으로 유지한다 |
+| ADR-084 | 시작 이미지·영상은 시스템 검사와 Vision AI로 검수한다. 판정은 생성물 해시·참조 해시·캐릭터 버전·검수 모델·정책 버전에 묶이며, `UNCERTAIN`·오류는 통과로 보지 않는다. 초기 검증 모드(모든 판정을 사람이 확인)에서 판정 일치율을 측정한 뒤 사용자 승인으로 자동 운영 모드로 전환한다. 상위 결과가 바뀌면 영향받는 하위 결과만 무효화한다. 최종 영상 사람 검토와 게시 승인은 유지한다 |
+| ADR-085 | 새 기본 경로는 실제 AI 클립만 쓴다(ADR-080 강화: 정지 이미지 장면·길이 보정용 슬로모션·과도한 정지도 제외). 장면은 Claude가 정한 샷으로 나누고, 샷이 부족하면 서버가 프롬프트를 지어내지 않고 보류한다. **비용 충돌**: 50초 예시에서 예약 기준 약 6,100원 이상으로 기존 영상당 3,000원 예산을 넘는다. 예산 재설정 등 사용자 결정이 필요하다 |
+
+**1차 ADR 보완**:
+
+- ADR-078: 참조 방향을 6종으로 확정한다(`MULTI_VIEW`·`FRONT`·`FRONT_THREE_QUARTER`·`SIDE`·`BACK_THREE_QUARTER`·`BACK`).
+- ADR-079: 사람 승인 게이트는 초기 검증 모드의 동작이 되고, ADR-084가 이를 포함한다.
+- ADR-080: 1차 제안 U8(정지 이미지 + 카메라 이동 유지)은 사용자 확정에 따라 폐기한다.
+
+**충돌과 결정 필요**(설계 §15·§16):
+
+- C1: 자동 운영 모드와 AGENTS.md의 "자동 검수는 사람 검토를 대체할 수 없다"
+- C2: 3,000원 예산
+- C6: NOVA 안테나 명세는 "별 모양"인데 공식 이미지는 "둥근 발광 구"다.
+- U3: NOVA 권리 증빙
+- U5: Claude·GPT·Vision 세부 모델
