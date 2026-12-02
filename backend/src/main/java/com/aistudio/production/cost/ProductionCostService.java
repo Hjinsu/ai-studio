@@ -63,7 +63,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class ProductionCostService implements ProductionCostPort, MediaEffectPort, RealMediaEffectPort {
     private record Dispatch(EffectResult replay, PricedRequest send) {}
-    private record EvidenceRecord(String key, Evidence evidence) {}
+    record EvidenceRecord(String key, Evidence evidence) {}
     private record Completion(Evidence evidence, String body) {}
 
     private final ProductionCostMapper mapper;
@@ -298,6 +298,7 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
             PlanningJson.Encoded planningInput, MediaCostMapper.Item mediaItem) {
         control.shared();
         Request request = requireRequest(owner.requestId());
+        rejectAttemptPipeline(request);
         Step step = requireStep(owner);
         if (discoveryEffect != (ProductionDiscovery.supportsPipeline(request.pipelineVersion())
                 && step.stage() == ProductionStage.DISCOVER)) {
@@ -457,6 +458,7 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
         boolean accepted = transactions.execute(() -> {
             control.shared();
             Request request = requireRequest(requestId);
+            rejectAttemptPipeline(request);
             Operation operation = mapper.operation(operationId);
             Long mediaItemId = media.byOperation(operationId);
             if (mediaItemId != null) {
@@ -561,6 +563,13 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
             return finalizeMedia(item, List.of(), true);
         }
         return recover(item);
+    }
+
+    /** v2-media-3 effects are owned by {@link EffectAttemptService}; free-text evidence never reaches them. */
+    private static void rejectAttemptPipeline(Request request) {
+        if (EffectAttemptService.PIPELINE.equals(request.pipelineVersion())) {
+            throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "Use the effect attempt path.");
+        }
     }
 
     private static boolean mediaPipeline(String pipeline) {
@@ -1156,7 +1165,7 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
                 evidence.resultHash(), evidence.proof());
     }
 
-    private static String evidenceHash(Evidence evidence) {
+    static String evidenceHash(Evidence evidence) {
         return CanonicalJson.sha256(Map.of("outcome", evidence.outcome().name(), "currency", evidence.currency(),
                 "amount", evidence.amount().toPlainString(), "externalRef", Objects.toString(evidence.externalRef(), ""),
                 "resultRef", Objects.toString(evidence.resultRef(), ""), "resultHash", Objects.toString(evidence.resultHash(), ""),

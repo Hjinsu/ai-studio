@@ -43,3 +43,9 @@ GRANT UPDATE (source_sha256, scenes_json, approvals_json) ON @DB@.production_med
 GRANT SELECT, INSERT ON @DB@.production_media_cue_review TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (positions_json) ON @DB@.production_media_cue_review TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (next_poll_at) ON @DB@.production_provider_job TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT ON @DB@.media_policy_generation TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (generation, updated_at) ON @DB@.media_policy_generation TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_effect_authorization TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_effect_verdict TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_effect_pointer TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (revision_sha256, reviewer, version) ON @DB@.production_effect_pointer TO '@APP_USER@'@'@APP_HOST@';
