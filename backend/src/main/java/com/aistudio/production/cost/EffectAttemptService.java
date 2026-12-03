@@ -508,6 +508,9 @@ public class EffectAttemptService {
     public Result recoverFiles(StepOwner owner, long operationId,
             java.util.List<com.aistudio.production.contract.MediaEffectPort.Payload> payloads) {
         requireAttempt(owner, operationId);
+        if (files.proved(operationId) && !owned(owner, operationId)) {
+            return unowned(owner, operationId); // not adopted, staged, failed or settled on a proof of another effect
+        }
         var outcome = files.adopt(owner, operationId, payloads);
         if (outcome == AttemptFiles.State.PENDING) {
             return new Result(Status.RECOVERY_REQUIRED, operationId, null);
@@ -519,7 +522,10 @@ public class EffectAttemptService {
             if (attempt.evidenceHash() != null) {
                 return true;
             }
-            var proof = files.proof(attempt);
+            var proof = ownProof(attempt);
+            if (proof == null) {
+                return false;
+            }
             boolean failed = outcome == AttemptFiles.State.FAILED || request.cancelled();
             String result = files.close(owner, attempt, failed);
             if (result == null && !failed) {
@@ -653,23 +659,45 @@ public class EffectAttemptService {
     public Proved proved(StepOwner owner, long operationId) {
         return transactions.execute(() -> {
             requireStep(owner);
-            Attempt attempt = requireAttempt(owner, operationId);
-            if (!attempt.dispatched() || attempt.providerRequestId() == null || !files.proved(operationId)) {
-                return null;
-            }
-            AttemptFiles.Proof proof;
-            try {
-                proof = files.proof(attempt);
-            } catch (ApiException damaged) {
-                return null;
-            }
-            if (!costs.operation(operationId).requestHash().equals(proof.requestHash())
-                    || !attempt.providerRequestId().equals(proof.providerRequestId())) {
-                return null;
-            }
-            return new Proved(proof.providerRequestId(), new BigDecimal(proof.amount()), proof.proofSha256(),
-                    proof.proof());
+            var proof = ownProof(requireAttempt(owner, operationId));
+            return proof == null ? null : new Proved(proof.providerRequestId(), new BigDecimal(proof.amount()),
+                    proof.proofSha256(), proof.proof());
         });
+    }
+
+    /**
+     * The one check before a stored proof is trusted, for every path that uses it (files, local recovery, deadline,
+     * cancel, settlement): intact, of this dispatched attempt, of its request and of its provider job.
+     */
+    private AttemptFiles.Proof ownProof(Attempt attempt) {
+        if (!attempt.dispatched() || attempt.providerRequestId() == null || !files.proved(attempt.id())) {
+            return null;
+        }
+        AttemptFiles.Proof proof;
+        try {
+            proof = files.proof(attempt);
+        } catch (ApiException damaged) {
+            return null;
+        }
+        return costs.operation(attempt.id()).requestHash().equals(proof.requestHash())
+                && attempt.providerRequestId().equals(proof.providerRequestId()) ? proof : null;
+    }
+
+    private boolean owned(StepOwner owner, long operationId) {
+        return transactions.execute(() -> ownProof(requireAttempt(owner, operationId)) != null);
+    }
+
+    /**
+     * A stored proof that is not this effect's own is never used: nothing is read, adopted or settled on it and nothing
+     * is sent again. The effect stays unknown for the administrator's recovery; the proof is kept as it is.
+     */
+    public Result unowned(StepOwner owner, long operationId) {
+        transactions.run(() -> {
+            requireStep(owner);
+            requireAttempt(owner, operationId);
+            costs.unknown(operationId);
+        });
+        return new Result(Status.RECOVERY_REQUIRED, operationId, null);
     }
 
     /** An effect of the step that is not settled and applied yet. */

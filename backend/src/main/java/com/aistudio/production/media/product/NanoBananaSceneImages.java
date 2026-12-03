@@ -125,6 +125,9 @@ public final class NanoBananaSceneImages {
             return new Observation.Unknown(null, "FAL_JOB_ID_UNKNOWN");
         }
         var sku = requiredSku();
+        if (!routed(owner, operationId, sku)) {
+            return new Observation.Unknown(id, "FAL_ROUTE_UNPROVED"); // not sent on this route: its charge is not this one
+        }
         var supplier = suppliers.referenceImage(null, null);
         var identity = new ProductionMediaSupplier.JobId(sku.namespace(), id);
         var state = supplier.poll(identity).state();
@@ -148,19 +151,35 @@ public final class NanoBananaSceneImages {
      */
     Observation files(StepOwner owner, long operationId) {
         var job = attempts.imageJob(owner, operationId);
-        var proved = attempts.proved(owner, operationId);
         var sku = requiredSku();
-        var dispatch = attempts.dispatchPrice(owner, operationId);
-        String id = job.providerRequestId();
-        if (proved == null || id == null || !id.equals(proved.providerRequestId()) || dispatch == null
-                || !(sku.namespace() + ":" + sku.endpoint()).equals(dispatch.route())
-                || !proved.proof().contains("request=" + id + ";")) {
+        var proved = ownProof(owner, operationId, job, sku);
+        if (proved == null) {
             return null;
         }
+        String id = job.providerRequestId();
         var output = suppliers.referenceImage(null, null)
                 .referenceOutput(new ProductionMediaSupplier.JobId(sku.namespace(), id));
         return new Observation.Produced(id, "FAL_BILLED", proved.amount(), proved.proofSha256(), proved.proof(),
-                files(job, sku, dispatch.priceVersion(), output));
+                files(job, sku, attempts.dispatchPrice(owner, operationId).priceVersion(), output));
+    }
+
+    /** Whether the stored proof is this scene image's own; checked before it is used for anything, deadline included. */
+    boolean ownsProof(StepOwner owner, long operationId) {
+        return ownProof(owner, operationId, attempts.imageJob(owner, operationId), requiredSku()) != null;
+    }
+
+    /** The service's check (intact, attempt, request, job) plus this route's binding and the evidence's own request. */
+    private EffectAttemptService.Proved ownProof(StepOwner owner, long operationId, EffectAttemptService.ImageJob job,
+            com.aistudio.production.media.provider.ApprovedSku sku) {
+        var proved = attempts.proved(owner, operationId);
+        String id = job.providerRequestId();
+        return proved != null && id != null && id.equals(proved.providerRequestId()) && routed(owner, operationId, sku)
+                && proved.proof().contains("request=" + id + ";") ? proved : null;
+    }
+
+    private boolean routed(StepOwner owner, long operationId, com.aistudio.production.media.provider.ApprovedSku sku) {
+        var dispatch = attempts.dispatchPrice(owner, operationId);
+        return dispatch != null && (sku.namespace() + ":" + sku.endpoint()).equals(dispatch.route());
     }
 
     /** @return null while the file may still arrive, empty when it never can, else the bundle to store */

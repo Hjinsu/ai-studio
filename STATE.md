@@ -15,6 +15,38 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL6-FIX3 · RV3-01·Linux CI 수정 · 진행 중 체크포인트 (2026-12-04 KST 새벽, 집 PC → 회사 PC 재개)
+
+**상태: IN_PROGRESS (IMPLEMENTED 아님).** 코드 수정과 로컬 검증은 대부분 끝났다. 측정 재실행 1회, PR #10 최신 HEAD CI, 완료 보고가 남았다. 기준 `a780983`, Codex 리뷰 `835e59c`(`review/v2-05c-impl6-codex-rv3`, `docs/reviews/V2-05C_IMPL6_CODEX_RV3.md`), PR #10(base `feat/v2-05c-local-worker`, 병합 금지).
+
+- RV3-01 수정(코드 완료, 로컬 테스트 통과): 저장된 청구 증거를 신뢰하기 전의 소속 검증을 공통화했다.
+  - `EffectAttemptService.ownProof()`가 증거 JSON 무결성, 발송된 시도 소속, 운영 요청 해시, 시도의 공급자 job ID를 확인한다. `proved()`와 `recoverFiles()`(로컬 staged 복구·기한 경과·취소·observe 뒤 채택과 정산 트랜잭션)가 모두 이것을 쓴다. 소속이 아니면 `unowned()`로 operation을 UNKNOWN(관리자 복구 대상)으로 두고 아무것도 채택·정산·다운로드하지 않는다. 증거는 삭제하거나 바꾸지 않고, 재발송도 없다.
+  - Nano 전용으로 발송 binding 경로(`fal:fal-ai/nano-banana-2/edit`)와 증거 문구 `request=<job>`을 확인한다(`NanoBananaSceneImages.ownsProof()`). `AttemptMediaWork.queryImage()`는 PROVEN이면 이 검사를 로컬 복구·기한 처리(`recoverFiles`)보다 먼저 한다. `charge()`는 binding 경로가 다르면 청구를 기록하지 않는다(`FAL_ROUTE_UNPROVED`).
+  - FIX2와 달라진 점: 저장 증거가 소속 검증에 실패하면 Billing Events 재조회로 넘어가지 않고 UNKNOWN으로 관리자에게 넘긴다. 재조회 결과가 그 잘못된 증거로 정산되는 경로를 막기 위해서다. 리뷰어 확인이 필요하다.
+- RV3-01 회귀 테스트: `NanoBananaRecoveryIT` +2(총 14), `NanoBananaSceneImagesTest` +1(총 15).
+  - (1) 요청 해시가 다른 증거, (2) job ID가 다른 증거, (3) binding이 다른 증거를 각각 기한 경과와 함께 시험했다. 결과는 `EFFECT_UNKNOWN`, USD operation `UNKNOWN`, USD 정산 0, 인식 100원(나레이션만), 증거·기한 불변, FINAL 자산 0, 다운로드 추가 0, POST 1이었다.
+  - (4) 잘못된 증거로 로컬 staged 파일 복구: 채택 0, 정산 0이었다.
+  - 정상 증거의 기한 경과(1회 정산 200.5원)와 일반 복구는 기존 시험으로 유지된다.
+  - 수정 전 `a780983`에서는 (1)이 `MEDIA_EXECUTED_FAILED`로 정산되고(Codex 재현) (4)는 채택되어 2건 실패한다. 수정 후 14/14 통과다. (1)이 루프 첫 사례라 (2)·(3)의 수정 전 결과는 따로 확인하지 않았다.
+- Linux CI 실패(ProductionGrantsIT 2건) 원인과 수정:
+  - GitHub Actions 로그와 artifact는 인증이 필요해 직접 읽지 못했다(API 403/401, `gh` 없음). 저장된 git 자격 증명으로 받는 것은 이번 세션에서 허가되지 않았다.
+  - 같은 서버 옵션(`--max-connections=300`, CI 컨테이너와 동일)의 로컬 전체 통합 실행에서 같은 2건이 실패했다. 최하위 원인은 `ProductionGrantsIT`의 정적 `TestDatabases.create()`에서 난 `java.sql.SQLException: Too many connections`였다. 서버 상태는 `Max_used_connections=301`, `Connection_errors_max_connections=81`이었다.
+  - 원인 분석: IT 클래스 37개가 각자 DB를 만들어 거의 모두 별도 Spring 테스트 컨텍스트가 된다. Spring 기본 컨텍스트 캐시는 32개를 열어 두고, 각 컨텍스트의 Hikari 풀이 기본 10개 연결을 유지한다. 그래서 늦게 실행되는 클래스가 연결을 거부당한다. 이번 브랜치의 `NanoBananaRecoveryIT` 추가로 한도를 넘었다.
+  - 수정: 테스트 전용 `backend/src/test/resources/spring.properties`에 `spring.test.context.cache.maxSize=8`을 두었다. 쫓겨난 컨텍스트는 닫히고 풀도 닫힌다. 운영 설정, DB 권한, 연결 한도, 테스트 assertion은 바꾸지 않았다.
+  - 수정 후 같은 조건의 전체 실행: 단위 547(건너뜀 2), 통합 406(건너뜀 1: 라이브 Edge) 모두 통과했다. ProductionGrantsIT 2/2 포함이다.
+  - 다만 이 실행의 서버 카운터는 앞 실행에서 초기화되지 않아(`FLUSH STATUS`로 안 됨) 최대 연결 수를 따로 얻지 못했다. 서버 재시작 후 측정 재실행은 36/37 클래스까지 진행된 상태에서 사용자 지시로 중단했다. 중단 시점 값은 `Max_used_connections=81`, 거부 0이다(완료 측정 아님).
+- 실행·미실행 구분:
+  - 완료: Nano 단위 15/15. `NanoBananaRecoveryIT` 14/14(수정 후). 수정 전 대조(`a780983` 추출, 2건 실패). 전체 단위 547·통합 406 통과(수정 후 1회).
+  - 미완료·미실행: 서버 재시작 후 전체 통합 측정 실행(중단됨), 체크포인트 커밋 이후 재실행, PR #10 최신 HEAD CI(이 push로 시작되며 결과 미확인), gitleaks 외 보안 검사.
+- 회사 PC 재개 절차:
+  1. `git fetch origin && git checkout integ/v2-05c-legacy-billing && git pull --ff-only`. HEAD가 이 체크포인트 커밋인지 확인한다.
+  2. 격리 MariaDB(3306 작업 DB 아님)를 `docs/guides/LOCAL_TEST_GUIDE.md` §2대로 띄우고 `AI_STUDIO_IT_DB_*`, `AI_STUDIO_TEST_FFMPEG_DIR`, `AI_STUDIO_TEST_FIXTURE_ROOT`, `AI_STUDIO_TEST_FONT`를 지정한다. 서버를 새로 띄운 직후 `SHOW GLOBAL STATUS LIKE 'Max_used_connections'`를 기록한다.
+  3. `./gradlew :backend:integrationTest --rerun-tasks --continue`를 실행한다. 종료 후 `Max_used_connections`와 `Connection_errors_max_connections`(0이어야 함)를 확인한다.
+  4. 표적: `--tests '*NanoBananaRecoveryIT' --tests '*NanoBananaAttemptIT' --tests '*EffectAttemptIT' --tests '*AttemptPipelineExecutionIT' --tests '*ProductionCostIT' --tests '*ProductionGrantsIT'`.
+  5. PR #10의 최신 HEAD CI 7개 job 결과를 확인한다(https://github.com/Hjinsu/ai-studio/pull/10). Linux 로그는 로그인한 브라우저에서 본다.
+  6. 결과를 이 항목에 반영하고 상태를 IMPLEMENTED로 바꾼 뒤 완료 보고(RV3-01, CI 원인, 테스트, SHA)를 한다. 승인 상태는 바꾸지 않는다.
+- 독립 검증 범위(예정): `a780983..`. `EffectAttemptService.ownProof/owned/unowned/recoverFiles`, `NanoBananaSceneImages.charge/ownsProof/files`, `AttemptMediaWork.query/queryImage`, `backend/src/test/resources/spring.properties`, 테스트 2개 파일.
+
 ### V2-05C-IMPL6-FIX2 · RV-01a/RV-01b 수정 · IMPLEMENTED (2026-12-03 KST, 집 PC)
 
 - 기준 `57bb3c0`, Codex 독립 리뷰 `8231bea`(`review/v2-05c-impl6-codex-final`, `docs/reviews/V2-05C_IMPL6_CODEX_FINAL_REVIEW.md`). 두 결함만 수정했다. 스키마·migration·OpenAPI·프런트 변경은 없고, 승인 상태는 바꾸지 않았다.

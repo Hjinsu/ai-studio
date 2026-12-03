@@ -363,6 +363,17 @@ class NanoBananaSceneImagesTest {
         assertThat(http.calls).isEmpty();
     }
 
+    /** RV3-01: a job not sent on this route never has its charge recorded as this effect's. */
+    @Test
+    void aChargeIsNotTakenForAJobOfAnotherRoute() {
+        when(attempts.dispatchPrice(any(), eq(OP))).thenReturn(new EffectAttemptService.DispatchPrice("REAL",
+                "fal:fal-ai/flux/schnell", "fal-2026-12"));
+        assertThat(images().charge(OWNER, OP)).isEqualTo(new Observation.Unknown(JOB, "FAL_ROUTE_UNPROVED"));
+        when(attempts.proved(any(), eq(OP))).thenReturn(stored(JOB));
+        assertThat(images().ownsProof(OWNER, OP)).isFalse();
+        assertThat(http.calls).isEmpty();
+    }
+
     /** The caller's order: the charge (no file read), its commit, then the files under the committed proof. */
     private Observation poll() {
         int before = http.calls.size();

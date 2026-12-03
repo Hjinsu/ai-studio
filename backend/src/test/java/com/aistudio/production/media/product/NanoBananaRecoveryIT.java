@@ -434,6 +434,123 @@ class NanoBananaRecoveryIT {
                 Integer.class, id)).isZero();
     }
 
+    // ---------------------------------------------------------------- RV3-01 (IMPL6-FIX3)
+    /** A stored proof of another request, job or binding: past its deadline nothing is downloaded, adopted or settled. */
+    @Test
+    void aProofThatIsNotThisEffectsOwnIsNeverSettledAtItsDeadline() throws Exception {
+        Map<String, String[]> cases = new java.util.LinkedHashMap<>();
+        cases.put("request hash", new String[] {proofTamper("$.requestHash", "REPEAT('0', 64)"), null});
+        cases.put("job id", new String[] {proofTamper("$.providerRequestId", "'nano-job-foreign'"), null});
+        cases.put("binding", new String[] {null, null}); // the binding is changed after the proof is committed
+        for (var entry : cases.entrySet()) {
+            String name = entry.getKey();
+            suppliers.reset();
+            fal.reset();
+            long id = request("3000");
+            fal.fileStatus = 503;
+            run(); // sent
+            due(id);
+            plant(entry.getValue()[0], "trg_test_proof", () -> plant(deadlineIn2s(), "trg_test_deadline", this::run));
+            var proof = item(id, "image:A");
+            assertThat(proof.get("proof")).as(name).isNotNull();
+            int downloads = fal.downloads;
+            if ("binding".equals(name)) {
+                assertThat(jdbc.update("UPDATE production_provider_binding b JOIN provider_operation o ON o.id = "
+                        + "b.operation_id SET b.supplier_route = 'fal:fal-ai/flux/schnell' WHERE o.production_request_id = ?",
+                        id)).isEqualTo(1);
+            }
+            Thread.sleep(2_500);
+            fal.fileStatus = 200;
+            fal.billingStatus = 503;
+            for (int i = 0; i < 2; i++) {
+                due(id);
+                run();
+            }
+            assertThat(code(id, "IMAGE")).as(name).isEqualTo("EFFECT_UNKNOWN");
+            assertThat(usdStatus(id)).as(name).isEqualTo("UNKNOWN"); // left to the administrator's recovery
+            assertThat(usdSettled(id)).as(name).isZero();
+            assertThat(recognized(id)).as(name).isEqualByComparingTo("100"); // narration only
+            assertThat(item(id, "image:A")).as(name).isEqualTo(proof); // kept as it is, not failed or extended
+            assertThat(finalAssets(id)).as(name).isZero();
+            assertThat(fal.downloads).as(name).isEqualTo(downloads);
+            assertThat(fal.posts).as(name).hasSize(1);
+        }
+    }
+
+    /** A foreign proof is not used to adopt files already staged locally. */
+    @Test
+    void aProofThatIsNotThisEffectsOwnNeverAdoptsLocallyStagedFiles() throws Exception {
+        long id = request("3000");
+        run();
+        due(id);
+        // the file is staged, then the step stops before the bundle is finalized
+        plant("CREATE OR REPLACE TRIGGER trg_test_no_final BEFORE UPDATE ON production_media_item FOR EACH ROW FOLLOWS "
+                + "trg_pmi_update BEGIN IF NEW.state = 'FINALIZED' AND OLD.state <> 'FINALIZED' THEN SIGNAL SQLSTATE '45000' "
+                + "SET MESSAGE_TEXT = 'test: stop before finalize'; END IF; END", "trg_test_no_final", this::run);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_media_asset a JOIN production_media_item i ON "
+                + "i.id = a.item_id WHERE i.production_request_id = ? AND i.target_key = 'image:A@1.1' AND a.state = 'STAGED'",
+                Integer.class, id)).isEqualTo(2);
+        int downloads = fal.downloads;
+        rewriteProof(id, "$.requestHash", "REPEAT('0', 64)");
+        due(id);
+        run();
+        assertThat(code(id, "IMAGE")).isEqualTo("EFFECT_UNKNOWN");
+        assertThat(usdStatus(id)).isEqualTo("UNKNOWN");
+        assertThat(usdSettled(id)).isZero();
+        assertThat(recognized(id)).isEqualByComparingTo("100");
+        assertThat(finalAssets(id)).isZero();
+        assertThat(fal.downloads).isEqualTo(downloads);
+        assertThat(fal.posts).hasSize(1);
+    }
+
+    private static String proofTamper(String path, String value) {
+        return "CREATE OR REPLACE TRIGGER trg_test_proof BEFORE UPDATE ON production_media_item FOR EACH ROW FOLLOWS "
+                + "trg_pmi_update BEGIN IF OLD.execution_proof_sha256 IS NULL AND NEW.execution_proof_sha256 IS NOT NULL "
+                + "THEN SET NEW.execution_proof_json = JSON_SET(NEW.execution_proof_json, '" + path + "', " + value + "); "
+                + "SET NEW.execution_proof_sha256 = SHA2(NEW.execution_proof_json, 256); END IF; END";
+    }
+
+    private static String deadlineIn2s() {
+        return "CREATE OR REPLACE TRIGGER trg_test_deadline BEFORE UPDATE ON production_media_item FOR EACH ROW FOLLOWS "
+                + "trg_pmi_update BEGIN IF OLD.recovery_deadline_at IS NULL AND NEW.recovery_deadline_at IS NOT NULL "
+                + "THEN SET NEW.recovery_deadline_at = UTC_TIMESTAMP(6) + INTERVAL 2 SECOND; END IF; END";
+    }
+
+    /** Runs the action with a test trigger in place; a null trigger runs it as it is. */
+    private void plant(String trigger, String name, Runnable action) {
+        if (trigger == null) {
+            action.run();
+            return;
+        }
+        jdbc.execute(trigger);
+        try {
+            action.run();
+        } finally {
+            jdbc.execute("DROP TRIGGER " + name);
+        }
+    }
+
+    /** The database refuses to change a stored proof, so its guard is lifted for this one test write only. */
+    private void rewriteProof(long id, String path, String value) {
+        String guard = jdbc.queryForObject("SHOW CREATE TRIGGER trg_pmi_update",
+                (row, n) -> row.getString("SQL Original Statement"));
+        jdbc.execute("DROP TRIGGER trg_pmi_update");
+        try {
+            String changed = "JSON_SET(execution_proof_json, '" + path + "', " + value + ")";
+            assertThat(jdbc.update("UPDATE production_media_item SET execution_proof_sha256 = SHA2(" + changed + ", 256), "
+                    + "execution_proof_json = " + changed + " WHERE production_request_id = ? AND target_key = 'image:A@1.1'",
+                    id)).isEqualTo(1);
+        } finally {
+            jdbc.execute(guard);
+        }
+    }
+
+    private int finalAssets(long id) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM production_media_asset a JOIN production_media_item i ON "
+                + "i.id = a.item_id WHERE i.production_request_id = ? AND a.state = 'FINAL' AND i.target_key LIKE 'image:A%'",
+                Integer.class, id);
+    }
+
     // ---------------------------------------------------------------- RV-02, RV-03
     /** A price renewal or an expired quote after adoption: the adopted image is reused, nothing is quoted or sent. */
     @Test

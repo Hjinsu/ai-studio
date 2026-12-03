@@ -343,14 +343,14 @@ public final class AttemptMediaWork implements AttemptStageWork {
             return new Result(Status.RECOVERY_REQUIRED, operationId, null); // reserved only: nothing to ask for
         }
         boolean proved = attempts.produced(owner, operationId);
+        if (nanoImages != null && attempts.isUsdImage(owner, operationId)) {
+            return queryImage(owner, operationId, proved);
+        }
         if (proved) {
             Result stored = attempts.recoverFiles(owner, operationId, null);
             if (stored.status() != Status.RECOVERY_REQUIRED) {
                 return stored;
             }
-        }
-        if (nanoImages != null && attempts.isUsdImage(owner, operationId)) {
-            return queryImage(owner, operationId, proved);
         }
         Observation observation;
         try {
@@ -371,16 +371,27 @@ public final class AttemptMediaWork implements AttemptStageWork {
      */
     private Result queryImage(StepOwner owner, long operationId, boolean proved) {
         if (proved) {
+            boolean owned;
+            try {
+                owned = nanoImages.ownsProof(owner, operationId);
+            } catch (RuntimeException e) {
+                return new Result(Status.RECOVERY_REQUIRED, operationId, null);
+            }
+            if (!owned) { // checked before local files, the deadline or a cancel can settle on it
+                return attempts.unowned(owner, operationId);
+            }
+            Result stored = attempts.recoverFiles(owner, operationId, null);
+            if (stored.status() != Status.RECOVERY_REQUIRED) {
+                return stored;
+            }
             Observation files;
             try {
                 files = nanoImages.files(owner, operationId);
             } catch (RuntimeException e) {
                 return new Result(Status.RECOVERY_REQUIRED, operationId, null); // the proof stays; read again later
             }
-            if (files != null) {
-                return attempts.observe(owner, operationId, files);
-            }
-            // a proof that is not this attempt's own: only Billing Events can establish the charge
+            return files == null ? new Result(Status.RECOVERY_REQUIRED, operationId, null)
+                    : attempts.observe(owner, operationId, files);
         }
         Observation charge;
         try {
@@ -388,10 +399,7 @@ public final class AttemptMediaWork implements AttemptStageWork {
         } catch (RuntimeException e) {
             charge = null;
         }
-        if (proved && !(charge instanceof Observation.Produced)) {
-            return new Result(Status.RECOVERY_REQUIRED, operationId, null);
-        }
-        // committed here, in its own transaction, before any file is read
+        // no stored proof: committed here, in its own transaction, before any file is read
         Result committed = attempts.observe(owner, operationId, charge == null
                 ? new Observation.Unknown(null, "POLL_FAILED") : charge);
         if (committed.status() != Status.RECOVERY_REQUIRED || !attempts.produced(owner, operationId)) {
