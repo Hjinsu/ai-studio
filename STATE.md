@@ -15,6 +15,20 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL6 종료 · 한글 경로 수정 · LEGACY 통합 준비 · IMPLEMENTED (2026-12-03 KST, 집 PC)
+
+- 푸시: `codex/v2-05c-takeover`에 `ea412b4`(Nano 연결)와 `6fad178`(한글 경로 수정)을 올렸다. 통합 검증 브랜치는 `integ/v2-05c-legacy-billing`(worktree `../ai-studio-v2-05c-legacy-integ`)이고, 병합 커밋은 `a1a69bf`(= `6fad178` + `origin/feat/v2-05-legacy-cost-safety` `6d5ba55`)다. 승인 제품 브랜치·`v2/integration`·main에는 병합하지 않았다.
+- 한글 경로 실패 9건(단위 5, 통합 4)의 원인: Java 런처는 `java @인자파일`을 OS 기본 인코딩(`native.encoding`, MS949)으로 읽는다. 그런데 클래스패스 인자 파일을 UTF-8로 써서 `바탕 화면`이 깨졌고, 자식 JVM이 main 클래스를 찾지 못했다. 단위 테스트 실패는 테스트 도우미(`CliRunnerTest`, `SubscriptionCliTest`)가 같은 방식으로 파일을 쓴 탓이다. 통합 테스트 실패는 제품 코드 `LocalWorkerLauncher.classPathFile()` 때문이다(Worker 자식 미시작). 이 결함은 `9ec3446` 이전부터 있었고, WIP `84962c0`도 영문 경로에서만 통과했다. Node·명령 인자·파일 경로 API는 원인이 아니다.
+- 수정(`6fad178`): `JavaArgumentFile`이 클래스패스를 기본 인코딩으로 쓰고, 그 인코딩으로 표현할 수 없는 경로는 깨진 채 실행하지 않고 `IOException`으로 거부한다. 제품 1곳과 테스트 2곳이 이를 사용한다. 회귀 테스트 `JavaArgumentFileTest` 3건을 추가했다(UTF-8로 되돌리면 실패하는 것을 확인). 환경 안내는 `docs/guides/LOCAL_TEST_GUIDE.md` §3에 있다.
+- 충돌 해결(`FalQueueSupplier`·`MediaSuppliers`·`STATE.md`, 그 밖은 자동 병합): 청구 조회를 `billing(id, currency)` 하나로 통일했다. 요청 ID·endpoint 단일 일치, 정수 nanoUSD, 별도 `FAL_BILLING_KEY`를 요구하며 FLUX·Wan·Nano가 함께 쓴다. HTTP 거절은 모든 fal SKU에서 UNKNOWN이며 최대액 정산은 제거했다(LEGACY). FAKE 운송이 아니면 발송 전에 청구 키를 확인한다. Nano 경로 `ImageEdit`·`retrieveReferenceEdit`는 유지했다. 짧은 생성자의 청구 키 기본값은 LEGACY대로 API 키다(운영 구성은 `FAL_BILLING_KEY`를 명시). Nano 테스트를 위해 `MediaSuppliers`의 7인자 생성자는 public을 유지했다. receipt 재사용, 단일 dispatch, 고정 복구 기한 코드는 바꾸지 않았다. 3,000원 상한 설정은 그대로다.
+- 통합 테스트(`a1a69bf`, 임시 MariaDB 127.0.0.1:3307, FFmpeg 9.1, V2-04 인수 fixture·글꼴):
+  - 한글 경로: 단위 540/540(건너뜀 4: Linux 전용·FFmpeg 파이프라인 2·수동 도구), 통합 372 통과·1 건너뜀(라이브 Edge). `ProductMediaIT`는 fixture·글꼴 환경변수를 빠뜨려 첫 실행에서 초기화에 실패했고, 지정 후 20/20 통과했다.
+  - 영문 경로(`S:\s\integ-ascii`): 단위 540/540, 통합 392건 중 389 통과·1 건너뜀·`ProductionGrantsIT` 2건 실패. 실패 원인은 임시 DB `max-connections=300` 소진("Too many connections")이고, 단독 재실행에서 2/2 통과했다.
+  - 표적: `SupplierContractTest` 22, `PaidOperationPolicyTest` 18(Gemini 위험 수용 포함), `FakeProviderHttpTest` 1, `NanoBananaSceneImagesTest` 8, `NanoBananaAttemptIT` 4, `AttemptPipelineExecutionIT`, `AttemptProductionE2eIT`, `LocalWorkerE2eIT`·`LocalWorkerFailureIT`(두 경로 모두 통과).
+  - 프런트 테스트는 변경이 없어 실행하지 않았다.
+- 독립 검증 범위: `9ec3446..a1a69bf`. 특히 `FalQueueSupplier`(통합 청구 계약·거절 UNKNOWN), `NanoBananaSceneImages`, `AttemptMediaWork`의 Nano 분기·시작 프레임·`shotCost`, `EffectAttemptService.isUsdImage/imageJob`, `JavaArgumentFile`·`LocalWorkerLauncher`를 본다.
+- 남은 필수 차단: 독립 검증과 사용자 승인. 운영 Nano SKU 등록(단가·권리 공식 재확인), 실제 소액 청구 대조, REAL v2-media-3 구성은 별도 승인 대상이다. FAKE 운송은 Nano·Billing Events를 모사하지 않는다. 전체 IT를 한 번에 돌릴 때는 임시 DB의 연결 한도를 늘리거나 FFmpeg 스위트를 나눠 실행한다.
+
 ### V2-05C-IMPL6 · Nano Banana 제품 연결 · IMPLEMENTED (2026-12-03 KST, 집 PC)
 
 - 기준 WIP `84962c0`(작업 브랜치 `codex/v2-05c-takeover`), 원 구현 기준 `9ec3446`. WIP 코드를 유지하고 이어서 완성했다. 캐릭터가 있는 샷은 `fal-ai/nano-banana-2/edit`로 장면 이미지를 새로 생성한다. 동결된 참조 이미지(최대 14장, 각 8 MiB·합계 12 MiB)는 SHA-256을 다시 검증한 뒤 data URI로 보낸다. 프롬프트는 장면별 이미지 프롬프트와 외형 보존·입/코/문자 금지·mustNot 제약으로 구성한다. 옵션은 1장·9:16·1K·PNG·웹/이미지 검색 OFF다. 캐릭터가 없는 샷은 기존 이미지 경로를 유지한다.
