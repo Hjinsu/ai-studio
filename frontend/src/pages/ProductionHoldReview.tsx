@@ -63,11 +63,15 @@ function Decision({ requestId, hold }: { requestId: string; hold: ProductionHold
     decision.reset()
     setAsking(next)
   }
+  const omitFoley = hold.code === 'MEDIA_EDIT_REVIEW_REQUIRED'
   return (
     <section className="grid min-w-0 gap-3">
       <InlineNotice tone="warning">
         {text(STAGE, hold.stage)} · {STEP_ERROR[hold.code] ?? hold.code}
       </InlineNotice>
+      {omitFoley && (
+        <p className="break-words text-sm">생략 검토 대상 {hold.subject.split(':').slice(2).join(':')}</p>
+      )}
       <p className="num text-xs break-all text-muted">{hold.subject} · SHA-256 {hold.subjectSha256}</p>
       {hold.script && (
         <div className="grid gap-1 text-sm">
@@ -88,14 +92,14 @@ function Decision({ requestId, hold }: { requestId: string; hold: ProductionHold
       </FormField>
       <div className="flex flex-wrap gap-2">
         {hold.approvable && (
-          <Button variant="primary" disabled={!reason.trim()} onClick={() => ask('continue')}>확인하고 계속…</Button>
+          <Button variant="primary" disabled={!reason.trim()} onClick={() => ask('continue')}>{omitFoley ? '효과음 생략…' : '확인하고 계속…'}</Button>
         )}
         <Button variant="danger" disabled={!reason.trim()} onClick={() => ask('end')}>제작 종료…</Button>
       </div>
       <ConfirmDialog
         open={asking != null}
-        title={asking === 'end' ? '이 제작을 종료할까요?' : '이 대상을 승인하고 계속할까요?'}
-        confirmLabel={asking === 'end' ? '제작 종료' : '승인하고 계속'}
+        title={asking === 'end' ? '이 제작을 종료할까요?' : omitFoley ? '효과음을 생략하고 계속할까요?' : '이 대상을 승인하고 계속할까요?'}
+        confirmLabel={asking === 'end' ? '제작 종료' : omitFoley ? '생략하고 계속' : '승인하고 계속'}
         tone={asking === 'end' ? 'danger' : 'risk'}
         busy={decision.isPending}
         onConfirm={() => asking && decision.mutate(asking === 'continue')}
@@ -104,6 +108,7 @@ function Decision({ requestId, hold }: { requestId: string; hold: ProductionHold
         <p>
           {asking === 'end'
             ? '되돌릴 수 없습니다. 이미 발생한 비용은 그대로 남습니다.'
+            : omitFoley ? '현재 편집 계획에서 배치할 수 없는 중요 효과음을 생략합니다.'
             : '남은 제작 한도 안에서 다음 작업 비용이 예약될 수 있습니다.'}
         </p>
         {decision.error && <ErrorState error={decision.error} compact />}

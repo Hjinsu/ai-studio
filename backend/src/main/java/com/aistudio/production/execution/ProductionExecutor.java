@@ -467,6 +467,7 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
             return false;
         }
         var outcome = result.outcome();
+        var subject = result.subject();
         if (outcome == MediaStageWork.Outcome.HOLD && step.stage() == ProductionStage.RENDER) {
             // Approval may reuse this attempt. Release its scratch reservation before the lease becomes available.
             media.finishStage(lease.requestId());
@@ -488,6 +489,9 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
             } else if (outcome == MediaStageWork.Outcome.HOLD) {
                 if (mapper.holdMedia(locked.id(), step.id(), code) != 1) {
                     throw new IllegalStateException("Cannot hold current media stage");
+                }
+                if (subject != null) {
+                    holds.record(locked.id(), step.id(), code, subject);
                 }
                 resumeRequest(locked);
                 mapper.release(locked.id(), lease.owner(), lease.epoch());

@@ -127,6 +127,18 @@ public final class EditTimeline {
             }
             skipped.add(new Skipped(edit.soundId(), edit.eventId(), reason));
         }
+        for (var event : input.events()) {
+            if (!event.important() || event.status() == EditInput.EventStatus.REJECTED
+                    || placed.stream().anyMatch(p -> event.id().equals(p.eventId()))
+                    || skipped.stream().anyMatch(s -> event.id().equals(s.eventId())
+                            && (s.reason() == Skip.REMOVED_ACTION || s.reason() == Skip.IMPORTANT_NEEDS_PERSON))) {
+                continue;
+            }
+            var shot = shots.get(event.shotId());
+            if (event.frame() == null || frame(shot, uses.get(shot.id()).useStartFrame(), event.frame()) != null) {
+                skipped.add(new Skipped(null, event.id(), Skip.IMPORTANT_NEEDS_PERSON));
+            }
+        }
         return new Result(List.copyOf(placed), List.copyOf(skipped));
     }
 

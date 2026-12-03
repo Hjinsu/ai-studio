@@ -186,6 +186,15 @@ class EditTimelineTest {
         assertThat(placed).extracting(EditTimeline.Placement::loopPhase).containsOnly(1600L);
     }
 
+    @Test
+    void anUnplacedImportantEventNeedsAReviewUnlessTheEditRemovedIt() {
+        var shot = new Shot("A", 0, 150, 0, 0, 160);
+        var event = new Event("important-hit", "A", 4, EventStatus.REFINED, true);
+        var input = input(List.of(shot), List.of(event), 240_000, hit(2400, 24_000));
+        assertThat(EditTimeline.place(input, plan(List.of(use("A", 0)), List.of())).needsPerson()).isTrue();
+        assertThat(EditTimeline.place(input, plan(List.of(use("A", 10)), List.of())).needsPerson()).isFalse();
+    }
+
     // ------------------------------------------------------------------ helpers
     private static EditTimeline.Placement single(int eventFrame, long hit, long offset, long length, long total) {
         var shot = new Shot("A", 0, 300, 0, 0, 300);

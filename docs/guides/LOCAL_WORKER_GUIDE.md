@@ -95,7 +95,7 @@ ai-studio.local-worker.mode=FAKE
   - 측정: 클립 프레임(30fps)에서 착지가 실제로 멈춘 프레임.
   - 측정되지 않은 사건은 `UNCERTAIN`이고 효과음을 붙이지 않는다.
 - 이 빌드에는 Vision 공급자가 없다. fake 제작에서는 fake 클립 공급자가 그린 행동("X drops a <물체> onto a <표면>")을 같은 설명에서 읽는다. 실제 Vision 추정은 유료 호출이라 구현하지 않았다(U5).
-- 음원 특징은 라이브러리 폴더의 `sound-features-1.json`에 둔다. 음원 SHA-256을 키로 행동·재질·충격 샘플을 적는다. `library.json`은 바꾸지 않는다.
+- 음원 특징은 라이브러리 폴더의 `sound-features-1.json`에 둔다. 음원 SHA-256을 키로 사람이 확인한 행동·재질과 확인자, 48kHz 기준 충격 샘플을 적는다. 발걸음의 재질은 바닥 재질이다. 별도 표면 제약이 있는 소리는 `surfaces`에 기록한다. `library.json`은 바꾸지 않는다.
 - 후보 선택: 행동과 재질이 모두 맞는 FOLEY·SFX만 후보가 된다. 재질이 다르거나 모르는 경우는 후보가 없다. 사건당 최대 5개다.
 - 기존 155개 라이브러리에는 아직 `sound-features-1.json`이 없다. 파일이 없으면 효과음 후보가 없어 Foley 없이 렌더한다. 청취·측정한 특징 파일 작성은 별도 작업이다(설계 §6-3).
 
@@ -112,6 +112,7 @@ ai-studio.local-worker.mode=FAKE
   - `WORKER_UNCONFIRMED`·`WORKER_FILE_MISMATCH`는 "이전 실행이 끝났음을 확인" 체크가 있어야 한다.
   - 재개할 수 없으면 사유를 보여 주고 버튼을 숨긴다.
   - 감사 기록 `LOCAL_WORKER_RESUME`가 남는다.
+- 배치할 수 없는 중요 효과음은 요청 상세의 기존 제작 보류 카드에서 **효과음 생략** 또는 제작 종료로 판단한다. 생략 결정은 그 EditPlan과 해당 생략 항목에만 적용된다.
 
 ## 7. 실제 구독 CLI 보호 장치
 
@@ -124,13 +125,12 @@ ai-studio.local-worker.mode=FAKE
   - 이번 기동의 시작 확인
   - Claude·Codex 구독 확인 기록(사용 크레딧 OFF, 자동 충전 OFF, 키 없음, Codex 잔액 0, 설치된 CLI 해시)
   - 금지 환경 변수 없음
-  - CLI 해시 고정
+  - 절대 경로의 Claude 실행 파일·Codex 진입점·Node 런타임 해시 고정(`cli.claude-*`, `cli.codex-*`, `cli.codex-node-*`)
 - **이 빌드에는 실제 실행기가 없으므로 REAL 모드는 항상 거부된다.** 등록·구독 확인을 입력하는 관리자 기능은 아직 없다.
 
 ## 8. 아직 없는 것
 
 - 실제 Vision 행동 추정(유료), 기존 155개 음원의 `sound-features-1.json`(청취·측정)
 - 실제 구독 CLI 실행기, 운영 PC 등록·구독 확인 입력 기능, 운영 시작 확인 화면
-- `MEDIA_EDIT_REVIEW_REQUIRED`(중요 행동의 효과음 수동 결정) 화면
 - 품질 수정 루프의 교환 번호 분리(설계 §4-4). 지금은 기존 step 시도 상한 3을 따른다.
 - 비용 화면의 "구독 실행은 원장 미기록" 구분 표시

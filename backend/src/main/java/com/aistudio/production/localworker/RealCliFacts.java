@@ -39,15 +39,18 @@ final class RealCliFacts {
                 instant(rs.getTimestamp(9))));
         Map<String, String> pinned = new LinkedHashMap<>();
         Map<String, String> actual = new LinkedHashMap<>();
-        for (String provider : List.of("CLAUDE", "CODEX")) {
-            String key = "ai-studio.local-worker.cli." + provider.toLowerCase(java.util.Locale.ROOT);
+        for (String provider : RealCliGate.REQUIRED_CLI_FILES) {
+            String key = "ai-studio.local-worker.cli." + provider.toLowerCase(java.util.Locale.ROOT).replace('_', '-');
             String path = config.getProperty(key + "-path", "");
             String sha = config.getProperty(key + "-sha256", "");
             if (!sha.isBlank()) {
                 pinned.put(provider, sha);
             }
             if (!path.isBlank()) {
-                actual.put(provider, fileSha256(Path.of(path)));
+                String actualSha = configuredFileSha256(path);
+                if (actualSha != null) {
+                    actual.put(provider, actualSha);
+                }
             }
         }
         return new RealCliGate.Facts(config.getProperty("ai-studio.local-worker.real-cli-approved", Boolean.class, false),
@@ -77,9 +80,11 @@ final class RealCliFacts {
         }
     }
 
-    private static String fileSha256(Path file) {
+    static String configuredFileSha256(String path) {
         try {
-            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            Path file = Path.of(path);
+            if (!file.isAbsolute() || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+                    || !file.normalize().equals(file.toRealPath())) {
                 return null;
             }
             var digest = MessageDigest.getInstance("SHA-256");

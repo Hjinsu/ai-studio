@@ -81,6 +81,49 @@ class ActionEventsTest {
         });
     }
 
+    @Test
+    void classifiedContactsNeedOneBoundedVisibleOnset() {
+        double[] frames = noise(40, 0.4);
+        Arrays.fill(frames, 12, 15, 8);
+        for (var action : java.util.List.of(ActionEvents.Action.FOOTSTEP, ActionEvents.Action.HIT,
+                ActionEvents.Action.TEAR)) {
+            var evidence = new ActionEvents.Estimate(action, "test object", ActionEvents.Material.PAPER,
+                    ActionEvents.Material.WOOD, 8, 30);
+            var measured = ActionEvents.events("A", "a".repeat(64), java.util.List.of(evidence), frames).getFirst();
+            assertThat(measured.frame()).isEqualTo(13);
+            assertThat(measured.status()).isEqualTo("REFINED");
+        }
+        Arrays.fill(frames, 22, 25, 8);
+        assertThat(ActionEvents.contactFrame(frames, 8, 30)).isNull();
+        assertThat(ActionEvents.contactFrame(frames, 12, 13)).isNull();
+    }
+
+    @Test
+    void aFootstepUsesItsConfirmedFloorAndOnlyACheckedInBoundsImpact() {
+        String sha = "a".repeat(64);
+        var floor = ActionEvents.Material.WOOD;
+        var footstep = ActionEvents.Action.FOOTSTEP;
+        var sound = new AudioLibrary.Sound("step", com.aistudio.production.contract.DynamicScenePlan.Category.FOLEY,
+                java.util.List.of("step"), "", 100, false, "step.wav", sha, 100,
+                "https://example.invalid/step", true, "", null);
+        var library = new AudioLibrary(1, "fixture", java.util.List.of(sound));
+        var valid = new SoundFeatures.Feature(sha, java.util.List.of(footstep), java.util.List.of(floor),
+                4_799L, "fixture reviewer", java.util.List.of(floor));
+        var loaded = new SoundFeatures.Loaded(java.util.Map.of(sha, valid), sha);
+        var evidence = new ActionEvents.Estimate(footstep, "shoe", ActionEvents.Material.UNKNOWN, floor, 0, 30);
+        double[] frames = new double[30];
+        Arrays.fill(frames, 10, 13, 8);
+        var verified = ActionEvents.events("A", sha, java.util.List.of(evidence), frames).getFirst();
+        assertThat(loaded.forEvent(library, verified)).hasSize(1);
+        var other = new ActionEvents.Estimate(footstep, "shoe", ActionEvents.Material.UNKNOWN,
+                ActionEvents.Material.STONE, 0, 30);
+        assertThat(loaded.forEvent(library, ActionEvents.events("A", sha, java.util.List.of(other), frames).getFirst()))
+                .isEmpty();
+        var outside = new SoundFeatures.Feature(sha, valid.actions(), valid.materials(), 4800L,
+                valid.checkedBy(), valid.surfaces());
+        assertThat(new SoundFeatures.Loaded(java.util.Map.of(sha, outside), sha).forEvent(library, verified)).isEmpty();
+    }
+
     private static double[] noise(int length, double level) {
         double[] s = new double[length];
         for (int i = 0; i < length; i++) {

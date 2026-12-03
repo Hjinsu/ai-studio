@@ -142,7 +142,8 @@ public class EditTasks {
         List<EditInput.Event> events = new java.util.ArrayList<>();
         root.path("events").forEach(n -> events.add(new EditInput.Event(n.path("id").asString(),
                 n.path("shotId").asString(), n.path("frame").isNull() || n.path("frame").isMissingNode() ? null
-                        : n.path("frame").asInt(), EditInput.EventStatus.valueOf(n.path("status").asString()), false)));
+                        : n.path("frame").asInt(), EditInput.EventStatus.valueOf(n.path("status").asString()),
+                n.path("important").asBoolean(false))));
         List<EditInput.Sound> sounds = new java.util.ArrayList<>();
         root.path("sounds").forEach(n -> sounds.add(json.treeToValue(n, EditInput.Sound.class)));
         java.util.Map<String, List<String>> candidates = new java.util.LinkedHashMap<>();

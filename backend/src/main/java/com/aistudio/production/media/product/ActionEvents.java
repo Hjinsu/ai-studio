@@ -24,11 +24,16 @@ final class ActionEvents {
     enum Material { METAL, WOOD, STONE, GLASS, PAPER, CLOTH, PLASTIC, UNKNOWN }
 
     /** What vision estimates; the interval is in clip frames and is not a timing anchor. */
-    record Estimate(Action action, String object, Material material, Material surface, int fromFrame, int toFrame) {}
+    record Estimate(Action action, String object, Material material, Material surface, int fromFrame, int toFrame,
+            boolean important) {
+        Estimate(Action action, String object, Material material, Material surface, int fromFrame, int toFrame) {
+            this(action, object, material, surface, fromFrame, toFrame, false);
+        }
+    }
 
     /** One event of {@code motion-events-1}. {@code frame} is null unless it was measured. */
     record Event(String id, String shotId, String clipSha256, Action action, String object, Material material,
-            Material surface, int fromFrame, int toFrame, Integer frame, String status, String method) {}
+            Material surface, int fromFrame, int toFrame, Integer frame, String status, String method, boolean important) {}
 
     private static final Map<String, Material> MATERIALS = Map.ofEntries(Map.entry("metal", Material.METAL),
             Map.entry("steel", Material.METAL), Map.entry("wrench", Material.METAL), Map.entry("wood", Material.WOOD),
@@ -121,14 +126,56 @@ final class ActionEvents {
         return bestEnd + 2;
     }
 
+    /** Refines a classified contact only when nearby clip frames isolate a single short motion onset. */
+    static Integer contactFrame(double[] strengths, int fromFrame, int toFrame) {
+        if (fromFrame < 0 || toFrame <= fromFrame || toFrame > (long) strengths.length + 2) {
+            return null;
+        }
+        int first = Math.max(1, fromFrame);
+        int limit = Math.min(strengths.length - 1, toFrame - 2);
+        if (first >= limit) {
+            return null;
+        }
+        double peak = 0;
+        for (int i = first; i < limit; i++) {
+            peak = Math.max(peak, strengths[i]);
+        }
+        if (!Double.isFinite(peak) || peak < MIN_PEAK) {
+            return null;
+        }
+        double threshold = peak / 2;
+        int onset = -1;
+        int last = -1;
+        for (int i = first; i < limit; i++) {
+            if (strengths[i] >= threshold) {
+                if (last >= 0 && i != last + 1) {
+                    return null;
+                }
+                if (onset < 0) {
+                    onset = i;
+                }
+                last = i;
+            }
+        }
+        if (onset < 0 || last == onset || last - onset > 5 || strengths[onset - 1] >= threshold
+                || strengths[last + 1] >= threshold) {
+            return null;
+        }
+        return onset + 1; // first observed change, the middle frame of the three-frame motion sample
+    }
+
     static List<Event> events(String shotId, String clipSha256, List<Estimate> estimates, double[] strengths) {
         List<Event> out = new ArrayList<>();
         for (int i = 0; i < estimates.size(); i++) {
             Estimate e = estimates.get(i);
-            Integer frame = e.action() == Action.FALL_IMPACT ? impactFrame(strengths, e.fromFrame(), e.toFrame()) : null;
+            Integer frame = switch (e.action()) {
+                case FALL_IMPACT -> impactFrame(strengths, e.fromFrame(), e.toFrame());
+                case HIT, FOOTSTEP, TEAR -> contactFrame(strengths, e.fromFrame(), e.toFrame());
+            };
             out.add(new Event(shotId + "#" + (i + 1), shotId, clipSha256, e.action(), e.object(), e.material(),
                     e.surface(), e.fromFrame(), e.toFrame(), frame, frame == null ? "UNCERTAIN" : "REFINED",
-                    frame == null ? "NONE" : POLICY));
+                    frame == null ? "NONE" : e.action() == Action.FALL_IMPACT ? POLICY : "contact-refine-1",
+                    e.important()));
         }
         return out;
     }

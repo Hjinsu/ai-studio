@@ -81,11 +81,11 @@ final class EditDirector {
         Map<String, EditInput.Sound> offered = new LinkedHashMap<>();
         if (library != null) {
             for (ActionEvents.Event event : events) {
-                if (!"REFINED".equals(event.status())) {
+                if (!"REFINED".equals(event.status()) && !"CONFIRMED".equals(event.status())) {
                     continue;
                 }
                 List<String> ids = new ArrayList<>();
-                for (var candidate : features.forEvent(library.library(), event.action(), event.material())) {
+                for (var candidate : features.forEvent(library.library(), event)) {
                     offered.computeIfAbsent(candidate.sound().id(), id -> sound(candidate.sound(),
                             candidate.feature().impactSample()));
                     ids.add(candidate.sound().id());
@@ -126,7 +126,7 @@ final class EditDirector {
     /** The validation view of a request: what the server checks a plan against. */
     static EditInput input(Request request, String inputSha256) {
         List<EditInput.Event> events = request.events().stream().map(e -> new EditInput.Event(e.id(), e.shotId(),
-                e.frame(), EditInput.EventStatus.valueOf(e.status()), false)).toList();
+                e.frame(), EditInput.EventStatus.valueOf(e.status()), e.important())).toList();
         return new EditInput(inputSha256, request.shots(), events, request.sounds(), request.candidates(),
                 request.totalSamples());
     }

@@ -28,7 +28,7 @@ record SoundFeatures(String schema, List<Feature> sounds) {
 
     /** {@code impactSample}: the hit inside the file at 48 kHz, null when the sound has no single hit. */
     record Feature(String sha256, List<ActionEvents.Action> actions, List<ActionEvents.Material> materials,
-            Long impactSample, String checkedBy) {}
+            Long impactSample, String checkedBy, List<ActionEvents.Material> surfaces) {}
 
     /** A library sound offered for one event, with what makes it fit. */
     record Candidate(AudioLibrary.Sound sound, Feature feature) {}
@@ -41,15 +41,25 @@ record SoundFeatures(String schema, List<Feature> sounds) {
          * a sound of another material is never offered (a wooden knock for a glass break). Unknown material offers
          * nothing for a hit. At most five, deterministic.
          */
-        List<Candidate> forEvent(AudioLibrary library, ActionEvents.Action action, ActionEvents.Material material) {
-            if (material == ActionEvents.Material.UNKNOWN) {
+        List<Candidate> forEvent(AudioLibrary library, ActionEvents.Event event) {
+            if (event.frame() == null || !Set.of("CONFIRMED", "REFINED").contains(event.status())) {
+                return List.of();
+            }
+            var material = event.action() == ActionEvents.Action.FOOTSTEP ? event.surface() : event.material();
+            if (material == null || material == ActionEvents.Material.UNKNOWN) {
                 return List.of();
             }
             List<Candidate> out = new ArrayList<>();
             for (AudioLibrary.Sound sound : library.sounds()) {
                 Feature f = bySha.get(sound.sha256());
                 if (f == null || (sound.category() != Category.FOLEY && sound.category() != Category.SFX)
-                        || f.impactSample() == null || !f.actions().contains(action) || !f.materials().contains(material)) {
+                        || f.checkedBy() == null || f.checkedBy().isBlank()
+                        || f.impactSample() == null || f.impactSample() < 0
+                        || f.impactSample() >= sound.durationMs() * 48L
+                        || !f.actions().contains(event.action()) || !f.materials().contains(material)
+                        || (f.surfaces() != null && !f.surfaces().isEmpty()
+                                && (event.surface() == null || event.surface() == ActionEvents.Material.UNKNOWN
+                                        || !f.surfaces().contains(event.surface())))) {
                     continue;
                 }
                 out.add(new Candidate(sound, f));

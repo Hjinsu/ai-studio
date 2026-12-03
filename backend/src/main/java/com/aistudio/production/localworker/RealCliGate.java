@@ -4,7 +4,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 /**
  * Every precondition of a real subscription CLI run (V2-05C design 2-1, 3-3, 3-5), judged one by one and failing
@@ -47,7 +46,13 @@ public final class RealCliGate {
     static final List<String> FORBIDDEN_PREFIXES = List.of("ANTHROPIC_", "CLAUDE_CODE_OAUTH", "CLAUDE_CODE_USE_",
             "OPENAI_", "CODEX_API", "AWS_BEARER_TOKEN_BEDROCK", "GOOGLE_APPLICATION_CREDENTIALS");
 
+    static final List<String> REQUIRED_CLI_FILES = List.of("CLAUDE", "CODEX", "CODEX_NODE");
+
     private RealCliGate() {}
+
+    private static boolean validSha(String value) {
+        return value != null && value.matches("[0-9a-f]{64}");
+    }
 
     public static Report evaluate(Facts f) {
         List<Condition> out = new ArrayList<>();
@@ -70,7 +75,7 @@ public final class RealCliGate {
                     && c.expiresAt() != null && c.expiresAt().isAfter(f.now()) && c.usageCreditsOff() && c.autoReloadOff()
                     && c.noApiKey() && "SUBSCRIPTION".equals(c.authMethod())
                     && ("CLAUDE".equals(provider) || c.balanceZero())
-                    && Objects.equals(c.cliSha256(), f.actualCli().get(provider)));
+                    && validSha(c.cliSha256()) && c.cliSha256().equals(f.actualCli().get(provider)));
             out.add(new Condition("SUBSCRIPTION_" + provider, valid,
                     "no valid person check of the " + provider + " subscription for the installed CLI"));
         }
@@ -78,9 +83,11 @@ public final class RealCliGate {
                 .filter(name -> FORBIDDEN_PREFIXES.stream().anyMatch(p -> name.toUpperCase(java.util.Locale.ROOT).startsWith(p)))
                 .sorted().toList();
         out.add(new Condition("NO_API_KEYS", forbidden.isEmpty(), "forbidden variables are set: " + forbidden));
-        boolean pinned = !f.pinnedCli().isEmpty() && f.pinnedCli().keySet().containsAll(List.of("CLAUDE", "CODEX"))
-                && f.pinnedCli().entrySet().stream().allMatch(e -> Objects.equals(e.getValue(), f.actualCli().get(e.getKey())));
-        out.add(new Condition("CLI_PINNED", pinned, "the CLI binaries are not pinned or their hashes changed"));
+        boolean pinned = REQUIRED_CLI_FILES.stream().allMatch(provider -> {
+            String expected = f.pinnedCli().get(provider);
+            return validSha(expected) && expected.equals(f.actualCli().get(provider));
+        });
+        out.add(new Condition("CLI_PINNED", pinned, "the Claude executable, Codex entrypoint or Node runtime is not pinned or has changed"));
         return new Report(List.copyOf(out));
     }
 }

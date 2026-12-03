@@ -57,12 +57,14 @@ public class AttemptRender {
     private final JsonMapper json;
     private final String audioRoot;
     private final com.aistudio.production.edit.EditTasks edits;
+    private final com.aistudio.production.execution.ProductionHolds holds;
 
     AttemptRender(StageSupport support, AttemptMedia media, LocalMediaAssets assets, MediaWorkMapper items,
             PlanningResultMapper planning, MediaCueReviews cueReviews, MediaMotionReviews motionReviews, JsonMapper json,
             @Value("${ai-studio.production.media.audio-library-root:}") String audioRoot,
-            com.aistudio.production.edit.EditTasks edits) {
+            com.aistudio.production.edit.EditTasks edits, com.aistudio.production.execution.ProductionHolds holds) {
         this.edits = edits;
+        this.holds = holds;
         this.support = support;
         this.media = media;
         this.assets = assets;
@@ -335,7 +337,18 @@ public class AttemptRender {
             }
             var placed = com.aistudio.production.edit.EditTimeline.place(input, editPlan);
             if (placed.needsPerson()) {
-                return new Result(Outcome.HOLD, com.aistudio.production.edit.EditTasks.REVIEW);
+                String code = com.aistudio.production.edit.EditTasks.REVIEW;
+                String decisionHash = PlanningJson.encode(Map.of("planSha256", task.planSha256(),
+                        "skipped", placed.skipped())).hash();
+                String eventsForReview = placed.skipped().stream()
+                        .filter(skip -> skip.reason() == com.aistudio.production.edit.EditTimeline.Skip.IMPORTANT_NEEDS_PERSON)
+                        .map(com.aistudio.production.edit.EditTimeline.Skipped::eventId).distinct()
+                        .collect(java.util.stream.Collectors.joining(", "));
+                String label = eventsForReview.substring(0, Math.min(72, eventsForReview.length()));
+                String subject = "edit-foley:" + decisionHash + ":" + label;
+                if (holds.approval(id, code, subject) == null) {
+                    return new Result(Outcome.HOLD, code, subject);
+                }
             }
             Map<String, com.aistudio.production.edit.EditInput.Sound> offered = new LinkedHashMap<>();
             request.sounds().forEach(sound -> offered.put(sound.id(), sound));

@@ -15,6 +15,14 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL3 · IN_PROGRESS (2026-12-03 KST)
+
+- 기준은 PR #9의 ddca97cd787a5983ae4ec6dcc47c5d7adb4a88cb, 독립 리뷰는 cd42deb 및 3e1a995. 이전 리뷰 5건의 수정 커밋·코드·회귀 근거는 [실제 제작 준비 보고서](docs/reports/V2-05C_IMPL3_READINESS.md)에 기록했다. Codex 인수 worktree에서 구현했다.
+- 분류된 행동 접촉 시점 정밀화, 바닥·접촉 재질과 확인된 충격 샘플 대조, 중요 효과음 생략 승인과 편집별 감사, REAL 진단의 실행 파일 3종 경로·해시 검사를 추가했다. 기존 보류·재개와 편집·비용 계약을 재사용했다. 스키마와 OpenAPI 계약 변경 없음.
+- 운영 음원 155개 해시와 크기 일치, FFprobe 길이 오차 최대 1ms. 미확인 의미·재질·권리·Content ID는 승인하지 않았다.
+- 로컬 표적 단위 40/40, 프런트 lint·typecheck·test 117/117·build, Edge 효과음 생략 승인 fixture, OpenAPI 검사(기존 경고 2), gitleaks 통과. 첫 통합 실행 51/55. 새 시험의 임시 요청 격리를 수정했으며 격리 MariaDB에서 재검증 중이다.
+- 운영 Vision 연결, 실제 구독 CLI 실행 어댑터와 운영 등록·승인 입력, 누적 품질 교환은 잔여다. LEGACY 비용 안전성은 별도 작업이다. 운영 DB, 유료 Provider, 실제 구독 CLI는 사용하지 않았다. REAL은 시작 차단 상태이며 독립 검증 및 사용자 승인 대기다.
+
 ### V2-05C-IMPL · Codex 인수인계 · IN_PROGRESS (2026-12-03 KST)
 
 - 구현 브랜치 `feat/v2-05c-local-worker`, 인수 기준 `faffb35a6a1cd388b683e6581fbb9e7d3f81e27d`, 독립 리뷰 `3e1a995`, 작업 worktree `ai-studio-v2-05c-takeover`. 당시 PR #9 CI 7개 성공(47051341456). Claude의 구현 worktree는 깨끗했고 별도로 보존했다. Claude 프로세스가 실행 중이어서 기존 세션의 종료는 단정하지 않았다.

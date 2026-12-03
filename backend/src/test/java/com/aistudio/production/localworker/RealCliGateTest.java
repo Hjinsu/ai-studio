@@ -17,7 +17,7 @@ class RealCliGateTest {
     private static final Instant NOW = Instant.parse("2026-12-03T00:00:00Z");
     private static final String ID = "11111111-2222-3333-4444-555555555555";
     private static final String SECRET = "a".repeat(64);
-    private static final Map<String, String> CLI = Map.of("CLAUDE", "c".repeat(64), "CODEX", "d".repeat(64));
+    private static final Map<String, String> CLI = Map.of("CLAUDE", "c".repeat(64), "CODEX", "d".repeat(64), "CODEX_NODE", "e".repeat(64));
 
     /** Everything a real run would need, except the executor this build does not have. */
     private static RealCliGate.Facts complete(boolean executor) {
@@ -73,6 +73,22 @@ class RealCliGateTest {
         var noConfirmation = new RealCliGate.Facts(false, true, ID, full.installation(), full.registration(), SECRET,
                 false, full.checks(), full.environment(), CLI, CLI, NOW);
         assertThat(unmet(noConfirmation)).containsExactly("USER_APPROVAL", "STARTUP_CONFIRMATION");
+        var noRuntime = new RealCliGate.Facts(true, true, ID, full.installation(), full.registration(), SECRET,
+                true, full.checks(), full.environment(), CLI, Map.of("CLAUDE", CLI.get("CLAUDE"),
+                        "CODEX", CLI.get("CODEX")), NOW);
+        assertThat(unmet(noRuntime)).containsExactly("CLI_PINNED");
+    }
+
+    @Test
+    void missingOrMalformedBinaryHashesCannotSatisfyAccountEvidence() {
+        var full = complete(true);
+        var checks = List.of(new RealCliGate.SubscriptionCheck("CLAUDE", "SUBSCRIPTION", null,
+                true, true, true, true, NOW.plusSeconds(60), null), check("CODEX", NOW.plusSeconds(60)));
+        var missing = new RealCliGate.Facts(true, true, ID, full.installation(), full.registration(), SECRET,
+                true, checks, full.environment(), CLI, Map.of("CODEX", CLI.get("CODEX")), NOW);
+        assertThat(unmet(missing)).containsExactly("SUBSCRIPTION_CLAUDE", "CLI_PINNED");
+        assertThat(RealCliFacts.configuredFileSha256("relative.exe")).isNull();
+        assertThat(RealCliFacts.configuredFileSha256("bad\0path")).isNull();
     }
 
     @Test
