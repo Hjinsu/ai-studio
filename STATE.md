@@ -20,7 +20,7 @@
 - 기준은 PR #9의 ddca97cd787a5983ae4ec6dcc47c5d7adb4a88cb, 독립 리뷰는 cd42deb 및 3e1a995. 이전 리뷰 5건의 수정 커밋·코드·회귀 근거는 [실제 제작 준비 보고서](docs/reports/V2-05C_IMPL3_READINESS.md)에 기록했다. Codex 인수 worktree에서 구현했다.
 - 분류된 행동 접촉 시점 정밀화, 바닥·접촉 재질과 확인된 충격 샘플 대조, 중요 효과음 생략 승인과 편집별 감사, REAL 진단의 실행 파일 3종 경로·해시 검사를 추가했다. 기존 보류·재개와 편집·비용 계약을 재사용했다. 스키마와 OpenAPI 계약 변경 없음.
 - 운영 음원 155개 해시와 크기 일치, FFprobe 길이 오차 최대 1ms. 미확인 의미·재질·권리·Content ID는 승인하지 않았다.
-- 로컬 표적 단위 40/40, 프런트 lint·typecheck·test 117/117·build, Edge 효과음 생략 승인 fixture, OpenAPI 검사(기존 경고 2), gitleaks 통과. 첫 통합 실행 51/55. 새 시험의 임시 요청 격리를 수정했으며 격리 MariaDB에서 재검증 중이다.
+- 로컬 표적 단위 40/40, 프런트 lint·typecheck·test 117/117·build, Edge 효과음 생략 승인 fixture, OpenAPI 검사(기존 경고 2), gitleaks 통과. 첫 통합 실행 51/55. 새 시험의 임시 요청이 다른 테스트의 실행 후보가 되는 문제를 수정했다. 수정 후 Windows 격리 MariaDB 통합 54/55로 기존 미디어 3건이 통과했고, Worker E2E는 루프백 타임아웃 뒤 추가 EDIT 실행 기록이 남아 실패했다. 직전 실행에서는 같은 E2E가 통과했다. PR #9 제품 SHA 4739e9abe2708d8b9821e4fd7a2b4b81321e0bc5.
 - 운영 Vision 연결, 실제 구독 CLI 실행 어댑터와 운영 등록·승인 입력, 누적 품질 교환은 잔여다. LEGACY 비용 안전성은 별도 작업이다. 운영 DB, 유료 Provider, 실제 구독 CLI는 사용하지 않았다. REAL은 시작 차단 상태이며 독립 검증 및 사용자 승인 대기다.
 
 ### V2-05C-IMPL · Codex 인수인계 · IN_PROGRESS (2026-12-03 KST)
