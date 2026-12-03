@@ -19,7 +19,7 @@
 
 - 기준 `30e9045`, 분리 브랜치 `feat/v2-05-legacy-cost-safety`. 리뷰 `7d82c57` 기준으로 fal 제출·조회 오류와 Gemini의 실행/사용량 증거 부족 응답을 미확정으로 유지한다. Gemini 위험 수용은 유지하며 증거 없는 최대액 정산을 제거했다. 이전 fixture의 성공 TTS 응답에 실제 어댑터가 요구하는 사용량을 추가했다.
 - 발송 후 증거 없는 미확정 미디어에 공용 reconcile로 자유 텍스트를 넣어 새 정산을 만드는 경로를 차단했다. 공급자 ID와 승인된 근거를 사용하는 기존 복구 경로를 유지한다. 발송 전 허가·권한, 기존 receipt와 실제 운영 원장은 변경하지 않았다.
-- `:backend:test` 공급자 표적과 `:backend:integrationTest` PlanningExecutionIT의 증거 제한 및 ProductionCostIT를 실행했다. 최종 공급자 단위 39/39, 격리 MariaDB 통합 14/14 통과. 초기 단위 실패는 예약액 정산을 기대하던 assertion을 새 계약에 맞게 고쳤고, 초기 통합 2건은 성공 fixture의 usage 누락을 확인했다. fal 성공의 요청 단위 청구 증거 연결, 독립 검증 및 사용자 승인 잔여.
+- `:backend:test` 공급자 표적과 `:backend:integrationTest` PlanningExecutionIT의 증거 제한 및 ProductionCostIT를 실행했다. 최종 공급자 단위 39/39, 격리 MariaDB 통합 14/14 통과. 초기 단위 실패는 예약액 정산을 기대하던 assertion을 새 계약에 맞게 고쳤고, 초기 통합 2건은 성공 fixture의 usage 누락을 확인했다. 확대 회귀 PlanningExecutionIT·ProductionPortsIT·ProductionCostIT는 첫 실행의 위험 수용 fixture 3건을 보완한 뒤 94건 중 93 통과·1 건너뜀. fal 성공의 요청 단위 청구 증거 연결, 독립 검증 및 사용자 승인 잔여.
 
 
 ### V2-05C-IMPL3 · IN_PROGRESS (2026-12-03 KST)

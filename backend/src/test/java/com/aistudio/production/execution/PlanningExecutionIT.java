@@ -920,14 +920,15 @@ class PlanningExecutionIT {
             var audio = Map.of("type", "audio", "mime_type", "audio/wav", "data",
                     java.util.Base64.getEncoder().encodeToString(silentWav(800)));
             return new ProviderHttp.Reply(status, "application/json", json.writeValueAsBytes(Map.of(
-                    "status", "completed", "steps", List.of(Map.of("content", List.of(audio))))));
+                    "status", "completed", "steps", List.of(Map.of("content", List.of(audio))),
+                    "usage", Map.of("total_input_tokens", 100, "total_output_tokens", 25))));
         };
         var adapter = new com.aistudio.production.media.provider.GeminiTtsSupplier(accepted, frozen.inputJson(), offline,
                 () -> "x".repeat(24), json, java.time.Clock.systemUTC());
         var result = realEffects.executeReal(item, adapter.quote(), adapter);
         String audit = riskDispatchAudit(request);
         assertThat(sends).hasValue(1);
-        if (status == 0) {
+        if (status != 200) {
             assertThat(result.disposition()).isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
             assertThat(jdbc.queryForObject("SELECT status FROM provider_operation WHERE production_request_id=?",
                     String.class, request)).isEqualTo("UNKNOWN");
