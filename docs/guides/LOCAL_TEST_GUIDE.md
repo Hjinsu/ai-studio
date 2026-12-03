@@ -60,6 +60,15 @@ bootRun·vite 프로세스도 종료하고 8080·5173 포트가 비었는지 확
 - 조사 문서와 Worker 답안은 `E2eWorkerAuthorTool`이 쓴다(`AI_STUDIO_E2E_MODE=docs|answer`). `AI_STUDIO_E2E_VERDICT=UNCERTAIN`이면 대본이 사용자 확인을 기다린다.
 - 화면 전체 흐름: `frontend`에서 `node e2e/live-attempt.mjs`(환경변수는 파일 머리말).
 
+## V2-05C 로컬 Worker 자동 진행 (fake)
+
+사람이 단계마다 `worker run`을 실행하거나 답안 도구를 돌리지 않는다. 제작 시작 뒤 DISCOVER부터 MP4까지 자동으로 진행된다. 자세한 동작과 상태는 [로컬 Worker 가이드](LOCAL_WORKER_GUIDE.md)를 본다.
+
+- 위 V2-05B 설정에 두 줄을 더한다: `ai-studio.local-worker.enabled=true`, `ai-studio.local-worker.mode=FAKE`. 앱 실행기의 자동 시작(`ai-studio.production.executor.auto-start`, 기본 true)을 켜 둔다.
+- 조사 문서는 지금처럼 `AI_STUDIO_E2E_MODE=docs`로 한 번 만든다. `answer` 모드는 필요 없다.
+- 화면의 제작 시작에서 `v2-media-3`을 고르고 시작한다. 요청 상세에서 단계가 차례로 성공하는지 본다.
+- 자동 시험: `AI_STUDIO_TEST_FFMPEG_DIR`를 주고 `./gradlew :backend:integrationTest --tests '*LocalWorkerE2eIT' --tests '*LocalWorkerFailureIT'`.
+
 ## V2-04 실제 앱 검증
 
 - 위 절차로 loopback 격리 MariaDB에 `ai_studio`를 만들고 V13까지 적용한다. 업무 앱과 겹치지 않는 앱·Vite 포트를 선택한다. 실제 앱용 jar와 FFmpeg·ffprobe·글꼴·카탈로그의 실행 인수는 [제품 보고서 §6](../reports/V2-04_PRODUCT_REPORT.md)를 따른다. 기존 Workspace와 분리된 최대 32 GiB 전용 scratch 볼륨에서 검증용 하위 디렉터리를 사용한다.

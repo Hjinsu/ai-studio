@@ -1,0 +1,124 @@
+package com.aistudio.production.localworker;
+
+import java.util.List;
+
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+interface LocalWorkerMapper {
+    record Grant(long requestId, String mode, String state, String reason, int version) {}
+
+    record Task(long id, long requestId, String task, int failureNo, int waitNo, int failureLimit, int version) {}
+
+    @Insert("""
+            INSERT INTO request_automation_grant(production_request_id, mode, state, started_by)
+            VALUES (#{requestId}, 'FAKE', 'ACTIVE', #{actorId})
+            """)
+    int grant(long requestId, long actorId);
+
+    @Select("""
+            SELECT production_request_id AS requestId, mode, state, reason, version FROM request_automation_grant
+            WHERE production_request_id = #{requestId}
+            """)
+    Grant read(long requestId);
+
+    @Select("""
+            SELECT production_request_id AS requestId, mode, state, reason, version FROM request_automation_grant
+            WHERE production_request_id = #{requestId} FOR UPDATE
+            """)
+    Grant lock(long requestId);
+
+    /** Requests the Worker may look at now: an active grant, a live request and no valid lease. */
+    @Select("""
+            SELECT r.id FROM request_automation_grant g JOIN production_request r ON r.id = g.production_request_id
+            WHERE g.state = 'ACTIVE' AND r.status IN ('QUEUED', 'RUNNING') AND r.cancel_requested_at IS NULL
+              AND (r.lease_until IS NULL OR r.lease_until <= UTC_TIMESTAMP(6))
+            ORDER BY r.id LIMIT 20
+            """)
+    List<Long> candidates();
+
+    @Update("""
+            UPDATE request_automation_grant g JOIN production_request r ON r.id = g.production_request_id
+            SET g.state = 'COMPLETED', g.reason = NULL, g.version = g.version + 1, g.updated_at = UTC_TIMESTAMP(6)
+            WHERE g.state IN ('ACTIVE', 'PAUSED') AND r.status IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
+            """)
+    int completeEnded();
+
+    @Update("""
+            UPDATE request_automation_grant SET state = 'PAUSED', reason = #{reason}, version = version + 1,
+                updated_at = UTC_TIMESTAMP(6)
+            WHERE production_request_id = #{requestId} AND state = 'ACTIVE'
+            """)
+    int pause(long requestId, String reason);
+
+    @Update("""
+            UPDATE request_automation_grant SET state = 'ACTIVE', reason = NULL, version = version + 1,
+                updated_at = UTC_TIMESTAMP(6)
+            WHERE production_request_id = #{requestId} AND state = 'PAUSED'
+            """)
+    int resume(long requestId);
+
+    /** The lease of a claimed exchange is still this holder's and the request was not cancelled. */
+    @Select("""
+            SELECT COUNT(*) FROM production_request WHERE id = #{requestId} AND lease_owner = #{owner}
+              AND lease_epoch = #{epoch} AND lease_until > UTC_TIMESTAMP(6) AND cancel_requested_at IS NULL
+              AND status IN ('QUEUED', 'RUNNING')
+            """)
+    int leaseHeld(long requestId, String owner, long epoch);
+
+    @Insert("""
+            INSERT INTO worker_task(production_request_id, task, failure_limit)
+            VALUES (#{requestId}, #{task}, #{failureLimit})
+            """)
+    int addTask(long requestId, String task, int failureLimit);
+
+    @Select("""
+            SELECT id, production_request_id AS requestId, task, failure_no AS failureNo, wait_no AS waitNo,
+                   failure_limit AS failureLimit, version
+            FROM worker_task WHERE production_request_id = #{requestId} AND task = #{task}
+            """)
+    Task task(long requestId, String task);
+
+    /** Counts one confirmed failure once: a compare-and-set on the task version. */
+    @Update("""
+            UPDATE worker_task SET failure_no = failure_no + 1, version = version + 1
+            WHERE id = #{id} AND version = #{version}
+            """)
+    int countFailure(long id, int version);
+
+    @Insert("""
+            INSERT INTO worker_run(production_request_id, worker_task_id, job_id, exchange_attempt, lease_epoch, role,
+                                   worker_instance, state)
+            VALUES (#{requestId}, #{taskId}, #{jobId}, #{attempt}, #{epoch}, #{role}, #{instance}, 'AUTHORIZED')
+            """)
+    int authorize(long requestId, long taskId, long jobId, int attempt, long epoch, String role, String instance);
+
+    @Update("""
+            UPDATE worker_run SET state = #{to}, exit_class = COALESCE(#{exit}, exit_class), updated_at = UTC_TIMESTAMP(6)
+            WHERE job_id = #{jobId} AND exchange_attempt = #{attempt} AND lease_epoch = #{epoch} AND role = #{role}
+              AND state = #{from}
+            """)
+    int move(long jobId, int attempt, long epoch, String role, String from, String to, String exit);
+
+    /** Runs left open by an earlier backend process. */
+    @Update("UPDATE worker_run SET state = 'CANCELLED', updated_at = UTC_TIMESTAMP(6) WHERE state = 'AUTHORIZED'")
+    int cancelAuthorized();
+
+    @Select("SELECT DISTINCT production_request_id FROM worker_run WHERE state IN ('STARTING', 'RUNNING')")
+    List<Long> unconfirmedRequests();
+
+    @Update("""
+            UPDATE worker_run SET state = 'UNCONFIRMED', updated_at = UTC_TIMESTAMP(6)
+            WHERE state IN ('STARTING', 'RUNNING') AND production_request_id = #{requestId}
+            """)
+    int unconfirm(long requestId);
+
+    @Select("""
+            SELECT state FROM worker_run WHERE job_id = #{jobId} AND exchange_attempt = #{attempt}
+              AND lease_epoch = #{epoch} AND role = #{role}
+            """)
+    String runState(long jobId, int attempt, long epoch, String role);
+}

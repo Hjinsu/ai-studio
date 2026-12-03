@@ -69,6 +69,7 @@ class ProductionRequestService {
     private final boolean attemptFakeSuppliers;
     private final com.aistudio.production.execution.ProductionHolds holds;
     private final com.aistudio.production.media.product.CharacterReferences references;
+    private final org.springframework.beans.factory.ObjectProvider<com.aistudio.production.localworker.LocalWorkerGrants> localWorker;
 
     ProductionRequestService(ProductionRequestMapper mapper, ChannelService channels,
             BudgetControlLock control, LockRetryingTransactions transactions, ProductionDiscoveryMapper discovery,
@@ -79,7 +80,9 @@ class ProductionRequestService {
             @Value("${ai-studio.production.media.daily-request-limit:1}") int dailyRequestLimit,
             @Value("${ai-studio.production.media.attempt-fake-suppliers:false}") boolean attemptFakeSuppliers,
             com.aistudio.production.execution.ProductionHolds holds,
-            com.aistudio.production.media.product.CharacterReferences references) {
+            com.aistudio.production.media.product.CharacterReferences references,
+            org.springframework.beans.factory.ObjectProvider<com.aistudio.production.localworker.LocalWorkerGrants> localWorker) {
+        this.localWorker = localWorker;
         this.holds = holds;
         this.references = references;
         this.attemptFakeSuppliers = attemptFakeSuppliers;
@@ -240,6 +243,11 @@ class ProductionRequestService {
                     }
                     if (profiles.insert(request.id(), PlanningJson.encode(profile)) != 1) {
                         throw new IllegalStateException("Cannot freeze the request media profile");
+                    }
+                    var grants = localWorker.getIfAvailable();
+                    if (attempts && attemptFakeSuppliers && grants != null) {
+                        // V2-05C: the start of a FAKE request is the approval of its automatic progress.
+                        grants.grantFake(request.id(), actorId);
                     }
                 }
                 return new Created(request, false);

@@ -102,36 +102,22 @@ public class UserWorkerFlow {
                     && stage != ProductionStage.SCENES) {
                 return new Outcome(Status.NOT_A_WORKER_STAGE, stage, null, stage.name());
             }
-            WorkerInstructions.Instruction instruction;
+            Prepared prepared;
             try {
-                // Before issuing: a request never receives prompt text other than the strategy frozen at creation.
-                instruction = WorkerInstructions.forSession(session);
+                prepared = prepare(session);
             } catch (WorkerInstructions.StrategyChanged changed) {
                 return new Outcome(Status.INSTRUCTIONS_UNAVAILABLE, stage, null, changed.getMessage());
             }
-            String fixed = fixedInput(session);
-            recordLate(session);
-            var request = exchanges.issue(session.owner(), stage, fixed);
-            var identity = request.identity();
-            String name = WorkerEnvelopes.name(identity);
-            files.publish(Kind.REQUEST, identity, WorkerEnvelopes.request(request, instruction,
-                    adoption.revision(session.owner(), stage), json));
-            log.info("Worker request {} published requestScript/{}", requestId, name);
             Instant deadline = clock.get().plus(wait);
             while (true) {
-                String draftFile;
-                String reviewFile;
-                try {
-                    draftFile = files.read(Kind.DRAFT, identity);
-                    reviewFile = files.read(Kind.RESULT, identity);
-                } catch (IOException missing) {
-                    if (!clock.get().isBefore(deadline)) {
-                        return new Outcome(Status.TIMED_OUT, stage, "requestScript/" + name, null);
-                    }
-                    sleeper.sleep(pollEvery);
-                    continue;
+                Outcome adopted = adoptPublished(prepared);
+                if (adopted != null) {
+                    return adopted;
                 }
-                return adopt(session, request.canonicalInput(), stage, name, draftFile, reviewFile);
+                if (!clock.get().isBefore(deadline)) {
+                    return new Outcome(Status.TIMED_OUT, stage, "requestScript/" + prepared.name(), null);
+                }
+                sleeper.sleep(pollEvery);
             }
         } catch (IOException e) {
             log.warn("Worker request {} file exchange failed: {}", requestId, e.getMessage());
@@ -142,6 +128,44 @@ public class UserWorkerFlow {
         } finally {
             sessions.close(session);
         }
+    }
+
+    /** An issued request whose file is published; the same identity until the lease ends. */
+    public record Prepared(Session session, WorkerExchange.Identity identity, String name, String canonicalInput) {}
+
+    /**
+     * Issues (or re-presents) the request of an open DISCOVER, RESEARCH, SCRIPT or SCENES session and publishes its
+     * request file. Earlier unanswered exchanges are recorded as late evidence first.
+     *
+     * @throws WorkerInstructions.StrategyChanged when the request cannot receive its frozen instructions
+     */
+    public Prepared prepare(Session session) throws IOException {
+        ProductionStage stage = session.stage();
+        // Before issuing: a request never receives prompt text other than the strategy frozen at creation.
+        WorkerInstructions.Instruction instruction = WorkerInstructions.forSession(session);
+        String fixed = fixedInput(session);
+        recordLate(session);
+        var request = exchanges.issue(session.owner(), stage, fixed);
+        var identity = request.identity();
+        String name = WorkerEnvelopes.name(identity);
+        files.publish(Kind.REQUEST, identity, WorkerEnvelopes.request(request, instruction,
+                adoption.revision(session.owner(), stage), json));
+        log.info("Worker request {} published requestScript/{}", session.owner().requestId(), name);
+        return new Prepared(session, identity, name, request.canonicalInput());
+    }
+
+    /** Adopts the draft and review files of a prepared request once both exist; null while one is missing. */
+    public Outcome adoptPublished(Prepared prepared) {
+        String draftFile;
+        String reviewFile;
+        try {
+            draftFile = files.read(Kind.DRAFT, prepared.identity());
+            reviewFile = files.read(Kind.RESULT, prepared.identity());
+        } catch (IOException missing) {
+            return null;
+        }
+        return adopt(prepared.session(), prepared.canonicalInput(), prepared.session().stage(), prepared.name(),
+                draftFile, reviewFile);
     }
 
     /** A result whose lease ended before it arrived is kept as evidence and never adopted. */

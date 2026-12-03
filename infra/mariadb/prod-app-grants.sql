@@ -58,3 +58,10 @@ GRANT UPDATE (production_step_id, hold_code, subject_sha256, subject_ref, create
 GRANT SELECT, INSERT ON @DB@.production_hold_decision TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT, INSERT ON @DB@.production_spending_hold TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (released_at) ON @DB@.production_spending_hold TO '@APP_USER@'@'@APP_HOST@';
+-- V22 (V2-05C): local Worker automation (FAKE mode only)
+GRANT SELECT, INSERT ON @DB@.request_automation_grant TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (state, reason, version, updated_at) ON @DB@.request_automation_grant TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.worker_task TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (failure_no, wait_no, version) ON @DB@.worker_task TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.worker_run TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (state, exit_class, updated_at) ON @DB@.worker_run TO '@APP_USER@'@'@APP_HOST@';
