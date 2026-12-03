@@ -130,6 +130,8 @@ public final class AttemptMediaWork implements AttemptStageWork {
             if (failure.kind() == MediaFailure.Kind.RETRY) {
                 throw failure; // a local fault: the step waits and continues from its records
             }
+            org.slf4j.LoggerFactory.getLogger(AttemptMediaWork.class).warn("Production request {} {} held: {}",
+                    owner.requestId(), context.stage(), failure.getMessage());
             return new Outcome(State.HOLD, failure.code(), null);
         }
     }

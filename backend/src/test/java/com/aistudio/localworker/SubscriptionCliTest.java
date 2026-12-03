@@ -1,0 +1,101 @@
+package com.aistudio.localworker;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import tools.jackson.databind.json.JsonMapper;
+
+class SubscriptionCliTest {
+    @TempDir Path root;
+
+    @Test
+    void routesAuthorAndReviewerThroughPinnedCommands() throws Exception {
+        var claude = pin("claude.exe");
+        var codex = pin("codex.exe");
+        var node = pin("node.exe");
+        var cli = new SubscriptionCli(JsonMapper.builder().build(), claude, codex, node,
+                (arguments, prompt, cancelled) -> {
+                    String input = new String(prompt, StandardCharsets.UTF_8);
+                    if (arguments.getFirst().equals(claude.file().toString())) {
+                        assertThat(arguments).contains("--restricted", "--no-session-persistence");
+                        assertThat(input).contains("Author only", "edit-plan-1");
+                        return new CliRunner.Result(CliRunner.Exit.OK,
+                                "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,"
+                                + "\"result\":\"{\\\"revision\\\":1}\"}", 10);
+                    }
+                    assertThat(arguments).startsWith(codex.file().toString(), "--ask-for-approval", "never", "exec")
+                            .contains("read-only", "--ignore-user-config");
+                    assertThat(input).contains("Do not rewrite", "current draft");
+                    return new CliRunner.Result(CliRunner.Exit.OK,
+                            "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\","
+                            + "\"text\":\"{\\\"verdict\\\":\\\"PASS\\\"}\"}}\n"
+                            + "{\"type\":\"turn.completed\"}", 11);
+                });
+
+        assertThat(cli.run("CLAUDE", Map.of("kind", "EDIT"), () -> false).output()).isEqualTo("{\"revision\":1}");
+        assertThat(cli.run("CODEX", Map.of("draft", "current draft"), () -> false).output())
+                .isEqualTo("{\"verdict\":\"PASS\"}");
+        assertThat(cli.run("CODEX", Map.of("kind", "EDIT"), () -> false).exit())
+                .isEqualTo(CliRunner.Exit.START_FAILED);
+        Files.writeString(node.file(), "different bytes");
+        assertThat(cli.run("CLAUDE", Map.of(), () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
+    }
+
+    @Test
+    void incompleteOutputAndUncertainChildEndNeverBecomeUsableResults() throws Exception {
+        var claude = pin("claude.exe");
+        var codex = pin("codex.exe");
+        var node = pin("node.exe");
+        var cli = new SubscriptionCli(JsonMapper.builder().build(), claude, codex, node,
+                (args, input, cancelled) -> cancelled.getAsBoolean()
+                        ? new CliRunner.Result(CliRunner.Exit.UNCONFIRMED, null, 9)
+                        : new CliRunner.Result(CliRunner.Exit.OK,
+                                "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"{}\"}}", 9));
+        assertThat(cli.run("CODEX", Map.of(), () -> false).exit()).isEqualTo(CliRunner.Exit.FAILED);
+        assertThat(cli.run("CODEX", Map.of(), () -> true).exit()).isEqualTo(CliRunner.Exit.UNCONFIRMED);
+    }
+
+    public static class OfflineClaude {
+        public static void main(String[] args) throws Exception {
+            String prompt = new String(System.in.readAllBytes(), StandardCharsets.UTF_8);
+            if (!prompt.contains("fixture-input") || System.getenv().containsKey("ANTHROPIC_API_KEY")
+                    || System.getenv().containsKey("AI_STUDIO_DB_PASSWORD")) {
+                System.exit(3);
+            }
+            System.out.print("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,"
+                    + "\"result\":\"{\\\"fixture\\\":true}\"}");
+        }
+    }
+
+    @Test
+    void protectedExecutableConsumesThePromptFromStandardInput() throws Exception {
+        Path argfile = root.resolve("java.args");
+        String classpath = System.getProperty("java.class.path").replace("\\", "\\\\").replace("\"", "\\\"");
+        Files.writeString(argfile, "-cp \"" + classpath + "\"\n");
+        var javaBin = ProcessHandle.current().info().command().orElseThrow();
+        var runner = new CliRunner(60_000);
+        var cli = new SubscriptionCli(JsonMapper.builder().build(), pin("claude.exe"), pin("codex.exe"), pin("node.exe"),
+                (arguments, prompt, cancelled) -> runner.run(java.util.List.of(javaBin, "@" + argfile,
+                        OfflineClaude.class.getName()), prompt, cancelled));
+        assertThat(cli.run("CLAUDE", Map.of("request", "fixture-input"), () -> false).output())
+                .isEqualTo("{\"fixture\":true}");
+    }
+
+    @Test
+    void localOptionsCannotSelectRealAgainstAFakeServer() {
+        assertThatThrownBy(() -> LocalWorkerMain.roleRunner("REAL", "FAKE", Map.of(), new CliRunner(100)))
+                .isInstanceOf(IllegalStateException.class);
+    }
+    private SubscriptionCli.Pin pin(String name) throws Exception {
+        Path file = Files.writeString(root.resolve(name), name).toRealPath();
+        return new SubscriptionCli.Pin(file, LocalWorkerProtocol.sha256(Files.readAllBytes(file)));
+    }
+}

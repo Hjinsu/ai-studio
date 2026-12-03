@@ -85,16 +85,35 @@ final class FakeAttemptSuppliers implements AttemptMediaWork.Providers {
                     context.attemptNo()), context.cancelled());
             tools.write("start.png", characters == null ? startImage : png(draw(shot, null)));
             tools.write("subject.png", png(characters == null ? subject() : characters));
+            // V2-05C: "X drops a <thing> onto a <surface>" is drawn as a fall that lands and stays: still, a fall
+            // from 35% of the clip, then still again. Any other description keeps the continuous V2-05B motion.
+            String overlay = dropped(shot)
+                    ? "overlay=x='235':y='if(lt(t," + fall(seconds, 0) + "),560,if(lt(t," + fall(seconds, 1)
+                            + "),560+(t-" + fall(seconds, 0) + ")*600,1010))'"
+                    : "overlay=x='235+110*(1+sin(t*2.4))':y='760+160*sin(t*2)'";
             tools.ffmpeg(Purpose.RENDER, List.of("-hide_banner", "-loop", "1", "-framerate", "30", "-t",
                     Integer.toString(seconds), "-i", "start.png", "-loop", "1", "-framerate", "30", "-t",
                     Integer.toString(seconds), "-i", "subject.png", "-filter_complex",
-                    "[0:v]scale=1080:1920,setsar=1[bg];[bg][1:v]overlay=x='235+110*(1+sin(t*2.4))':y='760+160*sin(t*2)'"
+                    "[0:v]scale=1080:1920,setsar=1[bg];[bg][1:v]" + overlay
                             + ":eval=frame,format=yuv420p[out]", "-map", "[out]", "-frames:v", Integer.toString(seconds * 30),
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", "30", "clip.mp4"));
             byte[] clip = tools.read("clip.mp4", 16L * 1024 * 1024);
             return AttemptBundles.clip(tools, new RealComposer(tools, json), clip, Map.of("shot", shot.id(), "seconds",
                     seconds, "references", references), rights());
         });
+    }
+
+    static boolean dropped(Shot shot) {
+        return shot.videoPrompt() != null && shot.videoPrompt().toLowerCase(java.util.Locale.ROOT).contains(" drops ");
+    }
+
+    /**
+     * Start (0) and landing (1) of the drawn fall in seconds: from 35% of the clip, 0.75 s at 600 px/s, slow enough
+     * for the motion probe to follow the texture at 30 fps.
+     */
+    static String fall(int seconds, int edge) {
+        double start = Math.round(seconds * 0.35 * 30) / 30.0;
+        return String.format(java.util.Locale.ROOT, "%.4f", edge == 0 ? start : start + 0.75);
     }
 
     /** The unchanged reference pictures side by side, only scaled into the moving area; null without a character. */

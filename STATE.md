@@ -15,6 +15,106 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL5 · IN_PROGRESS (2026-12-03 KST)
+
+- 기준 `e1e61f2c7ae601f68479e58a9756979b3993e37a`, PR #9. `SubscriptionCli`를 Worker의 역할 실행 경계에 연결했다. Windows 네이티브 Claude/Codex와 Node 파일을 절대 경로·SHA-256으로 확인한다. 고정 옵션, 파일 기반 표준입력, 기존 Job Object와 환경 허용 목록을 사용한다. Claude의 결과 JSON 및 Codex의 완료 이벤트를 기존 Worker payload로 변환한다.
+- Worker가 지정한 REAL만으로 실행할 수 없다. 루프백 세션이 같은 모드를 승인해야 하며 서버는 현재 FAKE만 발급한다. 운영 PC 등록·시작/작업별 승인과 실제 구독 로그인 파일의 최소 권한 연결이 다음 작업이다. 이 PC에서 설치 메타데이터 Claude 2.1.335, Codex 0.172.0을 확인했다. 실제 제품 CLI 호출, 모델 호출, 운영 DB 사용 없음.
+- `SubscriptionCliTest`·`CliRunnerTest`·`RealCliGateTest`·`LocalWorkerServerTest` 18/18, Windows 격리 MariaDB `LocalWorker*IT` 6/6. 대역 프로세스·권한 불일치·해시 불일치·미완료 이벤트 및 Fake MP4를 검증했다. 실제 구독 응답, Codex의 EditPlan 별도 검수, 운영 권한과 결과 스키마 전용 CLI 플래그 결합은 미검증이다.
+- Nano Banana 제품 연결, 운영 Vision 및 누적 품질 교환, 재시작 후 미채택 파일 자동 복구는 남았다. LEGACY의 Billing Events 구현은 별도 브랜치에서 검증한다. 양쪽 커밋을 독립 검증하기 전 통합 또는 실제 운영 활성화를 하지 않는다.
+
+
+### V2-05C-IMPL4 · IN_PROGRESS (2026-12-03 KST)
+
+- 기준 `30e9045e4b93c422444a88e35d46708f268943d0`, PR #9. 인수 worktree에서 EDIT claim 재전달, 채택 응답 멱등성, EditPlan과 실행 기록의 원자적 채택, 미확정 결과의 재시작 보류를 구현했다.
+- JDK 21·FFmpeg·별도 MariaDB에서 단위 40건, Worker와 EffectAttempt 통합 27건 통과. Windows Fake MP4는 claim 응답 유실 모의 후 EDIT 실행 한 건, FINAL 해시 일치, 비용 대조를 검증했다. 추가 재시작 보류 fixture는 별도 실행으로 1/1 통과. 스키마·프런트·OpenAPI 변경 없음.
+- REAL CLI 어댑터·운영 PC 등록/시작/작업 승인, 누적 품질 교환, 운영 Vision은 잔여다. [IMPL4 인수인계](docs/reports/V2-05C_IMPL4_READINESS.md). 실제 구독 CLI·공급자 및 운영 DB 사용 없음.
+- LEGACY 변경과 검증은 별도 `feat/v2-05-legacy-cost-safety` 브랜치의 STATE/TASKS 참조. 독립 검증 및 사용자 승인 전 IN_PROGRESS.
+
+
+### V2-05C-IMPL3 · IN_PROGRESS (2026-12-03 KST)
+
+- 기준은 PR #9의 ddca97cd787a5983ae4ec6dcc47c5d7adb4a88cb, 독립 리뷰는 cd42deb 및 3e1a995. 이전 리뷰 5건의 수정 커밋·코드·회귀 근거는 [실제 제작 준비 보고서](docs/reports/V2-05C_IMPL3_READINESS.md)에 기록했다. Codex 인수 worktree에서 구현했다.
+- 분류된 행동 접촉 시점 정밀화, 바닥·접촉 재질과 확인된 충격 샘플 대조, 중요 효과음 생략 승인과 편집별 감사, REAL 진단의 실행 파일 3종 경로·해시 검사를 추가했다. 기존 보류·재개와 편집·비용 계약을 재사용했다. 스키마와 OpenAPI 계약 변경 없음.
+- 운영 음원 155개 해시와 크기 일치, FFprobe 길이 오차 최대 1ms. 미확인 의미·재질·권리·Content ID는 승인하지 않았다.
+- 로컬 표적 단위 40/40, 프런트 lint·typecheck·test 117/117·build, Edge 효과음 생략 승인 fixture, OpenAPI 검사(기존 경고 2), gitleaks 통과. 첫 통합 실행 51/55. 새 시험의 임시 요청이 다른 테스트의 실행 후보가 되는 문제를 수정했다. 수정 후 Windows 격리 MariaDB 통합 54/55로 기존 미디어 3건이 통과했고, Worker E2E는 루프백 타임아웃 뒤 추가 EDIT 실행 기록이 남아 실패했다. 직전 실행에서는 같은 E2E가 통과했다. PR #9 제품 SHA 4739e9abe2708d8b9821e4fd7a2b4b81321e0bc5.
+- 운영 Vision 연결, 실제 구독 CLI 실행 어댑터와 운영 등록·승인 입력, 누적 품질 교환은 잔여다. LEGACY 비용 안전성은 별도 작업이다. 운영 DB, 유료 Provider, 실제 구독 CLI는 사용하지 않았다. REAL은 시작 차단 상태이며 독립 검증 및 사용자 승인 대기다.
+
+### V2-05C-IMPL · Codex 인수인계 · IN_PROGRESS (2026-12-03 KST)
+
+- 구현 브랜치 `feat/v2-05c-local-worker`, 인수 기준 `faffb35a6a1cd388b683e6581fbb9e7d3f81e27d`, 독립 리뷰 `3e1a995`, 작업 worktree `ai-studio-v2-05c-takeover`. 당시 PR #9 CI 7개 성공(47051341456). Claude의 구현 worktree는 깨끗했고 별도로 보존했다. Claude 프로세스가 실행 중이어서 기존 세션의 종료는 단정하지 않았다.
+- 기존 IMPL2의 EditPlan 렌더 연결, 움직임 기반 낙하 Foley, 보류·재개 화면/API, V23 및 Windows Job Object를 인수했다. REAL은 실행기 부재로 계속 기동 거부한다.
+- 리뷰 결함: 종료 미확인·grant 보류를 같은 트랜잭션에서 적용하고 진행 중 실행을 후보에서 제외했다. 성공 종료 전에는 다음 역할·채택을 금지한다. plain CLI는 Windows 경로와 같이 파일 기반 입력을 사용한다. 계획의 프레임·샘플 합산을 검증하고 BGM의 구간·반복·더킹을 렌더에 연결했다. 인증 검증과 디스패치를 직렬화하고, 시작 허가를 요청·grant 잠금과 묶었다. 만료 token 및 이전 편집 회차 파일은 재사용하지 않으며, 후보 페이지를 넘겨 탐색하고 수동 재선택 대기는 유지한다.
+- 제품 수정 커밋 `5c5b3aedc900249a2110402c34d82af1e24aeed8`. JDK 21·임시 MariaDB 11.8(3351)에서 `:backend:test` 518건(506 통과, 12 건너뜀), FFmpeg 지정 표적 `:backend:integrationTest` 68/68 통과(Worker E2E·장애, V23 설치/업그레이드, 기존 V2-05B 승인·비용·파일 복구). 수정 도중 편집 파일명 변경에 따른 파싱 불일치로 첫 E2E가 대기 상태에서 실패했고, 수정 후 MP4까지 통과했다. 마지막 음원 반복 허용 필드 보완 후 Worker·EditPlan 표적 재실행(단위 24/24, 통합 5/5)도 통과했다. 별도 후속 패치로 RENDER 대기 중 만료된 lease 소유자 정보가 남아 있어도 편집을 재개하도록 했으며, 만료 lease를 넣은 FFmpeg 자동 제작 E2E와 Worker 장애 통합 5/5가 통과했다.
+- 프런트 lint·typecheck·test 116/116·build, OpenAPI 검사(기존 경고 2) 및 생성 타입, gitleaks 통과. npm audit은 개발 의존성 쪽의 기존 간접 `cross-spawn` 항목을 보고했다. lockfile은 수정하지 않았다.
+- Edge 실제 앱·Windows 보호 렌더러·fixture로 요청 2 성공. 수동 Worker 0회, H.264 1080×1920 30fps 38.766667초, 다운로드 해시 일치, seek·디코딩 통과, 다크·모바일 가로 넘침 0, 페이지 오류 0. 편집 revision 1, 금속/종이 충격 41,600·574,400샘플, 배경음 `calm-bed`, 비용 ₩1,680=원장, 잔여 예약 0. 통합 E2E는 컷 프레임·두 효과음 에너지·무행동 샷의 효과음 부재를 대조했다. 별도 Edge 요청 3은 실패 보류에서 화면으로 한 번 재개 후 재보류됐고 실패 횟수 2, 승인 재시도 1을 확인했다. 세션·원본·다운로드 산출물은 Git에 넣지 않았다.
+- 남은 범위: 검증된 운영 음원 특징 자료, Vision 기반 실제 행동 추정, 운영 등록·구독 확인 입력과 실제 CLI 실행기·승인, 중요 효과음 수동 결정 및 설계의 누적 품질 교환 루프. 실제 Provider와 구독 CLI는 호출하지 않았다. V22·V23은 임시 MariaDB에서만 적용했다. 독립 검증 전이며 PR 병합 없음.
+
+### V2-05C-IMPL2 · IMPLEMENTED(fake) · 독립 리뷰 전 (2026-12-03 KST)
+
+- **기준**: 브랜치 `feat/v2-05c-local-worker`, 이전 `cd42deb`(Codex가 별도 worktree에서 리뷰 중, 이 커밋은 그 이후). 설계 `c1501b0` §6·§7·§2-1·§3-5·§4-4·§4-6.
+- **Claude 최종 편집 → 실제 렌더**
+  - 로컬 Worker가 맡은 요청만 대상이다. RENDER가 편집 입력(`edit-request-1`)을 측정해 발행하고 `MEDIA_EDIT_PLAN_PENDING`으로 대기한다. 대기는 시도를 쓰지 않는다.
+  - 편집 입력: 실제 클립 프레임 수, 클립 프레임에서 측정한 사건, 사건별 음원 후보, 승인 대본 장면, 지침 팩 `edit-director-guidance-1`.
+  - Worker가 Claude 역할만 실행해 `edit-plan-1`을 공개한다. 백엔드는 알 수 없는 필드가 있으면 거부하는 엄격한 파싱과 서버 검증을 거쳐 한 번만 채택한다(V23 `production_edit_task`).
+  - RENDER는 채택된 계획의 사용 구간·색·프레이밍·전환 모양을 V2-05B 단일 영상 그래프에 넣고(손실 인코딩 횟수 불변), 서버가 계산한 위치에 음원을 믹스한다(음원 내 사용 구간, 충격 위치 정렬).
+  - QC는 MP4 계보의 계획 해시가 현재 채택본일 때만 통과한다. 매니페스트에 편집·사건·배치·음원 권리를 남긴다.
+  - 다른 요청은 V2-05B 렌더 그대로다.
+- **행동·재질 Foley**
+  - `motion-events-1`: 추정(행동·물체·재질·표면, 구간)과 클립 30fps 프레임에서 측정한 착지 프레임으로 이뤄진다. 측정 못 하면 `UNCERTAIN`이고 효과음이 없다.
+  - Vision 공급자는 없어 fake 제작에서는 fake 클립이 그린 행동을 같은 설명에서 읽는다.
+  - `sound-features-1.json`(음원 SHA-256 키)로 행동·재질이 모두 맞는 후보만 제시한다. 재질 불일치·불명은 후보 없음이다.
+- **보류·재개**: `GET/POST /api/v1/production-requests/{id}/automation[/resume]`(OpenAPI·생성 타입), 요청 상세 "자동 진행 (로컬 Worker)" 카드.
+  - 버전 충돌 409, 진행 중 교환이 있으면 거부, 종료 미확인은 확인 체크 필수.
+  - 한도에 도달한 작업에 1회 실행만 허락하고 실패 횟수는 줄이지 않는다(`worker_task.approved_retries`). 감사 기록 `LOCAL_WORKER_RESUME`.
+- **보호 장치**
+  - CLI 자식 Windows Job Object(`JobObjectCli`): 일시정지 생성·생성 시 Job 편입, 허용 목록 환경 블록, 파일 입출력, 메모리 2 GiB, 시간·취소·출력 상한 시 Job 종료. Job이 빈 것을 확인하지 못하면 `UNCONFIRMED` → `PAUSED:WORKER_UNCONFIRMED`.
+  - 실제 모드 조건 판정(`RealCliGate`): 실행기, 승인, `PRODUCTION`·설치 ID, DPAPI 활성화 비밀·등록, 시작 확인, 구독 확인 2건, 금지 변수, CLI 해시. V23 `app_installation`·`operating_pc_registration`·`subscription_check`(앱 계정 SELECT만).
+  - **실제 실행기가 없어 `mode=REAL`은 항상 기동 거부.** 실제 구독 CLI·유료 호출 0.
+- **Fake E2E**(`LocalWorkerE2eIT`, 격리 MariaDB 11.8 loopback 3349, FFmpeg 9.1): 제작 시작부터 MP4까지 사람이 실행한 Worker 명령 0회, 83초.
+  - 실행 흐름: Worker 교환 4건(Claude·Codex 8회) → TTS·IMAGE·SUBTITLE → RENDER 대기 → Claude 편집 1회 채택 → 렌더·QC.
+  - 사건: 금속 렌치/돌바닥 clip 프레임 77, 종이 노트/나무 탁자 clip 프레임 129, 모두 `REFINED`. 행동이 없는 샷은 사건 0.
+  - 배치: `metal-clank` 충격 41,600샘플(0.866초), `paper-flop` 574,400샘플(11.966초), `calm-bed` 배경음. 나무·유리 음원은 미사용.
+  - 오디오 실측: 각 충격 주파수 에너지가 충격 시점에서 직전 대비 10⁶배 이상이다. 행동 없는 샷 구간에서는 두 주파수가 기준의 1/20 미만이다.
+  - 화면 실측: 계획이 클립 67프레임부터 쓰게 한 샷의 최종 프레임 차이는 계획 프레임 대비 1.54, 편집 전 대비 8.81이다.
+  - RENDER 시도 1(대기 무소비), 비용 원장 합계 = 확정 비용, 남은 예약 0.
+  - MP4: H.264 1080×1920 30fps, AAC 48kHz 2ch, 38.77초, −16.0 LUFS, TP −8.3 dBTP, 디코딩 오류 0.
+- **테스트**
+  - 전체 단위 516(실패 0, skip 12), 통합 370(실패 0, skip 11, FFmpeg 변수 없이).
+  - FFmpeg 포함 `LocalWorkerE2eIT` 1/1, `LocalWorkerFailureIT` 1/1(실패 → 보류 → 오래된 버전 409 → 재개 → 다시 실패 시 failure_no 2·재보류).
+  - `ActionEventsTest` 8, `EditTimelineTest` 14, `RealCliGateTest` 4(DPAPI 포함), `CliRunnerTest` 3(Windows Job 경로).
+  - 프론트 lint·typecheck·test 116·build, OpenAPI lint 오류 0(기존 경고 2)·생성 타입 일치.
+- **DB**: V23 신규. 운영·기존 DB 미적용. V22·V23은 격리 DB에만 적용했다.
+- **미완료**
+  - 실제 Vision 추정, 실제 구독 CLI 실행기, 운영 PC 등록·구독 확인 입력과 시작 확인 화면.
+  - 기존 155개 음원의 `sound-features-1.json`(청취·측정 필요). 없으면 실제 라이브러리에서는 Foley 후보 0.
+  - `MEDIA_EDIT_REVIEW_REQUIRED` 수동 결정 화면, 품질 루프 교환 번호 분리, 회사 PC의 실제 브라우저 시험.
+- **다음**: Codex 독립 리뷰(`cd42deb..HEAD`), 사용자 화면 확인.
+
+### V2-05C-IMPL 1단계 · IMPLEMENTED(fake) · 독립 리뷰 전 (2026-12-03 KST)
+
+- **기준**: 브랜치 `feat/v2-05c-local-worker`(기준 `4ed431e` = V2-05B 승인 기록). 설계 `c1501b0`, Codex 3차 `e62bd17`(APPROVED WITH CONDITIONS). 사용자 착수 승인 2026-12-03.
+- **로컬 Worker 자동 진행(설계 §3-3, §4-2~4-4)**
+  - 제작 시작에서 fake 공급자 `v2-media-3` 요청을 만들면 같은 트랜잭션에서 FAKE grant와 논리 작업(DISCOVER·RESEARCH·SCRIPT·SCENES, 장애 상한 동결)이 생긴다.
+  - 백엔드가 Worker를 별도 프로세스로 시작한다(`LocalWorkerMain`, 데이터소스·키 없음, 허용 목록 환경). 1회용 비밀은 표준 입력으로만 전달한다.
+  - 인증 루프백 API(`127.0.0.1` 임의 포트, 서명·순번·시각·Host·Origin 검사): `claim`·`begin`·`ended`·`submitted`·`renew`·`defer`.
+  - Worker가 fake Claude(작성)·Codex(검수) CLI를 자식으로 실행하고 봉투를 공개한다. 백엔드가 파일을 직접 읽어 기존 교환 규칙으로 한 번만 채택한다. SELECT는 서버가 한다. TTS 이후는 기존 앱 실행기다.
+  - 실패: 확인된 실패는 한 번만 세고, 상한(기본 0)을 넘으면 `PAUSED:WORKER_FAILED`. 종료를 확인하지 못한 실행은 `PAUSED:WORKER_UNCONFIRMED`로 두고 자동 재실행하지 않는다. 백엔드 재시작 시 `AUTHORIZED`는 취소, `STARTING`은 미확인 처리한다.
+  - V22: `request_automation_grant`, `worker_task`, `worker_run`. 운영 권한 템플릿 추가. 운영·기존 DB 미적용.
+  - 실제 구독 CLI·유료 호출 경로 없음(`mode`는 `FAKE`만, 그 외 값이면 기동 거부). 기본 OFF.
+- **`edit-plan-1`(설계 §7-5)**: 계약(`EditPlan`), 고정 입력(`EditInput`), 서버 시간 계산(`EditTimeline`), 검증(`EditPlanValidator`). 설계의 12개 사례와 금지 규칙을 테스트한다. **렌더 연결은 아직 없다.**
+- **기타**: `UserWorkerFlow`를 발행(`prepare`)과 채택(`adoptPublished`)으로 나눴다(`worker run` 동작 동일). fake 답안 로직을 제품 쪽 `FakeWorkerAuthor`로 옮기고 `E2eWorkerAuthorTool`이 이를 쓴다. `DiscoveryFixtures`를 main으로 옮겼다(같은 패키지). 미디어 보류 사유를 로그에 남긴다.
+- **테스트**(격리 MariaDB 11.8 loopback 3349, JDK 21, FFmpeg 9.1)
+  - `LocalWorkerE2eIT` 1/1: 실제 Worker 프로세스로 DISCOVER→SCENES가 각 1회 시도로 채택된다(실행 8건 `ADOPTED:OK`). 이어 앱 실행기로 MP4까지 간다. H.264 1080×1920 30fps, AAC 48kHz 2ch, 38.77초, 디코딩 오류 0, 다운로드 해시=저장 해시, grant `COMPLETED`.
+  - `LocalWorkerFailureIT` 1/1: 실패 1회 → `PAUSED:WORKER_FAILED`, 재실행 0, 유료 operation 0.
+  - `LocalWorkerServerTest` 5/5(서명·재생·순번·시각·인스턴스·Origin·Host·두 번째 세션 거부), `CliRunnerTest` 3/3(환경 허용 목록, 실패·시간 초과·취소·시작 실패, 출력 상한), `EditTimelineTest` 14/14.
+  - 전체 단위 490(실패 0, skip 12), 통합 370 중 V22로 migration 개수가 바뀐 5건을 고친 뒤 재실행해 통과(FFmpeg 변수 없이 전체 실행, skip 11). 프론트 변경 없음.
+- **미완료(다음 순서)**
+  1. EditPlan 렌더 연결: `EDIT_PLAN` 교환, RENDER의 `MEDIA_EDIT_PLAN_PENDING` 대기(시도 미소비), fake Claude EditPlan, 계획 적용 믹스(충격 위치 정렬·구간 사용·게인).
+  2. MotionEvent(`motion-events-1`)·`sound-features-1`과 행동·재질 기반 Foley 매칭. 효과음은 지금도 V2-05B 규칙(확인된 움직임에만, 불확실하면 생략·검토)이다.
+  3. `PAUSED` 재개 API·화면, 요청 상세의 자동 진행 상태 표시(OpenAPI 변경, Codex 조율).
+  4. CLI 자식의 Windows Job Object 묶음, 품질 루프의 교환 번호 분리(§4-4), 운영 활성화(§2-1), 구독 확인(§3-5): 실제 L1 전 필수.
+- **다음**: Codex 독립 리뷰(`4ed431e..HEAD`), 사용자 fake 화면 확인([로컬 Worker 가이드](docs/guides/LOCAL_WORKER_GUIDE.md)).
+
 ### V2-05B-FINAL · APPROVED · DONE (2026-12-03 KST)
 
 - **승인**: 사용자가 V2-05B 구현과 독립 검증 결과, 구형 개발 요청을 자동 변환하지 않는 방침, V21 처리 방침을 승인했다. main·`v2/integration` 병합은 별도 승인 범위다.

@@ -386,6 +386,23 @@ describe('Production hold', () => {
     }))
   })
 
+  it('asks for confirmation before omitting an important Foley event', async () => {
+    const code = 'MEDIA_EDIT_REVIEW_REQUIRED'
+    const calls = mockApi(...base,
+      on('GET', '/api/v1/production-requests/42/hold', 200,
+        { ...held, stage: 'RENDER', code, script: null, verdict: null }),
+      on('POST', '/api/v1/production-requests/42/hold', 200, holding))
+    renderApp('/production/42')
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText(/결정 근거/), 'verified the silent fallback')
+    await user.click(screen.getByRole('button', { name: '효과음 생략…' }))
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '생략하고 계속' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+      code, subjectSha256: TOKEN_2, approve: true,
+    }))
+  })
+
   it('offers only ending the request when the hold cannot be approved, and shows a conflict', async () => {
     const calls = mockApi(...base,
       on('GET', '/api/v1/production-requests/42/hold', 200, { ...held, approvable: false, script: null, verdict: null }),

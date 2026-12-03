@@ -19,8 +19,20 @@ final class MixGraphs {
     static final int BED_FADE_MS = 800;
     static final int SILENCE_RAMP_MS = 150;
 
-    /** One input of the mix: a placed cue with its resolved sample range. */
-    record Layer(Category category, long startSample, long lengthSamples, double gainDb) {
+    /**
+     * One input of the mix: a placed cue with its resolved sample range. {@code offsetSamples} is where the used part
+     * starts inside the file (V2-05C edit plans); {@code fadeMs} below 0 keeps the default fades.
+     */
+    record Layer(Category category, long startSample, long lengthSamples, double gainDb, long offsetSamples,
+            int fadeMs, long loopSamples, long loopPhase) {
+        Layer(Category category, long startSample, long lengthSamples, double gainDb, long offsetSamples, int fadeMs) {
+            this(category, startSample, lengthSamples, gainDb, offsetSamples, fadeMs, 0, 0);
+        }
+
+        Layer(Category category, long startSample, long lengthSamples, double gainDb) {
+            this(category, startSample, lengthSamples, gainDb, 0, -1);
+        }
+
         boolean bed() {
             return category == Category.BGM || category == Category.AMBIENCE;
         }
@@ -31,6 +43,10 @@ final class MixGraphs {
     private MixGraphs() {}
 
     static String mix(long totalSamples, List<Layer> layers, List<Silence> silences) {
+        return mix(totalSamples, layers, silences, false);
+    }
+
+    static String mix(long totalSamples, List<Layer> layers, List<Silence> silences, boolean strongDucking) {
         if (totalSamples < RATE || totalSamples > 181L * RATE) { // each pipeline's own QC bounds the delivered length
             throw MediaFailure.blocked("MEDIA_MIX_INVALID", "Mix length is out of range");
         }
@@ -48,10 +64,29 @@ final class MixGraphs {
             }
             long length = Math.min(layer.lengthSamples(), totalSamples - layer.startSample());
             String label = (layer.bed() ? "b" : "e") + i;
-            g.append("[").append(i + 1).append(":a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,")
-                    .append("atrim=end_sample=").append(length).append(",volume=").append(decibels(layer.gainDb()));
+            if (layer.offsetSamples() < 0) {
+                throw MediaFailure.blocked("MEDIA_MIX_INVALID", "Cue offset is negative");
+            }
+            g.append("[").append(i + 1).append(":a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,");
+            if (layer.loopSamples() > 0) {
+                g.append("atrim=start_sample=").append(layer.offsetSamples()).append(":end_sample=")
+                        .append(layer.offsetSamples() + layer.loopSamples()).append(",asetpts=PTS-STARTPTS")
+                        .append(",aloop=loop=-1:size=").append(layer.loopSamples())
+                        .append(",atrim=start_sample=").append(layer.loopPhase()).append(":end_sample=")
+                        .append(layer.loopPhase() + length).append(",asetpts=PTS-STARTPTS");
+            } else if (layer.offsetSamples() > 0) {
+                g.append("atrim=start_sample=").append(layer.offsetSamples()).append(":end_sample=")
+                        .append(layer.offsetSamples() + length).append(",asetpts=PTS-STARTPTS");
+            } else {
+                g.append("atrim=end_sample=").append(length);
+            }
+            g.append(",volume=").append(decibels(layer.gainDb()));
             double seconds = (double) length / RATE;
-            if (layer.bed()) {
+            if (layer.fadeMs() > 0) {
+                double fade = Math.min(layer.fadeMs() / 1000.0, seconds / 3);
+                g.append(",afade=t=in:d=").append(num(fade)).append(",afade=t=out:st=")
+                        .append(num(Math.max(0, seconds - fade))).append(":d=").append(num(fade));
+            } else if (layer.bed()) {
                 double fade = Math.min(BED_FADE_MS / 1000.0, seconds / 3);
                 g.append(",afade=t=in:d=").append(num(fade)).append(",afade=t=out:st=")
                         .append(num(Math.max(0, seconds - fade))).append(":d=").append(num(fade));
@@ -75,7 +110,9 @@ final class MixGraphs {
             if (!gate.isEmpty()) {
                 g.append(",volume=eval=frame:volume='").append(gate).append("'");
             }
-            g.append("[beds];\n[beds][key]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350:makeup=1[ducked];\n");
+            g.append("[beds];\n[beds][key]sidechaincompress=threshold=")
+                    .append(strongDucking ? "0.02:ratio=10" : "0.03:ratio=6")
+                    .append(":attack=15:release=350:makeup=1[ducked];\n");
             mix.add("ducked");
         }
         mix.addAll(fxLabels);

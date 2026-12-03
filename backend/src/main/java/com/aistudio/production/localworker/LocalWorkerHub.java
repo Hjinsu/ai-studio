@@ -1,0 +1,626 @@
+package com.aistudio.production.localworker;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.aistudio.localworker.LocalWorkerProtocol;
+import com.aistudio.production.contract.ProductionStage;
+import com.aistudio.production.edit.EditPlan;
+import com.aistudio.production.edit.EditPlanValidator;
+import com.aistudio.production.edit.EditTasks;
+import com.aistudio.production.worker.UserWorkerFlow;
+import com.aistudio.production.worker.UserWorkerFlow.Outcome;
+import com.aistudio.production.worker.UserWorkerFlow.Prepared;
+import com.aistudio.production.worker.UserWorkerFlow.Status;
+import com.aistudio.production.worker.WorkerInstructions;
+import com.aistudio.production.worker.WorkerPorts;
+
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The backend side of the local Worker (V2-05C design 4-2, 4-4, 7-4). It decides everything that matters: which request
+ * runs, under which lease, whether a role may start, and whether a returned result is adopted. Results are read from
+ * the exchange folder by the backend itself and adopted once by the existing exchange rules (stage exchanges) or by the
+ * server's edit-plan validation (edit tasks); the Worker's word is never evidence. A claimed exchange whose Worker goes
+ * quiet is taken back; a run whose end was not confirmed pauses the request for a person instead of running again.
+ */
+public class LocalWorkerHub {
+    /** Why a claimed exchange ended without an adopted result. */
+    enum Failure { FAILED, REJECTED, RESULT_INVALID, WORKER_LOST }
+
+    static final String STAGE = "STAGE";
+    static final String EDIT = "EDIT";
+
+    /**
+     * One claimed exchange. A stage exchange holds an open session (the request lease); an edit task holds no lease:
+     * RENDER is held and its task state is the guard. Runs are keyed by (kind, job, attempt, epoch, role).
+     */
+    record Claimed(String token, String instance, String kind, Prepared prepared, long requestId, String task, long jobId,
+            int attempt, long epoch, String name, Instant created, Instant renewed) {
+        Claimed renew(Instant now) {
+            return new Claimed(token, instance, kind, prepared, requestId, task, jobId, attempt, epoch, name, created, now);
+        }
+
+        List<String> roles() {
+            return EDIT.equals(kind) ? List.of("CLAUDE") : List.of("CLAUDE", "CODEX");
+        }
+    }
+
+    static final Set<ProductionStage> FILE_STAGES = Set.of(ProductionStage.DISCOVER, ProductionStage.RESEARCH,
+            ProductionStage.SCRIPT, ProductionStage.SCENES);
+    static final String EDIT_REQUESTS = "editRequest";
+    static final String EDIT_RESULTS = "editResult";
+    private static final int MAX_FILE = 1024 * 1024;
+    private static final Logger log = LoggerFactory.getLogger(LocalWorkerHub.class);
+
+    private final LocalWorkerMapper mapper;
+    private final WorkerPorts.Sessions sessions;
+    private final WorkerPorts.Files files;
+    private final UserWorkerFlow flow;
+    private final UserWorkerFlow.Selection selection;
+    private final com.aistudio.shared.db.LockRetryingTransactions transactions;
+    private final com.aistudio.shared.db.BudgetControlLock control;
+    private final EditTasks edits;
+    private final Path exchange;
+    private final JsonMapper strict;
+    private final JsonMapper json;
+    private final Duration quiet;
+    private final Clock clock;
+    private final SecureRandom random = new SecureRandom();
+    private final Map<String, Claimed> claimed = new LinkedHashMap<>();
+    private final Map<String, String> lastAdoptedEdit = new LinkedHashMap<>();
+
+    LocalWorkerHub(LocalWorkerMapper mapper, WorkerPorts.Sessions sessions, WorkerPorts.Files files,
+            UserWorkerFlow flow, UserWorkerFlow.Selection selection, EditTasks edits, Path exchange, JsonMapper json,
+            Duration quiet, Clock clock, com.aistudio.shared.db.LockRetryingTransactions transactions,
+            com.aistudio.shared.db.BudgetControlLock control) {
+        this.mapper = mapper;
+        this.sessions = sessions;
+        this.files = files;
+        this.flow = flow;
+        this.selection = selection;
+        this.edits = edits;
+        this.exchange = exchange;
+        this.json = json;
+        // edit-plan-1 has no field for anything else: an unknown field rejects the whole plan.
+        this.strict = json.rebuild().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES).build();
+        this.quiet = quiet;
+        this.clock = clock;
+        this.transactions = transactions;
+        this.control = control;
+    }
+
+    /**
+     * Before the first Worker of this backend starts: runs that never began are cancelled; a run that may still have
+     * been running cannot be proven ended, so it is marked unconfirmed and its request waits for a person.
+     */
+    synchronized void recoverOnStart() {
+        mapper.cancelAuthorized();
+        for (long request : mapper.unconfirmedRequests()) {
+            transactions.run(() -> {
+                lockRequest(request);
+                mapper.unconfirm(request);
+                mapper.pause(request, "WORKER_UNCONFIRMED");
+            });
+            log.warn("Local Worker run of request {} could not be confirmed ended; the request waits for a person",
+                    request);
+        }
+    }
+
+    /** True while this backend holds an exchange of the request: a resume must wait. */
+    synchronized boolean busy(long requestId) {
+        return claimed.values().stream().anyMatch(c -> c.requestId() == requestId);
+    }
+
+    /** One exchange for this Worker instance, or null when nothing can run now. */
+    synchronized Map<String, Object> claim(String instance) {
+        expireQuiet();
+        for (Claimed existing : claimed.values()) {
+            if (existing.instance().equals(instance)) {
+                // A claim reply can be lost before the Worker receives its token. Only reoffer an EDIT
+                // whose child has never been authorized to start. begin() still consumes AUTHORIZED once.
+                if (EDIT.equals(existing.kind()) && "AUTHORIZED".equals(state(existing, "CLAUDE"))
+                        && runnable(existing)) {
+                    var renewed = existing.renew(clock.instant());
+                    claimed.put(renewed.token(), renewed);
+                    return editOffer(renewed, edits.read(renewed.jobId()).inputJson()
+                            .getBytes(StandardCharsets.UTF_8));
+                }
+                return null;
+            }
+        }
+        mapper.completeEnded();
+        for (long taskId : edits.claimable()) {
+            Map<String, Object> task = openEdit(taskId, instance);
+            if (task != null) {
+                return task;
+            }
+        }
+        long after = 0;
+        for (var page = mapper.candidates(after); !page.isEmpty(); page = mapper.candidates(after)) {
+            after = page.getLast();
+            for (long requestId : page) {
+                for (int step = 0; step < 4; step++) { // SELECT runs here and the next stage may follow
+                    Map<String, Object> task;
+                    try {
+                        task = open(requestId, instance);
+                    } catch (Repeat again) {
+                        continue;
+                    }
+                    if (task != null) {
+                        return task;
+                    }
+                    break;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static final class Repeat extends RuntimeException {
+        Repeat() {
+            super(null, null, false, false);
+        }
+    }
+
+    private Map<String, Object> openEdit(long taskId, String instance) {
+        EditTasks.Task task = edits.read(taskId);
+        var row = mapper.task(task.requestId(), EDIT);
+        if (row == null || row.exhausted()) {
+            mapper.pause(task.requestId(), "WORKER_FAILED");
+            return null;
+        }
+        int epoch = mapper.claims(EDIT, task.id(), task.revision());
+        String name = task.id() + "-" + task.revision() + "-" + epoch + ".json";
+        byte[] request = task.inputJson().getBytes(StandardCharsets.UTF_8);
+        try {
+            publish(exchange.resolve(EDIT_REQUESTS).resolve(name), request);
+        } catch (IOException e) {
+            log.warn("Edit request of request {} could not be published: {}", task.requestId(), e.getMessage());
+            return null;
+        }
+        mapper.authorize(task.requestId(), row.id(), EDIT, task.id(), task.revision(), epoch, "CLAUDE", instance);
+        Instant now = clock.instant();
+        String token = HexFormat.of().formatHex(bytes(24));
+        var claim = new Claimed(token, instance, EDIT, null, task.requestId(), EDIT, task.id(), task.revision(),
+                epoch, name, now, now);
+        claimed.put(token, claim);
+        return editOffer(claim, request);
+    }
+
+    private static Map<String, Object> editOffer(Claimed claim, byte[] request) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("token", claim.token());
+        out.put("kind", EDIT);
+        out.put("requestId", claim.requestId());
+        out.put("stage", EDIT);
+        out.put("requestFile", claim.name());
+        out.put("requestSha256", LocalWorkerProtocol.sha256(request));
+        return out;
+    }
+
+    private Map<String, Object> open(long requestId, String instance) {
+        String holder = "local-worker-" + instance;
+        java.util.Optional<WorkerPorts.Session> opened;
+        try {
+            opened = sessions.open(requestId, holder);
+        } catch (WorkerInstructions.StrategyChanged unavailable) {
+            mapper.pause(requestId, "INSTRUCTIONS_UNAVAILABLE");
+            return null;
+        }
+        if (opened.isEmpty()) {
+            return null;
+        }
+        WorkerPorts.Session session = opened.get();
+        boolean keep = false;
+        try {
+            if (session.stage() == ProductionStage.SELECT) {
+                if (!selection.select(session.owner())) {
+                    return null;
+                }
+                throw new Repeat();
+            }
+            if (!FILE_STAGES.contains(session.stage())) {
+                return null;
+            }
+            var task = mapper.task(requestId, session.stage().name());
+            if (task == null || task.exhausted()) {
+                mapper.pause(requestId, "WORKER_FAILED");
+                return null;
+            }
+            Prepared prepared;
+            try {
+                prepared = flow.prepare(session);
+            } catch (WorkerInstructions.StrategyChanged unavailable) {
+                mapper.pause(requestId, "INSTRUCTIONS_UNAVAILABLE");
+                return null;
+            }
+            Outcome already = flow.adoptPublished(prepared);
+            if (already != null) {
+                log.info("Local Worker found the published result of request {} {} and applied it: {}", requestId,
+                        session.stage(), already.status());
+                return null;
+            }
+            var id = prepared.identity();
+            for (String role : List.of("CLAUDE", "CODEX")) {
+                mapper.authorize(requestId, task.id(), STAGE, id.jobId(), id.attempt(), id.epoch(), role, instance);
+            }
+            byte[] request = files.read(WorkerPorts.Kind.REQUEST, id).getBytes(StandardCharsets.UTF_8);
+            String token = HexFormat.of().formatHex(bytes(24));
+            Instant now = clock.instant();
+            claimed.put(token, new Claimed(token, instance, STAGE, prepared, requestId, session.stage().name(),
+                    id.jobId(), id.attempt(), id.epoch(), prepared.name(), now, now));
+            keep = true;
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("token", token);
+            out.put("kind", STAGE);
+            out.put("requestId", requestId);
+            out.put("stage", session.stage().name());
+            out.put("requestFile", prepared.name());
+            out.put("requestSha256", LocalWorkerProtocol.sha256(request));
+            return out;
+        } catch (IOException e) {
+            log.warn("Local Worker request {} file exchange failed: {}", requestId, e.getMessage());
+            return null;
+        } finally {
+            if (!keep) {
+                sessions.close(session);
+            }
+        }
+    }
+
+    private byte[] bytes(int length) {
+        byte[] out = new byte[length];
+        random.nextBytes(out);
+        return out;
+    }
+
+    /** The server's permission for a role to start, re-checked right before the child is created. */
+    synchronized boolean begin(String instance, String token, String role) {
+        Claimed c = owned(instance, token);
+        if (c == null || !c.roles().contains(role)) {
+            return false;
+        }
+        return transactions.execute(() -> {
+            lockRequest(c.requestId());
+            if (!runnable(c) || ("CODEX".equals(role) && !"EXITED_OK".equals(state(c, "CLAUDE")))) {
+                return false;
+            }
+            return move(c, role, "AUTHORIZED", "STARTING", null) == 1;
+        });
+    }
+
+    synchronized void ended(String instance, String token, String role, String exit) {
+        Claimed c = owned(instance, token);
+        if (c == null || !c.roles().contains(role)) {
+            return;
+        }
+        if ("UNCONFIRMED".equals(exit)) {
+            // the Worker could not prove the child ended: never run again on its own (design 4-4)
+            expire(c);
+            return;
+        }
+        String exitClass = switch (exit) {
+            case "OK", "FAILED", "TIMEOUT", "START_FAILED", "OUTPUT_LIMIT" -> exit;
+            case "CANCELLED" -> "FAILED";
+            default -> throw new IllegalArgumentException("exit");
+        };
+        boolean finishedWithFailure = transactions.execute(() -> {
+            lockRequest(c.requestId());
+            if (move(c, role, "STARTING", "EXITED", exitClass) != 1 || "OK".equals(exitClass)) {
+                return false;
+            }
+            countFailure(c);
+            return true;
+        });
+        if (finishedWithFailure) {
+            release(c);
+        }
+    }
+
+    /** The Worker says its files are published; the backend reads them itself and adopts them once. */
+    synchronized String submitted(String instance, String token) {
+        Claimed c = owned(instance, token);
+        if (c == null) {
+            return token.equals(lastAdoptedEdit.get(instance)) ? "ADOPTED" : "UNKNOWN";
+        }
+        for (String role : c.roles()) {
+            if (!"EXITED_OK".equals(state(c, role))) {
+                return "RESULT_INVALID";
+            }
+        }
+        if (!runnable(c)) {
+            mark(c, "EXITED", "SUPERSEDED");
+            release(c);
+            return "SUPERSEDED";
+        }
+        return EDIT.equals(c.kind()) ? submittedEdit(c) : submittedStage(c);
+    }
+
+    private String submittedStage(Claimed c) {
+        Outcome outcome = flow.adoptPublished(c.prepared());
+        if (outcome == null) {
+            fail(c, Failure.RESULT_INVALID);
+            return "RESULT_INVALID";
+        }
+        if (outcome.status() == Status.REJECTED) {
+            mark(c, "EXITED", "REJECTED");
+            fail(c, Failure.REJECTED);
+            return "REJECTED";
+        }
+        mark(c, "EXITED", "PUBLISHED");
+        mark(c, "PUBLISHED", "ADOPTED");
+        release(c);
+        log.info("Local Worker result of request {} {} applied: {}", c.requestId(), c.task(), outcome.status());
+        return outcome.status().name();
+    }
+
+    /** Claude's edit plan: parsed strictly, validated against the stored input, applied once. */
+    private String submittedEdit(Claimed c) {
+        EditTasks.Task task = edits.read(c.jobId());
+        EditPlan plan;
+        try {
+            Path file = exchange.resolve(EDIT_RESULTS).resolve(c.name());
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_FILE) {
+                throw new IOException("Edit plan file is missing");
+            }
+            plan = strict.readValue(Files.readAllBytes(file), EditPlan.class);
+        } catch (IOException | RuntimeException invalid) {
+            return rejectEdit(c, task, "UNREADABLE_PLAN");
+        }
+        List<String> errors = EditPlanValidator.validate(EditTasks.input(task, json), task.requestId(), task.revision(),
+                plan);
+        if (!errors.isEmpty()) {
+            return rejectEdit(c, task, String.join("; ", errors));
+        }
+        if (!edits.apply(task.id(), plan, () -> {
+            if (move(c, "CLAUDE", "EXITED", "PUBLISHED", null) != 1
+                    || move(c, "CLAUDE", "PUBLISHED", "ADOPTED", null) != 1) {
+                throw new IllegalStateException("Edit run no longer eligible for adoption");
+            }
+        })) {
+            mark(c, "EXITED", "SUPERSEDED");
+            release(c);
+            return "SUPERSEDED";
+        }
+        release(c);
+        lastAdoptedEdit.put(c.instance(), c.token());
+        log.info("Edit plan revision {} of request {} applied", task.revision(), task.requestId());
+        return "ADOPTED";
+    }
+
+    private String rejectEdit(Claimed c, EditTasks.Task task, String reason) {
+        transactions.run(() -> {
+            lockRequest(c.requestId());
+            edits.reject(task.id(), reason);
+            if (!countFailure(c)) {
+                edits.reissueLocked(c.requestId(), task.id());
+            }
+        });
+        release(c);
+        log.warn("Edit plan revision {} of request {} rejected: {}", task.revision(), task.requestId(), reason);
+        return "REJECTED";
+    }
+
+    /** Keeps a claimed exchange alive; true tells the Worker to stop its child. */
+    synchronized boolean renew(String instance, String token) {
+        Claimed c = owned(instance, token);
+        if (c == null) {
+            return true;
+        }
+        if (!runnable(c)) {
+            return true;
+        }
+        claimed.put(token, c.renew(clock.instant()));
+        return false;
+    }
+
+    /** The Worker could not use the request file or produce envelopes; nothing ran or nothing usable came back. */
+    synchronized void defer(String instance, String token, String reason) {
+        Claimed c = owned(instance, token);
+        if (c == null) {
+            return;
+        }
+        if (c.roles().stream().anyMatch(role -> "STARTING".equals(state(c, role)))) {
+            expire(c);
+            return;
+        }
+        switch (reason) {
+            case "REQUEST_FILE_MISMATCH", "REQUEST_FILE_NAME" -> {
+                mark(c, "AUTHORIZED", "CANCELLED");
+                mapper.pause(c.requestId(), "WORKER_FILE_MISMATCH");
+                release(c);
+            }
+            case "REQUEST_FILE_MISSING" -> {
+                mark(c, "AUTHORIZED", "CANCELLED");
+                release(c);
+            }
+            case "RESULT_INVALID" -> {
+                if (EDIT.equals(c.kind())) {
+                    rejectEdit(c, edits.read(c.jobId()), "RESULT_INVALID");
+                } else {
+                    fail(c, Failure.RESULT_INVALID);
+                }
+            }
+            default -> throw new IllegalArgumentException("reason");
+        }
+    }
+
+    /** A Worker that stopped renewing loses its exchange; runs it may have started are not confirmed ended. */
+    synchronized void expireQuiet() {
+        Instant limit = clock.instant().minus(quiet);
+        for (Claimed c : List.copyOf(claimed.values())) {
+            if (!c.renewed().isAfter(limit)) {
+                expire(c);
+            }
+        }
+    }
+
+    /** Every exchange of an earlier Worker instance ends when a new instance starts. */
+    synchronized void forgetInstance(String instance) {
+        lastAdoptedEdit.remove(instance);
+        for (Claimed c : List.copyOf(claimed.values())) {
+            if (!c.instance().equals(instance)) {
+                expire(c);
+            }
+        }
+    }
+
+    private void expire(Claimed c) {
+        boolean started = transactions.execute(() -> {
+            lockRequest(c.requestId());
+            mark(c, "AUTHORIZED", "CANCELLED");
+            boolean uncertain = false;
+            for (String role : c.roles()) {
+                uncertain |= move(c, role, "STARTING", "UNCONFIRMED", null) > 0;
+            }
+            if (EDIT.equals(c.kind()) && runnable(c) && "EXITED_OK".equals(state(c, "CLAUDE"))) {
+                // A child ran and exited, but its result was not confirmed adopted.
+                // Retain the evidence and require a person before another execution.
+                uncertain = true;
+            }
+            if (uncertain) {
+                mapper.pause(c.requestId(), "WORKER_UNCONFIRMED");
+            }
+            return uncertain;
+        });
+        release(c);
+        log.warn("Local Worker exchange of request {} {} expired{}", c.requestId(), c.task(),
+                started ? "; execution or result adoption could not be confirmed" : "");
+    }
+
+    private Claimed owned(String instance, String token) {
+        Claimed c = claimed.get(token);
+        if (c == null || !c.instance().equals(instance)) {
+            return null;
+        }
+        if (!c.renewed().plus(quiet).isAfter(clock.instant())) {
+            expire(c);
+            return null;
+        }
+        return c;
+    }
+
+    private boolean runnable(Claimed c) {
+        var grant = mapper.read(c.requestId());
+        if (grant == null || !"ACTIVE".equals(grant.state())) {
+            return false;
+        }
+        if (EDIT.equals(c.kind())) {
+            var current = edits.current(c.requestId());
+            return current != null && current.id() == c.jobId() && "ISSUED".equals(current.state())
+                    && mapper.editWaiting(c.requestId());
+        }
+        var owner = c.prepared().session().owner();
+        return mapper.leaseHeld(owner.requestId(), owner.leaseOwner(), owner.leaseEpoch()) == 1;
+    }
+
+    /**
+     * A confirmed failure counts once; past the frozen limit and the runs a person allowed, the request waits for a
+     * person. @return true when the request was paused
+     */
+    private boolean fail(Claimed c, Failure failure) {
+        boolean paused = transactions.execute(() -> {
+            lockRequest(c.requestId());
+            return countFailure(c);
+        });
+        release(c);
+        log.warn("Local Worker exchange of request {} {} failed: {}", c.requestId(), c.task(), failure);
+        return paused;
+    }
+
+    private void lockRequest(long requestId) {
+        control.shared();
+        mapper.lockRequest(requestId);
+        mapper.lock(requestId);
+    }
+
+    private boolean countFailure(Claimed c) {
+        mark(c, "AUTHORIZED", "CANCELLED");
+        mark(c, "EXITED", "REJECTED");
+        boolean paused = false;
+        var task = mapper.task(c.requestId(), c.task());
+        if (task != null && mapper.countFailure(task.id(), task.version()) == 1
+                && task.failureNo() + 1 > task.failureLimit() + task.approvedRetries()) {
+            paused = mapper.pause(c.requestId(), "WORKER_FAILED") == 1;
+        }
+        return paused;
+    }
+
+    private int move(Claimed c, String role, String from, String to, String exit) {
+        return mapper.move(c.kind(), c.jobId(), c.attempt(), c.epoch(), role, from, to, exit);
+    }
+
+    private String state(Claimed c, String role) {
+        return mapper.runState(c.kind(), c.jobId(), c.attempt(), c.epoch(), role);
+    }
+
+    private void mark(Claimed c, String from, String to) {
+        for (String role : c.roles()) {
+            move(c, role, from, to, null);
+        }
+    }
+
+    private void release(Claimed c) {
+        if (claimed.remove(c.token()) != null && STAGE.equals(c.kind())) {
+            sessions.close(c.prepared().session());
+        }
+    }
+
+    synchronized int open() {
+        return claimed.size();
+    }
+
+    /** Ends every exchange this backend holds, as on shutdown. */
+    synchronized void closeAll() {
+        for (Claimed c : List.copyOf(claimed.values())) {
+            expire(c);
+        }
+    }
+
+    /** Atomic no-replace publication of a server file; the same bytes may be published again. */
+    static void publish(Path target, byte[] bytes) throws IOException {
+        Files.createDirectories(target.getParent());
+        Path stage = Files.createTempFile(target.getParent(), ".edit-", ".tmp");
+        try {
+            try (FileChannel file = FileChannel.open(stage, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+                ByteBuffer buffer = ByteBuffer.wrap(bytes);
+                while (buffer.hasRemaining()) {
+                    file.write(buffer);
+                }
+                file.force(true);
+            }
+            try {
+                Files.createLink(target, stage);
+            } catch (FileAlreadyExistsException e) {
+                if (!Arrays.equals(bytes, Files.readAllBytes(target))) {
+                    throw new IOException("Conflicting edit request", e);
+                }
+            }
+        } finally {
+            Files.deleteIfExists(stage);
+        }
+    }
+}

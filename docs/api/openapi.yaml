@@ -1450,6 +1450,53 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/production-requests/{id}/automation:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    get:
+      operationId: getProductionAutomation
+      summary: Read the local Worker's automatic progress of the request
+      tags: [Production]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Automation state, counters, recent runs and whether a resume is possible
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductionAutomation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/production-requests/{id}/automation/resume:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    post:
+      operationId: resumeProductionAutomation
+      summary: Resume a paused automation; a task past its limit gets one more run, counters never go down
+      tags: [Production]
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, confirmEnded]
+              properties:
+                version: { type: integer, minimum: 0 }
+                confirmEnded: { type: boolean }
+      responses:
+        '200':
+          description: Automation after the resume
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductionAutomation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/production-requests/{id}/hold:
     parameters:
       - $ref: '#/components/parameters/ProductionRequestId'
@@ -1766,6 +1813,50 @@ components:
         approvals:
           type: object
           additionalProperties: { type: string }
+
+    ProductionAutomation:
+      type: object
+      required: [state, version, workerEnabled, busy, tasks, runs, resumable, confirmationRequired]
+      properties:
+        state: { type: string, enum: [NONE, ACTIVE, PAUSED, REVOKED, COMPLETED] }
+        reason: { type: [string, 'null'] }
+        version: { type: integer }
+        mode: { type: [string, 'null'] }
+        workerEnabled: { type: boolean }
+        busy: { type: boolean }
+        tasks:
+          type: array
+          items:
+            type: object
+            required: [task, failureNo, failureLimit, approvedRetries, exhausted]
+            properties:
+              task: { type: string, enum: [DISCOVER, RESEARCH, SCRIPT, SCENES, EDIT] }
+              failureNo: { type: integer }
+              failureLimit: { type: integer }
+              approvedRetries: { type: integer }
+              exhausted: { type: boolean }
+        runs:
+          type: array
+          items:
+            type: object
+            required: [kind, jobId, attempt, role, state]
+            properties:
+              kind: { type: string, enum: [STAGE, EDIT] }
+              jobId: { type: integer, format: int64 }
+              attempt: { type: integer }
+              role: { type: string, enum: [CLAUDE, CODEX] }
+              state: { type: string }
+              exitClass: { type: [string, 'null'] }
+              updatedAt: { type: [string, 'null'], format: date-time }
+        edit:
+          type: [object, 'null']
+          required: [revision, state]
+          properties:
+            revision: { type: integer }
+            state: { type: string, enum: [ISSUED, APPLIED, REJECTED, SUPERSEDED] }
+        resumable: { type: boolean }
+        blockedReason: { type: [string, 'null'] }
+        confirmationRequired: { type: boolean }
 
     MediaCuePositions:
       type: object

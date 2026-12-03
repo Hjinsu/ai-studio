@@ -890,6 +890,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/production-requests/{id}/automation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Read the local Worker's automatic progress of the request */
+        get: operations["getProductionAutomation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/production-requests/{id}/automation/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume a paused automation; a task past its limit gets one more run, counters never go down */
+        post: operations["resumeProductionAutomation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/production-requests/{id}/hold": {
         parameters: {
             query?: never;
@@ -1009,6 +1047,44 @@ export interface components {
             approvals: {
                 [key: string]: string;
             };
+        };
+        ProductionAutomation: {
+            /** @enum {string} */
+            state: "NONE" | "ACTIVE" | "PAUSED" | "REVOKED" | "COMPLETED";
+            reason?: string | null;
+            version: number;
+            mode?: string | null;
+            workerEnabled: boolean;
+            busy: boolean;
+            tasks: {
+                /** @enum {string} */
+                task: "DISCOVER" | "RESEARCH" | "SCRIPT" | "SCENES" | "EDIT";
+                failureNo: number;
+                failureLimit: number;
+                approvedRetries: number;
+                exhausted: boolean;
+            }[];
+            runs: {
+                /** @enum {string} */
+                kind: "STAGE" | "EDIT";
+                /** Format: int64 */
+                jobId: number;
+                attempt: number;
+                /** @enum {string} */
+                role: "CLAUDE" | "CODEX";
+                state: string;
+                exitClass?: string | null;
+                /** Format: date-time */
+                updatedAt?: string | null;
+            }[];
+            edit?: {
+                revision: number;
+                /** @enum {string} */
+                state: "ISSUED" | "APPLIED" | "REJECTED" | "SUPERSEDED";
+            } | null;
+            resumable: boolean;
+            blockedReason?: string | null;
+            confirmationRequired: boolean;
         };
         MediaCuePositions: {
             [key: string]: number;
@@ -3717,6 +3793,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MediaMotionReview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getProductionAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Automation state, counters, recent runs and whether a resume is possible */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionAutomation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    resumeProductionAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                    confirmEnded: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Automation after the resume */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionAutomation"];
                 };
             };
             400: components["responses"]["BadRequest"];

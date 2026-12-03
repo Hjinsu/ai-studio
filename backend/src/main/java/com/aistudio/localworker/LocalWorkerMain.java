@@ -1,0 +1,341 @@
+package com.aistudio.localworker;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import com.aistudio.content.command.CanonicalJson;
+import com.aistudio.production.contract.ProductionStage;
+import com.aistudio.production.contract.WorkerExchange;
+import com.aistudio.production.worker.WorkerEnvelopes;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The local Worker process (V2-05C design 4-2): started by the backend with a one-time secret on its standard input,
+ * it holds no data source, Flyway, provider bean or key. It asks the backend for one job at a time, runs the Claude
+ * and Codex roles as CLI children selected by the server session, publishes their envelopes into the exchange folder and
+ * tells the backend, which reads the files itself and adopts them under its own rules. When standard input closes
+ * (the backend ended) it stops its children and exits.
+ *
+ * <p>Arguments: {@code --port}, {@code --exchange-root}, {@code --java}, {@code --classpath-file} (a Java argument
+ * file with the class path), {@code --launcher plain|boot}, optional
+ * {@code --poll-ms} (5000), {@code --cli-timeout-ms} (120000), {@code --fake-verdict}, {@code --fake-fault}.
+ */
+public final class LocalWorkerMain {
+    private final JsonMapper json = JsonMapper.builder().build();
+    private final LocalWorkerClient client;
+    private final Path exchange;
+    @FunctionalInterface
+    interface RoleRunner {
+        CliRunner.Result run(String role, Map<String, ?> job, java.util.function.BooleanSupplier cancelled)
+                throws InterruptedException;
+    }
+
+    private final RoleRunner roles;
+    private final long pollMillis;
+    private final AtomicBoolean stopping = new AtomicBoolean();
+
+    LocalWorkerMain(LocalWorkerClient client, Path exchange, RoleRunner roles, long pollMillis) {
+        this.client = client;
+        this.exchange = exchange;
+        this.roles = roles;
+        this.pollMillis = pollMillis;
+    }
+
+    public static void main(String[] args) throws Exception {
+        Map<String, String> options = options(args);
+        var reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.US_ASCII));
+        String line = reader.readLine();
+        if (line == null || line.isBlank()) {
+            System.err.println("LOCAL_WORKER_NO_SECRET");
+            System.exit(2);
+        }
+        byte[] secret = Base64.getDecoder().decode(line.trim());
+        String instance = UUID.randomUUID().toString();
+        var client = new LocalWorkerClient(JsonMapper.builder().build(), Integer.parseInt(options.get("port")),
+                LocalWorkerProtocol.sessionKey(secret, instance), instance);
+        Arrays.fill(secret, (byte) 0);
+        String authorizedMode = client.call("session", Map.of()).path("roleMode").asString();
+        String requestedMode = options.getOrDefault("role-mode", "FAKE");
+        var runner = new CliRunner(Long.parseLong(options.getOrDefault("cli-timeout-ms", "120000")));
+        var worker = new LocalWorkerMain(client, Path.of(options.get("exchange-root")).toRealPath(),
+                roleRunner(requestedMode, authorizedMode, options, runner),
+                Long.parseLong(options.getOrDefault("poll-ms", "5000")));
+        Thread watch = new Thread(() -> {
+            try {
+                while (reader.read() != -1) {
+                    // the backend keeps the pipe open while it runs
+                }
+            } catch (IOException ignored) {
+                // closed
+            }
+            worker.stopping.set(true);
+        }, "local-worker-parent");
+        watch.setDaemon(true);
+        watch.start();
+        System.out.println("LOCAL_WORKER_READY " + instance);
+        worker.loop();
+        System.exit(0);
+    }
+
+    static RoleRunner roleRunner(String requestedMode, String authorizedMode, Map<String, String> options,
+            CliRunner runner) {
+        if (!requestedMode.equals(authorizedMode)) {
+            throw new IllegalStateException("Worker role mode was not authorized by the server");
+        }
+        var codec = JsonMapper.builder().build();
+        if ("REAL".equals(requestedMode) && CliRunner.WINDOWS) {
+            return new SubscriptionCli(codec, cliPin(options, "claude"), cliPin(options, "codex"),
+                    cliPin(options, "codex-node"), runner::run);
+        }
+        if (!"FAKE".equals(requestedMode)) {
+            throw new IllegalStateException("Unsupported Worker role mode");
+        }
+        List<String> cli = new ArrayList<>("boot".equals(options.get("launcher"))
+                ? List.of(options.get("java"), "-Dloader.main=" + FakeCli.class.getName(),
+                        "@" + options.get("classpath-file"), "org.springframework.boot.loader.launch.PropertiesLauncher")
+                : List.of(options.get("java"), "@" + options.get("classpath-file"), FakeCli.class.getName()));
+        cli.addAll(List.of("--verdict", options.getOrDefault("fake-verdict", "PASS"),
+                "--fault", options.getOrDefault("fake-fault", "none")));
+        return (role, job, cancelled) -> runner.run(cli, codec.writeValueAsBytes(job), cancelled);
+    }
+
+    private static SubscriptionCli.Pin cliPin(Map<String, String> options, String name) {
+        return new SubscriptionCli.Pin(Path.of(options.getOrDefault(name + "-path", "")),
+                options.get(name + "-sha256"));
+    }
+
+    void loop() throws InterruptedException {
+        while (!stopping.get()) {
+            boolean worked;
+            try {
+                worked = once();
+            } catch (IOException e) {
+                System.err.println("LOCAL_WORKER_CALL_FAILED " + e.getMessage());
+                worked = false;
+            }
+            if (!worked) {
+                for (long waited = 0; waited < pollMillis && !stopping.get(); waited += 100) {
+                    Thread.sleep(100);
+                }
+            }
+        }
+    }
+
+    /** One claimed job, or false when there was none. */
+    boolean once() throws IOException, InterruptedException {
+        JsonNode task = client.call("claim", Map.of()).path("task");
+        if (task.isNull() || task.isMissingNode()) {
+            return false;
+        }
+        String token = task.path("token").asString();
+        String name = task.path("requestFile").asString();
+        if ("EDIT".equals(task.path("kind").asString(""))) {
+            return edit(task, token, name);
+        }
+        if (!name.matches("[0-9]+-[0-9]+-[0-9]+\\.json")) {
+            client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_NAME"));
+            return true;
+        }
+        byte[] requestBytes;
+        try {
+            requestBytes = read(exchange.resolve("requestScript").resolve(name));
+        } catch (IOException e) {
+            client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_MISSING"));
+            return true;
+        }
+        if (!LocalWorkerProtocol.sha256(requestBytes).equals(task.path("requestSha256").asString())) {
+            client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_MISMATCH"));
+            return true;
+        }
+        String requestText = new String(requestBytes, StandardCharsets.UTF_8);
+        var cancelled = new AtomicBoolean();
+        ScheduledExecutorService renewals = Executors.newSingleThreadScheduledExecutor();
+        renewals.scheduleAtFixedRate(() -> {
+            try {
+                if (client.call("renew", Map.of("token", token)).path("cancelled").asBoolean(false)) {
+                    cancelled.set(true);
+                }
+            } catch (Exception e) {
+                cancelled.set(true); // no confirmed lease: stop rather than run on
+            }
+        }, 5, 5, TimeUnit.SECONDS);
+        try {
+            String draft = role(token, "CLAUDE", Map.of("role", "CLAUDE", "request", requestText), cancelled);
+            if (draft == null) {
+                return true;
+            }
+            String review = role(token, "CODEX", Map.of("role", "CODEX", "request", requestText, "draft", draft),
+                    cancelled);
+            if (review == null) {
+                return true;
+            }
+            WorkerExchange.Identity identity = identity(json.readTree(requestText).path("identity"));
+            String draftEnvelope;
+            String reviewEnvelope;
+            try {
+                draftEnvelope = WorkerEnvelopes.writeDraft(identity, draft, json);
+                reviewEnvelope = WorkerEnvelopes.writeReview(identity, CanonicalJson.sha256Hex(draft), review, json);
+            } catch (RuntimeException invalid) {
+                client.call("defer", Map.of("token", token, "reason", "RESULT_INVALID"));
+                return true;
+            }
+            publish(exchange.resolve("draftScript").resolve(name), draftEnvelope);
+            publish(exchange.resolve("resultScript").resolve(name), reviewEnvelope);
+            client.call("submitted", Map.of("token", token));
+            return true;
+        } finally {
+            renewals.shutdownNow();
+        }
+    }
+
+    /**
+     * An edit task (design 7-4): Claude alone writes the edit plan for the request file; the backend reads the plan
+     * file itself, validates it and applies it.
+     */
+    private boolean edit(JsonNode task, String token, String name) throws IOException, InterruptedException {
+        if (!name.matches("[0-9]+-[0-9]+-[0-9]+\\.json")) {
+            client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_NAME"));
+            return true;
+        }
+        int revision = Integer.parseInt(name.split("-")[1]);
+        byte[] requestBytes;
+        try {
+            requestBytes = read(exchange.resolve("editRequest").resolve(name));
+        } catch (IOException e) {
+            client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_MISSING"));
+            return true;
+        }
+        String sha = LocalWorkerProtocol.sha256(requestBytes);
+        if (!sha.equals(task.path("requestSha256").asString())) {
+            client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_MISMATCH"));
+            return true;
+        }
+        var cancelled = new AtomicBoolean();
+        ScheduledExecutorService renewals = Executors.newSingleThreadScheduledExecutor();
+        renewals.scheduleAtFixedRate(() -> {
+            try {
+                if (client.call("renew", Map.of("token", token)).path("cancelled").asBoolean(false)) {
+                    cancelled.set(true);
+                }
+            } catch (Exception e) {
+                cancelled.set(true);
+            }
+        }, 5, 5, TimeUnit.SECONDS);
+        try {
+            Map<String, Object> job = new java.util.LinkedHashMap<>();
+            job.put("role", "CLAUDE");
+            job.put("kind", "EDIT");
+            job.put("request", new String(requestBytes, StandardCharsets.UTF_8));
+            job.put("inputSha256", sha);
+            job.put("revision", revision);
+            if (!client.call("begin", Map.of("token", token, "role", "CLAUDE")).path("allowed").asBoolean(false)) {
+                return true;
+            }
+            CliRunner.Result result = roles.run("CLAUDE", job, cancelled::get);
+            client.call("ended", Map.of("token", token, "role", "CLAUDE", "exit", result.exit().name(), "pid",
+                    result.pid()));
+            if (result.exit() != CliRunner.Exit.OK) {
+                return true;
+            }
+            publish(exchange.resolve("editResult").resolve(name), result.output());
+            var submission = Map.of("token", token);
+            try {
+                client.call("submitted", submission);
+            } catch (java.net.http.HttpTimeoutException unavailable) {
+                // Reannounce the same immutable result with a fresh signed sequence. Never run the child again here.
+                client.call("submitted", submission);
+            }
+            return true;
+        } finally {
+            renewals.shutdownNow();
+        }
+    }
+
+    /** Runs one role after the backend allows it; null when the role did not end with a usable output. */
+    private String role(String token, String role, Map<String, String> job, AtomicBoolean cancelled)
+            throws IOException, InterruptedException {
+        if (!client.call("begin", Map.of("token", token, "role", role)).path("allowed").asBoolean(false)) {
+            return null;
+        }
+        CliRunner.Result result = roles.run(role, job, cancelled::get);
+        client.call("ended", Map.of("token", token, "role", role, "exit", result.exit().name(), "pid", result.pid()));
+        return result.exit() == CliRunner.Exit.OK ? result.output() : null;
+    }
+
+    private static WorkerExchange.Identity identity(JsonNode id) {
+        return new WorkerExchange.Identity(id.path("schemaVersion").asInt(), id.path("jobId").asLong(),
+                id.path("requestId").asLong(), id.path("stepId").asLong(),
+                ProductionStage.valueOf(id.path("stage").asString()), id.path("attempt").asInt(),
+                id.path("epoch").asLong(), id.path("inputSha256").asString(),
+                id.path("selectionSha256").isNull() ? null : id.path("selectionSha256").asString());
+    }
+
+    private static byte[] read(Path file) throws IOException {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > CliRunner.MAX_OUTPUT) {
+            throw new IOException("Unusable request file");
+        }
+        return Files.readAllBytes(file);
+    }
+
+    /** Atomic no-replace publication; the same bytes may be published again, other bytes never replace a file. */
+    static void publish(Path target, String text) throws IOException {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        Files.createDirectories(target.getParent());
+        Path stage = Files.createTempFile(target.getParent(), ".worker-", ".tmp");
+        try {
+            try (FileChannel file = FileChannel.open(stage, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+                ByteBuffer buffer = ByteBuffer.wrap(bytes);
+                while (buffer.hasRemaining()) {
+                    file.write(buffer);
+                }
+                file.force(true);
+            }
+            try {
+                Files.createLink(target, stage);
+            } catch (FileAlreadyExistsException e) {
+                if (!Arrays.equals(bytes, Files.readAllBytes(target))) {
+                    throw new IOException("Conflicting envelope", e);
+                }
+            }
+        } finally {
+            Files.deleteIfExists(stage);
+        }
+    }
+
+    static Map<String, String> options(String[] args) {
+        var map = new java.util.HashMap<String, String>();
+        for (int i = 0; i + 1 < args.length; i += 2) {
+            if (!args[i].startsWith("--")) {
+                throw new IllegalArgumentException(args[i]);
+            }
+            map.put(args[i].substring(2), args[i + 1]);
+        }
+        for (String required : List.of("port", "exchange-root", "java", "classpath-file")) {
+            if (!map.containsKey(required)) {
+                throw new IllegalArgumentException("--" + required);
+            }
+        }
+        return map;
+    }
+}

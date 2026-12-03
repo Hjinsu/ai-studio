@@ -53,6 +53,13 @@ export const approveMotionReview = (id: string, body: MotionApproval) =>
 export type ProductionHold = Schemas['ProductionHold']
 type HoldDecision = operations['decideProductionHold']['requestBody']['content']['application/json']
 export const holdKey = (id: string) => ['production-request', id, 'hold'] as const
+export type ProductionAutomation = Schemas['ProductionAutomation']
+type AutomationResume = operations['resumeProductionAutomation']['requestBody']['content']['application/json']
+export const automationKey = (id: string) => ['production-request', id, 'automation'] as const
+export const getProductionAutomation = (id: string) =>
+  request<ProductionAutomation>('GET', `${PATH}/${id}/automation`)
+export const resumeProductionAutomation = (id: string, body: AutomationResume) =>
+  request<ProductionAutomation>('POST', `${PATH}/${id}/automation/resume`, { body })
 export const getProductionHold = (id: string) => request<ProductionHold>('GET', `${PATH}/${id}/hold`)
 /** 화면에 보인 대상(code·subjectSha256)을 함께 보낸다. 대상이 바뀌었으면 서버가 409로 거부한다. */
 export const decideProductionHold = (id: string, body: HoldDecision) =>
