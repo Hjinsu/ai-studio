@@ -748,6 +748,8 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
                         supplier.retrieve(job, recovery.charge(), recovery.cancelled()));
             };
         } catch (RuntimeException e) {
+            // The queue identity stays attached for another read. No charge is known until retrieval yields proof.
+            quarantine(operation);
             return replay;
         }
     }

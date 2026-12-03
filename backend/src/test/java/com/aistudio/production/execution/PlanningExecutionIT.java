@@ -1463,9 +1463,11 @@ class PlanningExecutionIT {
                 new ProductionMediaSupplier.Accepted(job), new ProductionMediaSupplier.Unknown());
         org.mockito.Mockito.when(supplier.poll(job)).thenReturn(new ProductionMediaSupplier.Observation(
                 ProductionMediaSupplier.JobState.SUCCEEDED, null));
-        org.mockito.Mockito.when(supplier.retrieve(org.mockito.ArgumentMatchers.eq(job), any(), anyBoolean())).thenReturn(new MediaEffectPort.ProviderResult(
+        var fixtureResult = new MediaEffectPort.ProviderResult(
                 new MediaEffectPort.ExecutionProof("fixture-request", "fixture-result", BigDecimal.ONE, "KRW",
-                        "isolated receipt"), Ports.payloads(ProductionStage.IMAGE)));
+                        "isolated receipt"), Ports.payloads(ProductionStage.IMAGE));
+        org.mockito.Mockito.when(supplier.retrieve(org.mockito.ArgumentMatchers.eq(job), any(), anyBoolean()))
+                .thenReturn(fixtureResult);
         var quote = new ProductionMediaSupplier.Quote("fixture-image", "approved-fixture", "KRW",
                 BigDecimal.ONE, java.time.Instant.now().plusSeconds(120));
         var item = new MediaEffectPort.Item(owner, first);
@@ -1493,6 +1495,16 @@ class PlanningExecutionIT {
             }
             return;
         }
+        org.mockito.Mockito.doThrow(new IllegalStateException("fixture billing event not visible yet"))
+                .when(supplier).retrieve(org.mockito.ArgumentMatchers.eq(job), any(), anyBoolean());
+        assertThat(realEffects.recoverReal(item, supplier).disposition())
+                .isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
+        assertThat(jdbc.queryForObject("""
+                SELECT o.status FROM provider_operation o JOIN production_media_item i ON i.operation_id = o.id
+                WHERE i.id = ?
+                """, String.class, first)).isEqualTo("UNKNOWN");
+        org.mockito.Mockito.doReturn(fixtureResult).when(supplier)
+                .retrieve(org.mockito.ArgumentMatchers.eq(job), any(), anyBoolean());
         var result = realEffects.recoverReal(item, supplier);
         assertThat(result.disposition()).isEqualTo(ProductionCostPort.Disposition.RECEIPT);
         assertThat(result.receipt().outcome()).isEqualTo(ProductionCostPort.Outcome.RESULT_ADOPTED);
@@ -1513,7 +1525,7 @@ class PlanningExecutionIT {
         assertThat(realEffects.recoverReal(unknownItem, supplier).disposition())
                 .isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
         verify(supplier, times(2)).submit(any(), any());
-        verify(supplier, times(1)).poll(job);
+        verify(supplier, times(2)).poll(job);
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM provider_operation
                 WHERE production_request_id = ? AND status = 'UNKNOWN'
