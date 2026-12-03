@@ -1520,6 +1520,12 @@ class PlanningExecutionIT {
         long unknown = jdbc.queryForObject("""
                 SELECT id FROM provider_operation WHERE production_request_id = ? AND status = 'UNKNOWN'
                 """, Long.class, request);
+        var textOnly = new ProductionCostPort.Evidence(ProductionCostPort.Outcome.NOT_EXECUTED, null, "KRW",
+                BigDecimal.ZERO, null, null, "Operator note without provider evidence");
+        assertThatThrownBy(() -> cost.reconcile(unknown, "operator-note", textOnly))
+                .isInstanceOf(com.aistudio.shared.api.ApiException.class);
+        assertThat(jdbc.queryForObject("SELECT status FROM provider_operation WHERE id = ?", String.class, unknown))
+                .isEqualTo("UNKNOWN");
         var recoveredJob = new ProductionMediaSupplier.JobId("fixture-account", "confirmed-" + unknown);
         var evidence = com.aistudio.content.command.CanonicalJson.sha256Hex("independently confirmed fixture job");
         assertThatThrownBy(() -> realEffects.attachKnownJob(unknown, recoveredJob, evidence, Actor.system()))
@@ -1645,11 +1651,9 @@ class PlanningExecutionIT {
                 var reply = new java.util.LinkedHashMap<String, Object>();
                 reply.put("status", "completed");
                 reply.put("steps", List.of(Map.of("content", List.of(audio))));
-                Long billedOutput = narrationOutputTokens.get();
-                if (billedOutput != null) {
-                    reply.put("usage", Map.of("total_input_tokens", 100, "total_output_tokens", billedOutput,
-                            "total_thought_tokens", 0));
-                }
+                long billedOutput = java.util.Objects.requireNonNullElse(narrationOutputTokens.get(), 1000L);
+                reply.put("usage", Map.of("total_input_tokens", 100, "total_output_tokens", billedOutput,
+                        "total_thought_tokens", 0));
                 return new ProviderHttp.Reply(200, "application/json", json.writeValueAsBytes(reply));
             };
             return new MediaSuppliers(List.of(sku, image), transport, () -> "x".repeat(24),

@@ -243,13 +243,15 @@ class SupplierContractTest {
     }
 
     @Test
-    void ttsHttpErrorSettlesAtTheReservedMaximum() {
-        var http = new ScriptedHttp().reply(500, "{\"error\":{\"code\":500}}");
-        var supplier = gemini(tts(true, true), http, GEMINI_KEY);
-        var quote = supplier.quote();
-        var result = ((Completed) supplier.submit(permit(quote, narration()), narration())).result();
-        assertThat(result.payloads()).isEmpty();
-        assertThat(result.proof().amount()).isEqualByComparingTo(quote.maximumAmount());
+    void ttsWithoutSufficientExecutionAndUsageEvidenceStaysUnknown() {
+        for (var http : List.of(new ScriptedHttp().reply(500, "{\"error\":{\"code\":500}}"),
+                new ScriptedHttp().reply(200, "{"),
+                new ScriptedHttp().reply(200, "{\"status\":\"completed\"}"),
+                new ScriptedHttp().reply(200, interaction("unexpected", "", 100, 244)))) {
+            var supplier = gemini(tts(true, true), http, GEMINI_KEY);
+            assertThat(supplier.submit(permit(supplier.quote(), narration()), narration())).isInstanceOf(Unknown.class);
+            assertThat(http.calls).hasSize(1);
+        }
     }
 
     @Test
@@ -350,12 +352,22 @@ class SupplierContractTest {
     }
 
     @Test
-    void falRejectionIsSettledAtTheReservedMaximum() {
+    void falRejectionWithoutExecutionAndBillingEvidenceStaysUnknown() {
         var http = new ScriptedHttp().reply(422, "{\"detail\":\"invalid\"}");
         var supplier = new FalQueueSupplier(flux(), image(720, 1280), http, () -> FAL_KEY, JSON, CLOCK, null);
-        var result = ((Completed) supplier.submit(permit(supplier.quote(), image(720, 1280)), image(720, 1280))).result();
-        assertThat(result.payloads()).isEmpty();
-        assertThat(result.proof().amount()).isEqualByComparingTo("0.003");
+        String input = image(720, 1280);
+        assertThat(supplier.submit(permit(supplier.quote(), input), input)).isInstanceOf(Unknown.class);
+        assertThat(http.calls).hasSize(1);
+    }
+
+    @Test
+    void aKnownFalJobWithTerminalErrorProvidesNoSettlement() {
+        var http = new ScriptedHttp().reply(200, "{\"status\":\"COMPLETED\",\"error\":\"boom\"}");
+        var supplier = new FalQueueSupplier(flux(), image(720, 1280), http, () -> FAL_KEY, JSON, CLOCK, null);
+        var charge = ProductionMediaSupplier.RecoveryCharge.fromQuote(supplier.quote());
+        assertThatThrownBy(() -> supplier.retrieve(new JobId("fal", JOB), charge, false))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(http.calls).singleElement().satisfies(call -> assertThat(call.method()).isEqualTo("GET"));
     }
 
     @Test

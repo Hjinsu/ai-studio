@@ -111,10 +111,8 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
             return new Unknown();
         }
         if (reply.status() < 200 || reply.status() > 299) {
-            // Rejections such as 422 may still be billed (spike note); settle at the reserved maximum.
-            return new Completed(new ProviderResult(new ExecutionProof("fal-op-" + permit.operationId(),
-                    "rejected-" + permit.operationId(), permit.quote().maximumAmount(), sku.currency(),
-                    "submit http " + reply.status() + "; settled at reserved maximum"), List.of()));
+            // HTTP rejection does not establish execution, non-execution, or a charge.
+            return new Unknown();
         }
         JsonNode root;
         try {
@@ -204,7 +202,7 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         }
         String requestId = "fal-" + id;
         if (status.hasNonNull("error")) {
-            return failed(requestId, maximum, currency, "job error " + status.path("error_type").asString("unknown"));
+            throw new IllegalStateException("fal terminal error does not establish execution and billing");
         }
         // The bill is the fixed approved unit count of the frozen input (MP rounded up, requested seconds).
         String evidence = (http instanceof FakeProviderHttp ? "FAKE transport; " : "")

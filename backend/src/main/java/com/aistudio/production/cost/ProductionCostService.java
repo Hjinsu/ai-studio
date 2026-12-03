@@ -464,7 +464,8 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
             if (mediaItemId != null) {
                 var frozen = media.lock(requestId, operation.productionStepId(), mediaItemId);
                 if (evidence == null || evidence.outcome() == Outcome.RESULT_ADOPTED
-                        || frozen.executionProofSha256() != null) {
+                        || frozen.executionProofSha256() != null
+                        || (operation.dispatched() && operation.evidenceHash() == null)) {
                     throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "Use the media recovery path.");
                 }
             }
