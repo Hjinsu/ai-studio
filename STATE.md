@@ -15,6 +15,31 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL 1단계 · IMPLEMENTED(fake) · 독립 리뷰 전 (2026-12-03 KST)
+
+- **기준**: 브랜치 `feat/v2-05c-local-worker`(기준 `4ed431e` = V2-05B 승인 기록). 설계 `c1501b0`, Codex 3차 `e62bd17`(APPROVED WITH CONDITIONS). 사용자 착수 승인 2026-12-03.
+- **로컬 Worker 자동 진행(설계 §3-3, §4-2~4-4)**
+  - 제작 시작에서 fake 공급자 `v2-media-3` 요청을 만들면 같은 트랜잭션에서 FAKE grant와 논리 작업(DISCOVER·RESEARCH·SCRIPT·SCENES, 장애 상한 동결)이 생긴다.
+  - 백엔드가 Worker를 별도 프로세스로 시작한다(`LocalWorkerMain`, 데이터소스·키 없음, 허용 목록 환경). 1회용 비밀은 표준 입력으로만 전달한다.
+  - 인증 루프백 API(`127.0.0.1` 임의 포트, 서명·순번·시각·Host·Origin 검사): `claim`·`begin`·`ended`·`submitted`·`renew`·`defer`.
+  - Worker가 fake Claude(작성)·Codex(검수) CLI를 자식으로 실행하고 봉투를 공개한다. 백엔드가 파일을 직접 읽어 기존 교환 규칙으로 한 번만 채택한다. SELECT는 서버가 한다. TTS 이후는 기존 앱 실행기다.
+  - 실패: 확인된 실패는 한 번만 세고, 상한(기본 0)을 넘으면 `PAUSED:WORKER_FAILED`. 종료를 확인하지 못한 실행은 `PAUSED:WORKER_UNCONFIRMED`로 두고 자동 재실행하지 않는다. 백엔드 재시작 시 `AUTHORIZED`는 취소, `STARTING`은 미확인 처리한다.
+  - V22: `request_automation_grant`, `worker_task`, `worker_run`. 운영 권한 템플릿 추가. 운영·기존 DB 미적용.
+  - 실제 구독 CLI·유료 호출 경로 없음(`mode`는 `FAKE`만, 그 외 값이면 기동 거부). 기본 OFF.
+- **`edit-plan-1`(설계 §7-5)**: 계약(`EditPlan`), 고정 입력(`EditInput`), 서버 시간 계산(`EditTimeline`), 검증(`EditPlanValidator`). 설계의 12개 사례와 금지 규칙을 테스트한다. **렌더 연결은 아직 없다.**
+- **기타**: `UserWorkerFlow`를 발행(`prepare`)과 채택(`adoptPublished`)으로 나눴다(`worker run` 동작 동일). fake 답안 로직을 제품 쪽 `FakeWorkerAuthor`로 옮기고 `E2eWorkerAuthorTool`이 이를 쓴다. `DiscoveryFixtures`를 main으로 옮겼다(같은 패키지). 미디어 보류 사유를 로그에 남긴다.
+- **테스트**(격리 MariaDB 11.8 loopback 3349, JDK 21, FFmpeg 9.1)
+  - `LocalWorkerE2eIT` 1/1: 실제 Worker 프로세스로 DISCOVER→SCENES가 각 1회 시도로 채택된다(실행 8건 `ADOPTED:OK`). 이어 앱 실행기로 MP4까지 간다. H.264 1080×1920 30fps, AAC 48kHz 2ch, 38.77초, 디코딩 오류 0, 다운로드 해시=저장 해시, grant `COMPLETED`.
+  - `LocalWorkerFailureIT` 1/1: 실패 1회 → `PAUSED:WORKER_FAILED`, 재실행 0, 유료 operation 0.
+  - `LocalWorkerServerTest` 5/5(서명·재생·순번·시각·인스턴스·Origin·Host·두 번째 세션 거부), `CliRunnerTest` 3/3(환경 허용 목록, 실패·시간 초과·취소·시작 실패, 출력 상한), `EditTimelineTest` 14/14.
+  - 전체 단위 490(실패 0, skip 12), 통합 370 중 V22로 migration 개수가 바뀐 5건을 고친 뒤 재실행해 통과(FFmpeg 변수 없이 전체 실행, skip 11). 프론트 변경 없음.
+- **미완료(다음 순서)**
+  1. EditPlan 렌더 연결: `EDIT_PLAN` 교환, RENDER의 `MEDIA_EDIT_PLAN_PENDING` 대기(시도 미소비), fake Claude EditPlan, 계획 적용 믹스(충격 위치 정렬·구간 사용·게인).
+  2. MotionEvent(`motion-events-1`)·`sound-features-1`과 행동·재질 기반 Foley 매칭. 효과음은 지금도 V2-05B 규칙(확인된 움직임에만, 불확실하면 생략·검토)이다.
+  3. `PAUSED` 재개 API·화면, 요청 상세의 자동 진행 상태 표시(OpenAPI 변경, Codex 조율).
+  4. CLI 자식의 Windows Job Object 묶음, 품질 루프의 교환 번호 분리(§4-4), 운영 활성화(§2-1), 구독 확인(§3-5): 실제 L1 전 필수.
+- **다음**: Codex 독립 리뷰(`4ed431e..HEAD`), 사용자 fake 화면 확인([로컬 Worker 가이드](docs/guides/LOCAL_WORKER_GUIDE.md)).
+
 ### V2-05B-FINAL · APPROVED · DONE (2026-12-03 KST)
 
 - **승인**: 사용자가 V2-05B 구현과 독립 검증 결과, 구형 개발 요청을 자동 변환하지 않는 방침, V21 처리 방침을 승인했다. main·`v2/integration` 병합은 별도 승인 범위다.
