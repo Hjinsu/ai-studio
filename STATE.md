@@ -15,6 +15,28 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL6-FIX2 · RV-01a/RV-01b 수정 · IMPLEMENTED (2026-12-03 KST, 집 PC)
+
+- 기준 `57bb3c0`, Codex 독립 리뷰 `8231bea`(`review/v2-05c-impl6-codex-final`, `docs/reviews/V2-05C_IMPL6_CODEX_FINAL_REVIEW.md`). 두 결함만 수정했다. 스키마·migration·OpenAPI·프런트 변경은 없고, 승인 상태는 바꾸지 않았다.
+- RV-01a(HIGH, 첫 다운로드 전 청구 증거 미커밋): Nano 조회를 두 단계로 나눴다.
+  - `NanoBananaSceneImages.charge()`는 상태와 Billing Events만 조회하고, 묶음 없는 `Produced`를 반환한다.
+  - `AttemptMediaWork.queryImage()`가 이를 기존 `EffectAttemptService.observe`(자체 트랜잭션, `AttemptFiles.prove`)로 커밋한다. 24시간 기한도 이때 고정된다.
+  - 커밋이 끝난 뒤에만 `files()`가 결과 JSON과 파일을 읽는다. 외부 HTTP 동안 DB 트랜잭션이나 잠금을 잡지 않는다.
+  - 커밋이 실패하면 예외로 그 실행이 끝나고 파일을 읽지 않는다. 파일 처리 실패나 중단은 이미 커밋된 증거를 되돌리지 않는다.
+- RV-01b(MEDIUM, 저장된 증거가 있어도 청구 재조회 필요): 증거가 커밋된 시도는 `EffectAttemptService.proved()`로 저장 증거를 재사용한다. Billing Events는 다시 조회하지 않는다.
+  - 재사용 조건: 같은 시도, 저장 증거 JSON 무결성, 운영 요청 해시, 시도의 공급자 job ID가 모두 일치해야 한다. 발송 binding 경로(`fal:fal-ai/nano-banana-2/edit`)도 같아야 하고, 증거 문구의 `request=<job>`도 확인한다.
+  - 조건이 맞을 때만 그 job의 결과만 읽는다. 맞지 않으면 기존 청구 조회 계약을 쓴다(다른 증거면 기존 충돌 차단).
+  - 청구액과 발송 당시 가격 버전은 저장값 그대로다. 증거 재기록·재발송·이중 정산은 없다. 기한이 지나면 기존 계약대로 늦게 온 파일을 채택하지 않는다.
+- 변경 파일: `AttemptMediaWork`(`queryImage`), `NanoBananaSceneImages`(`poll` → `charge`·`files`), `EffectAttemptService`(`Proved`·`proved()`, `dispatchedPriceVersion()` → `dispatchPrice()`), `NanoBananaSceneImagesTest`(12→14), `NanoBananaRecoveryIT`(7→12).
+- 커밋 경계 검증: 첫 파일 GET이 들어온 순간 테스트 전용 별도 연결(root DataSource, 앱 풀과 분리)로 조회했다. 커밋된 증거, 기한, `PROVEN`을 확인했다. 같은 트랜잭션 안의 값으로 판단하지 않았다.
+  - 증거 UPDATE를 트리거로 실패시키면 다운로드 0, 증거 없음, 인식 100원이다. 다음 실행에서 커밋·채택되며 POST 1, 정산 1이다.
+  - 다운로드 중 중단을 주입하면 증거와 `PROVEN`이 유지된다. 재개하면 같은 기한·같은 증거로 채택되고, 청구 조회 1회다.
+- 저장 증거 재사용 검증: 증거 커밋 후 파일 503 → 파일 200·청구 503에서 IMAGE `SUCCEEDED`였다. 청구 조회는 계속 1회, POST 1, USD 정산 1, 합계 640.5원이었고 기한 불변, 계보는 발송 당시 가격 버전이었다. 다른 job·다른 요청 문구·다른 경로·binding 없음·증거 없음이면 아무것도 읽지 않는다(단위). 기한 경과 후에는 파일 200이어도 `MEDIA_EXECUTED_FAILED`, 200.5원, 다운로드 추가 0, FINAL 자산 0이었다.
+- 수정 전후: 신규 IT 5건을 `57bb3c0` 코드(저장소 밖 추출)에서 실행하면 4건이 실패한다(첫 GET 시 증거 null, 커밋 실패에도 다운로드 1, 중단 후 증거 null, 청구 503에서 `RECOVERY_REQUIRED`). 기한 경과 시험은 수정 전에도 통과한다(기존 보호의 회귀 고정용). 수정 후 12/12 통과다.
+- 테스트(JDK 21, 임시 MariaDB 127.0.0.1:3307, 작업 DB 미사용): 단위 64/64(`NanoBananaSceneImagesTest` 14, `SupplierContractTest` 22, `PaidOperationPolicyTest` 18, `RealBundlesTest` 4, `RealPaidItemsTest` 6), 통합 81/81(`NanoBananaRecoveryIT` 12, `NanoBananaAttemptIT` 4, `EffectAttemptIT` 22, `AttemptPipelineExecutionIT` 25, `AttemptPipelineRequestIT` 4, `AttemptProductionE2eIT` 3, `ProductionCostIT` 9, `ProductionGrantsIT` 2). 전체 스위트·프런트는 실행하지 않았다(표적 지시). gitleaks 검출 없음.
+- CI: Draft PR(base `feat/v2-05c-local-worker` ← `integ/v2-05c-legacy-billing`)은 `gh`가 없어 만들지 못했다. 사용자가 브라우저에서 만들면 `ci.yml`의 `pull_request`로 실행된다. 결과는 미확인이다.
+- 독립 검증 범위: `57bb3c0..`(이 작업의 두 커밋). 잔여: Codex 재검증, PR HEAD CI, ChatGPT 최종 검토, 사용자 승인.
+
 ### V2-05C-IMPL6-FIX · RV-01~03 수정 · IMPLEMENTED (2026-12-03 KST, 집 PC)
 
 - 브랜치 `integ/v2-05c-legacy-billing`(worktree `../ai-studio-v2-05c-legacy-integ`), 기준 `d2a9cca`(제품 코드 `a1a69bf`). 리뷰 보고서 `docs/reviews/V2-05C_IMPL6_CLAUDE_REVIEW.md`(브랜치 `review/v2-05c-impl6-claude`)의 RV-01~03만 고쳤다. 승인 제품 브랜치·main에는 병합하지 않았다. 스키마·migration·OpenAPI·프런트 변경 없음.
