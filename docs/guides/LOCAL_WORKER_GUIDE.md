@@ -73,7 +73,7 @@ ai-studio.local-worker.mode=FAKE
    - 음원 후보
    - 승인 대본의 장면 문장
    - 편집 지침 팩(`edit-director-guidance-1`)
-2. **Claude 편집**: Worker가 Claude 역할만 실행해 `editResult/<작업>-<차수>.json`을 공개한다. Claude가 정하는 것은 다음이다.
+2. **Claude 편집**: Worker가 Claude 역할만 실행해 `editResult/<작업>-<차수>-<실행 회차>.json`을 공개한다. Claude가 정하는 것은 다음이다.
    - 샷별 사용 구간
    - 색·프레이밍 프리셋
    - 고정된 전환의 모양
