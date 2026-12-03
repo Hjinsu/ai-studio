@@ -1,0 +1,429 @@
+package com.aistudio.production.media.product;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import com.aistudio.content.command.CanonicalJson;
+import com.aistudio.production.contract.AttemptApprovals;
+import com.aistudio.production.contract.AttemptStageWork;
+import com.aistudio.production.contract.MediaStageWork.Context;
+import com.aistudio.production.contract.MediaStore.Role;
+import com.aistudio.production.contract.PlanningJson;
+import com.aistudio.production.contract.ProductionCostPort;
+import com.aistudio.production.contract.ProductionCostPort.StepOwner;
+import com.aistudio.production.contract.ProductionPlanning.Script;
+import com.aistudio.production.contract.ProductionPlanning.Segment;
+import com.aistudio.production.contract.ProductionSpec;
+import com.aistudio.production.contract.ProductionSpec.Reference;
+import com.aistudio.production.contract.ProductionSpec.Reference;
+import com.aistudio.production.contract.ProductionSpec.Shot;
+import com.aistudio.production.contract.ProductionStage;
+import com.aistudio.production.cost.EffectAttemptService;
+import com.aistudio.production.cost.EffectAttemptService.Adopted;
+import com.aistudio.production.cost.EffectAttemptService.Call;
+import com.aistudio.production.cost.EffectAttemptService.Kind;
+import com.aistudio.production.cost.EffectAttemptService.Observation;
+import com.aistudio.production.cost.EffectAttemptService.Result;
+import com.aistudio.production.cost.EffectAttemptService.Review;
+import com.aistudio.production.cost.EffectAttemptService.Status;
+import com.aistudio.production.cost.EffectAttemptService.Target;
+import com.aistudio.production.script.ScriptApprovalService;
+import com.aistudio.shared.api.ApiException;
+import com.aistudio.shared.api.ErrorCode;
+
+/**
+ * TTS and IMAGE of {@code v2-media-3}: approved script → whole-script narration → measured shot plan → per shot start
+ * image, image review, clip, clip review → frozen render plan. Every paid call is one attempt of
+ * {@link EffectAttemptService}; this class only decides which one is next from what is already recorded, so a restart
+ * continues where the records end.
+ */
+public final class AttemptMediaWork implements AttemptStageWork {
+    /** @param script the approved script body; @param specHash production revision the effects belong to */
+    public record Plan(Script script, String scriptHash, ProductionSpec spec, String specHash, List<Reference> catalog,
+            int bucketMarginFrames) {}
+
+    public interface Plans {
+        Plan load(long requestId);
+    }
+
+    /** Maximum exposure per call in KRW. */
+    public record Prices(BigDecimal narration, BigDecimal image, BigDecimal clipPerSecond, BigDecimal review) {}
+
+    /** One permitted call. Its files are stored under the item. */
+    public record Job(long operationId, long itemId, Context context) {}
+
+    /**
+     * One method is one supplier call. Each runs after the dispatch permission and outside every transaction. Narration,
+     * images and clips answer with their files ({@link Observation.Produced}).
+     */
+    public interface Providers {
+        String reviewer();
+
+        Observation narrate(Job job, Script script, String scriptHash);
+
+        Observation image(Job job, Shot shot, List<Reference> references);
+
+        Observation clip(Job job, Shot shot, byte[] startImage, int seconds, List<Reference> references);
+
+        /** The adopted answer is the result reference: PASS, REJECT or UNCERTAIN. */
+        Observation review(long operationId, String subject, String resultSha256);
+
+        /** Free status query of an operation that was already sent. */
+        Observation poll(long operationId);
+    }
+
+    @FunctionalInterface
+    private interface Send {
+        Observation send(Job job);
+    }
+
+    private static final String NARRATION = "tts:script";
+
+    private final EffectAttemptService attempts;
+    private final ScriptApprovalService scripts;
+    private final Plans plans;
+    private final Providers providers;
+    private final Prices prices;
+    private final AttemptApprovals approvals;
+    private final AttemptMedia media;
+
+    public AttemptMediaWork(EffectAttemptService attempts, ScriptApprovalService scripts, Plans plans,
+            Providers providers, Prices prices, AttemptApprovals approvals, AttemptMedia media) {
+        this.attempts = attempts;
+        this.scripts = scripts;
+        this.plans = plans;
+        this.providers = providers;
+        this.prices = prices;
+        this.approvals = approvals;
+        this.media = media;
+    }
+
+    @Override
+    public Outcome run(Context context) {
+        StepOwner owner = context.owner();
+        try {
+            resume(owner); // before anything can stop this run: what was sent is settled whatever changed since
+            if (context.recoveryOnly()) { // cancelled: what was sent is settled, what was not is released, nothing starts
+                attempts.open(owner).forEach(open -> attempts.closeSuperseded(owner, open.operationId()));
+                throw new Stop(State.HOLD, "MEDIA_CANCELLED");
+            }
+            Plan plan = plans.load(owner.requestId());
+            check(owner, plan);
+            attempts.pointTo(owner, plan.specHash(), providers.reviewer());
+            for (var open : attempts.open(owner)) {
+                attempts.closeSuperseded(owner, open.operationId());
+            }
+            switch (context.stage()) {
+                case TTS -> narrate(context, plan);
+                case IMAGE -> shots(context, plan);
+                default -> throw new IllegalArgumentException("Not a paid media stage: " + context.stage());
+            }
+            return new Outcome(State.DONE, null, null);
+        } catch (Stop stop) {
+            return new Outcome(stop.state, stop.code, stop.subject);
+        } catch (MediaFailure failure) {
+            if (failure.kind() == MediaFailure.Kind.RETRY) {
+                throw failure; // a local fault: the step waits and continues from its records
+            }
+            return new Outcome(State.HOLD, failure.code(), null);
+        }
+    }
+
+    /**
+     * Finishes what an earlier run left open, by the operation's own id: a policy or input that changed meanwhile gives
+     * the next effect another key, and the effect that was already sent must still be queried and settled (I-RV-02).
+     */
+    private void resume(StepOwner owner) {
+        for (var open : attempts.open(owner)) {
+            if (!open.dispatched() && !open.settled()) {
+                continue;
+            }
+            Result result = open.settled() ? new Result(Status.SETTLED, open.operationId(), null)
+                    : query(owner, open.operationId());
+            finish(owner, result);
+        }
+    }
+
+    private void finish(StepOwner owner, Result result) {
+        switch (result.status()) {
+            case WAITING -> throw new Stop(State.WAITING, "MEDIA_SUPPLIER_QUEUED");
+            case RECOVERY_REQUIRED -> throw new Stop(State.UNKNOWN, "EFFECT_UNKNOWN");
+            case REJECTED -> throw new Stop(State.HOLD, "EFFECT_REJECTED");
+            case SETTLED -> attempts.apply(owner, result.operationId());
+        }
+    }
+
+    /** Deterministic checks, repeated before every stage: nothing paid starts from an unapproved or changed input. */
+    private void check(StepOwner owner, Plan plan) {
+        try {
+            scripts.requireApproved(owner.requestId(), plan.scriptHash());
+        } catch (ApiException e) {
+            throw new Stop(State.HOLD, "MEDIA_SCRIPT_NOT_APPROVED");
+        }
+        if (!PlanningJson.encode(plan.script()).hash().equals(plan.scriptHash())
+                || !PlanningJson.encode(plan.spec()).hash().equals(plan.specHash())) {
+            throw new Stop(State.HOLD, "MEDIA_INPUT_CHANGED");
+        }
+        ProductionSpec.Review review = plan.spec().review(plan.script(), plan.scriptHash(), plan.catalog());
+        if (review.decision() == ProductionSpec.Decision.BLOCK) {
+            throw new Stop(State.HOLD, "MEDIA_SPEC_BLOCKED");
+        }
+        if (review.decision() == ProductionSpec.Decision.HOLD_HUMAN) {
+            decided(owner, "MEDIA_SPEC_REVIEW_REQUIRED", "spec:" + plan.specHash());
+        }
+    }
+
+    private void narrate(Context context, Plan plan) {
+        BigDecimal after = BigDecimal.ZERO; // at least one short clip, its image and both reviews per shot
+        for (int i = 0; i < plan.spec().shots().size(); i++) {
+            after = after.add(shotCost(ShotTimeline.BUCKET_SHORT / ShotTimeline.FPS));
+        }
+        effect(context, plan, NARRATION, ttsInput(plan), prices.narration(), after, true,
+                job -> providers.narrate(job, plan.script(), plan.scriptHash()));
+        timeline(context, plan); // the measured plan must hold before any image is paid for
+    }
+
+    private void shots(Context context, Plan plan) {
+        Measured measured = timeline(context, plan);
+        BigDecimal after = BigDecimal.ZERO;
+        for (var planned : measured.plan().shots()) {
+            after = after.add(shotCost(planned.bucketSeconds()));
+        }
+        List<AttemptRender.Shot> rendered = new ArrayList<>();
+        for (var planned : measured.plan().shots()) {
+            Shot shot = plan.spec().shots().stream().filter(s -> s.id().equals(planned.id())).findFirst().orElseThrow();
+            BigDecimal clipPrice = prices.clipPerSecond().multiply(BigDecimal.valueOf(planned.bucketSeconds()));
+            after = after.subtract(shotCost(planned.bucketSeconds()));
+            List<Reference> references = ProductionSpec.referenceFiles(shot, plan.catalog());
+            Adopted image = reviewed(context, plan, "image:" + shot.id(), ProductionSpec.imageInput(shot, plan.catalog()),
+                    prices.image(), after.add(clipPrice).add(prices.review()),
+                    job -> providers.image(job, shot, references), result -> { });
+            Adopted clip = reviewed(context, plan, "video:" + shot.id(),
+                    ProductionSpec.videoInput(shot, image.resultSha256(), planned.bucketSeconds(), plan.catalog()),
+                    clipPrice, after,
+                    job -> providers.clip(job, shot, media.read(context, ProductionStage.IMAGE, image,
+                            Role.NORMALIZED_IMAGE), planned.bucketSeconds(), references),
+                    result -> ShotTimeline.requireClip(planned, media.frames(context, result), 0));
+            rendered.add(new AttemptRender.Shot(planned.id(), planned.sceneId(), planned.startFrame(), planned.frames(),
+                    planned.overlapBefore(), planned.overlapAfter(), planned.need(), image.target(),
+                    media.stored(context, ProductionStage.IMAGE, image.target(), Role.NORMALIZED_IMAGE).identity().sha256(),
+                    clip.target(),
+                    media.stored(context, ProductionStage.IMAGE, clip.target(), Role.NORMALIZED_VIDEO).identity().sha256()));
+        }
+        var narration = attempts.adopted(context.owner().requestId(), NARRATION);
+        if (!media.freezeLocal(context, new AttemptRender.Plan(1, plan.scriptHash(), plan.specHash(),
+                measured.plan().sha256(), measured.plan().frames(), narration.target(), media.stored(context,
+                        ProductionStage.TTS, narration.target(), Role.PCM_AUDIO).identity().sha256(),
+                measured.silences(), measured.segmentsMs(), List.copyOf(rendered)))) {
+            throw new Stop(State.HOLD, "MEDIA_INPUT_CHANGED");
+        }
+    }
+
+    /** Generates, reviews and, after a rejection, generates again within the approved limit. */
+    private Adopted reviewed(Context context, Plan plan, String key, String input, BigDecimal maximum, BigDecimal after,
+            Send send, java.util.function.Consumer<Adopted> technical) {
+        StepOwner owner = context.owner();
+        while (true) {
+            Adopted result = effect(context, plan, key, input, maximum, after.add(prices.review()), true, send);
+            technical.accept(result);
+            Target target = attempts.current(owner, key);
+            long policy = attempts.policyGeneration();
+            String subject = "review:" + key + "." + target.generation() + "." + target.retry() + ".p" + policy;
+            Adopted review = effect(context, plan, subject, EffectAttemptService.reviewInput(result.resultSha256(),
+                    plan.specHash(), providers.reviewer()), prices.review(), after, false,
+                    job -> providers.review(job.operationId(), key, result.resultSha256()));
+            Review verdict = attempts.recordVerdict(owner, result.operationId(), review.operationId());
+            if (verdict == null) {
+                continue; // the policy changed while the review ran; the result is reviewed under the current one
+            }
+            if (verdict == Review.PASS) {
+                return result;
+            }
+            if (verdict == Review.UNCERTAIN) {
+                decided(owner, "MEDIA_REVIEW_UNCERTAIN", "operation:" + result.operationId() + ".p" + policy);
+                return result; // a person accepted exactly this result under this policy
+            }
+            authorize(owner, Kind.QUALITY_RETRY, target, null, maximum, after.add(prices.review()), "MEDIA_QUALITY_LIMIT");
+        }
+    }
+
+    /** One logical effect until its current attempt has an adopted result. Unknown outcomes are only ever queried. */
+    private Adopted effect(Context context, Plan plan, String key, String input, BigDecimal maximum, BigDecimal after,
+            boolean files, Send send) {
+        StepOwner owner = context.owner();
+        while (true) {
+            Target target = attempts.current(owner, key);
+            Long item = files ? media.item(context, target, input) : null;
+            Result result = attempts.execute(owner, new Call(target, input, plan.specHash(), "KRW", maximum, after, item),
+                    id -> send.send(new Job(id, item == null ? 0 : item, context)));
+            if (result.status() == Status.RECOVERY_REQUIRED && result.operationId() != null) {
+                result = query(owner, result.operationId());
+            }
+            finish(owner, result);
+            boolean lost = attempts.lost(owner, result.operationId());
+            if (result.outcome() == ProductionCostPort.Outcome.RESULT_ADOPTED && !lost) {
+                return attempts.adopted(owner, result.operationId());
+            }
+            if (lost || result.outcome() == ProductionCostPort.Outcome.EXECUTED_FAILED) {
+                // charged or possibly charged: only a person may pay for it again
+                String code = lost ? "MEDIA_RESULT_UNRECOVERABLE" : "MEDIA_EXECUTED_FAILED";
+                long approval = decided(owner, code, "operation:" + result.operationId());
+                authorize(owner, Kind.RECOVERY_RETRY, target, "hold-decision:" + approval, maximum, after, code);
+                continue;
+            }
+            authorize(owner, Kind.UNEXECUTED_RETRY, target, null, maximum, after, "MEDIA_UNEXECUTED_LIMIT");
+        }
+    }
+
+    /** Proved files first (no call), then the free status query; never a second send. */
+    private Result query(StepOwner owner, long operationId) {
+        if (!attempts.dispatched(owner, operationId)) {
+            return new Result(Status.RECOVERY_REQUIRED, operationId, null); // reserved only: nothing to ask for
+        }
+        boolean proved = attempts.produced(owner, operationId);
+        if (proved) {
+            Result stored = attempts.recoverFiles(owner, operationId, null);
+            if (stored.status() != Status.RECOVERY_REQUIRED) {
+                return stored;
+            }
+        }
+        Observation observation;
+        try {
+            observation = providers.poll(operationId);
+        } catch (RuntimeException e) {
+            observation = null;
+        }
+        if (proved && !(observation instanceof Observation.Produced)) {
+            return new Result(Status.RECOVERY_REQUIRED, operationId, null); // executed for certain; only its files are due
+        }
+        return attempts.observe(owner, operationId, observation == null ? new Observation.Unknown(null, "POLL_FAILED")
+                : observation);
+    }
+
+    /** @return the person's approval of exactly this subject; holds the step until there is one */
+    private long decided(StepOwner owner, String code, String subject) {
+        Long approval = approvals.approval(owner.requestId(), code, subject);
+        if (approval == null) {
+            throw new Stop(State.HOLD, code, subject);
+        }
+        return approval;
+    }
+
+    private void authorize(StepOwner owner, Kind kind, Target from, String basis, BigDecimal maximum, BigDecimal after,
+            String limit) {
+        try {
+            attempts.authorize(owner, kind, from, basis, null, maximum, after);
+        } catch (ApiException e) {
+            if (e.errorCode() == ErrorCode.POLICY_VIOLATION) {
+                throw new Stop(State.HOLD, limit);
+            }
+            if (e.errorCode() == ErrorCode.BUDGET_EXCEEDED) {
+                throw new Stop(State.HOLD, "MEDIA_BUDGET_EXCEEDED");
+            }
+            if (e.errorCode() == ErrorCode.PREREQUISITE_NOT_MET) {
+                throw new Stop(State.HOLD, "MEDIA_RETRY_SUPERSEDED");
+            }
+            throw e;
+        }
+    }
+
+    /** @param silences planned pauses as positions in the stored PCM; @param segmentsMs output range of each segment */
+    private record Measured(ShotTimeline.Plan plan, List<AttemptRender.Silence> silences, Map<String, int[]> segmentsMs) {}
+
+    /** Recomputed from the adopted narration each time; same input, same plan. */
+    private Measured timeline(Context context, Plan plan) {
+        Adopted narration = attempts.adopted(context.owner().requestId(), NARRATION);
+        if (narration == null || !narration.inputSha256().equals(ttsInput(plan))) {
+            throw new Stop(State.HOLD, "MEDIA_NARRATION_MISSING");
+        }
+        Wav wav = Wav.parse(media.read(context, ProductionStage.TTS, narration, Role.PCM_AUDIO));
+        short[] pcm = wav.mono();
+        String pcmHash = pcmHash(pcm);
+        var parts = plan.script().segments().stream()
+                .map((Segment s) -> Map.entry(s.id(), s.narration())).toList();
+        MeasuredAlignment alignment = MeasuredAlignment.build(pcm, wav.sampleRate(), pcmHash, plan.scriptHash(), parts);
+        var scenes = plan.spec().scenes().stream().map(scene -> new ShotTimeline.Scene(scene.id(), scene.segmentIds(),
+                scene.shots().stream().map(shot -> new ShotTimeline.Shot(shot.id(), shot.segmentIds(),
+                        shot.transitionFrames(), musts(plan.spec(), shot))).toList())).toList();
+        var pauses = plan.spec().pauses().stream().map(p -> new ShotTimeline.Pause(p.afterSegmentId(), p.ms())).toList();
+        var timeline = ShotTimeline.plan(alignment, scenes, pauses, new ShotTimeline.Inputs(plan.specHash(), ttsInput(plan),
+                pcmHash, PlanningJson.encode(alignment).hash(), plan.bucketMarginFrames()));
+        Map<String, Integer> planned = new LinkedHashMap<>();
+        plan.spec().pauses().forEach(pause -> planned.put(pause.afterSegmentId(), pause.ms()));
+        List<AttemptRender.Silence> silences = new ArrayList<>();
+        Map<String, int[]> ranges = new LinkedHashMap<>();
+        long offset = 0;
+        for (var segment : alignment.segments()) {
+            long start = segment.startSample() + offset;
+            if (planned.containsKey(segment.segmentId())) {
+                long samples = ((long) planned.get(segment.segmentId()) * wav.sampleRate() + 500) / 1000;
+                silences.add(new AttemptRender.Silence(segment.endSample(), samples));
+                offset += samples;
+            }
+            ranges.put(segment.segmentId(), new int[] {ms(start, wav.sampleRate()),
+                    ms(segment.endSample() + offset, wav.sampleRate())});
+        }
+        return new Measured(timeline, List.copyOf(silences), ranges);
+    }
+
+    private static int ms(long sample, int rate) {
+        return Math.toIntExact(sample * 1000 / rate);
+    }
+
+    static Set<String> musts(ProductionSpec spec, Shot shot) {
+        Set<String> musts = new java.util.HashSet<>();
+        shot.characters().forEach(c -> {
+            musts.add("character:" + c.characterId());
+            if (c.action() != null && !c.action().isBlank()) {
+                musts.add("action:" + c.characterId() + ":" + c.action().strip()); // I-RV-04
+            }
+        });
+        if (spec.thumbnail() != null && shot.id().equals(spec.thumbnail().shotId())) {
+            musts.add("thumbnail");
+        }
+        return musts;
+    }
+
+    private BigDecimal shotCost(int seconds) {
+        return prices.image().add(prices.clipPerSecond().multiply(BigDecimal.valueOf(seconds)))
+                .add(prices.review().multiply(BigDecimal.TWO));
+    }
+
+    private static String ttsInput(Plan plan) {
+        return CanonicalJson.sha256(Map.of("kind", "tts", "script", plan.scriptHash()));
+    }
+
+    /** SHA-256 of the little-endian samples. */
+    public static String pcmHash(short[] pcm) {
+        var bytes = java.nio.ByteBuffer.allocate(pcm.length * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        bytes.asShortBuffer().put(pcm);
+        try {
+            return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes.array()));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+
+    private static final class Stop extends RuntimeException {
+        private final State state;
+        private final String code;
+        private final String subject;
+
+        private Stop(State state, String code) {
+            this(state, code, null);
+        }
+
+        private Stop(State state, String code, String subject) {
+            super(code, null, false, false);
+            this.state = state;
+            this.code = code;
+            this.subject = subject;
+        }
+    }
+}

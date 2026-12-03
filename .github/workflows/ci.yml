@@ -3,7 +3,7 @@ name: CI
 
 on:
   push:
-    branches: [main, v2/04-integration, v2/integration]
+    branches: [main, v2/04-integration, v2/05-common, v2/05-product, v2/05-content-strategy, v2/05-fix, v2/05a-fix, v2/05-final, v2/05-audio-precheck, review/v2-05-audio-final, v2/05-paid-policy, v2/05-paid-policy-fix, review/v2-05-paid-policy-final, v2/05-worker-output-contract, fix/v2-05-worker-output-review, v2/integration]
   pull_request:
 
 permissions:
@@ -58,6 +58,9 @@ jobs:
         # Windows 기본 shell(pwsh)에서는 POSIX 스크립트 gradlew 대신 gradlew.bat을 명시 실행한다
         shell: cmd
         run: gradlew.bat :backend:test :backend:bootJar
+      - name: Worker envelope compatibility and UTF-8 rejection
+        shell: powershell
+        run: .\tools\worker\worker-envelope.test.ps1
 
   frontend:
     name: Frontend (${{ matrix.os }})

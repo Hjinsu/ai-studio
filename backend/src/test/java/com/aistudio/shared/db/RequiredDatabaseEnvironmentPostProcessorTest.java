@@ -125,6 +125,25 @@ class RequiredDatabaseEnvironmentPostProcessorTest {
     }
 
     @Test
+    void fakeMediaTransportIsConfinedToAnIsolatedLocalDatabase() {
+        MockEnvironment environment = withAiStudioVariables(localEnvironment(), "jdbc:mariadb://localhost:3306/ai_studio")
+                .withProperty("ai-studio.production.media.providers.fake-transport", "true");
+        assertThatThrownBy(() -> processor.postProcessEnvironment(environment, new SpringApplication()))
+                .hasMessageContaining("isolated loopback");
+        environment.setProperty("AI_STUDIO_DB_URL", "jdbc:mariadb://127.0.0.1:3307/ai_studio_test_fake");
+        environment.setProperty(DatabaseTarget.EXPECTED_DATABASE_PROPERTY, "ai_studio_test_fake");
+        assertThatCode(() -> processor.postProcessEnvironment(environment, new SpringApplication()))
+                .doesNotThrowAnyException();
+        environment.setProperty("spring.datasource.url", "jdbc:mariadb://db.internal:3307/ai_studio_test_fake");
+        assertThatThrownBy(() -> processor.postProcessEnvironment(environment, new SpringApplication()))
+                .hasMessageContaining("isolated loopback");
+        environment.setProperty("spring.datasource.url", "jdbc:mariadb://127.0.0.1:3307/ai_studio_test_fake");
+        environment.setActiveProfiles("local", "prod");
+        assertThatThrownBy(() -> processor.postProcessEnvironment(environment, new SpringApplication()))
+                .hasMessageContaining("isolated loopback");
+    }
+
+    @Test
     void skipsTestProfile() {
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles("test");

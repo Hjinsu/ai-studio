@@ -34,9 +34,9 @@ import com.aistudio.production.discovery.TextSimilarity;
  * not prove the script is factually complete or semantically original (V2-05).
  */
 public final class ScriptReview {
-    static final int MAX_SEGMENTS = 30;
+    public static final int MAX_SEGMENTS = 30;
     static final int HOOK_MS = 3_000;
-    static final double ESTIMATE_TOLERANCE = 0.10;
+    public static final double ESTIMATE_TOLERANCE = 0.10;
     static final int COMPARISON_CHARS = 600;
     private static final Pattern BRANDING = Pattern.compile(
             "(?i)[^.!?]*\\b(follow|subscribe|like and share)\\b[^.!?]*[.!?]?");

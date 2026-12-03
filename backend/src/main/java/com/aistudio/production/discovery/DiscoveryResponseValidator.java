@@ -19,8 +19,10 @@ import com.aistudio.production.contract.ProductionDiscovery.Scores;
 public final class DiscoveryResponseValidator {
     /** C0/C1 controls and line separators. Candidate fields are single-line text. */
     private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\u2028\\u2029]");
-    private static final Pattern SOURCE_TYPE = Pattern.compile("[A-Z][A-Z_]{1,39}");
-    private static final Pattern EVIDENCE_ID = Pattern.compile("[A-Za-z0-9:_-]{1,64}");
+    public static final String SOURCE_TYPE_REGEX = "[A-Z][A-Z_]{1,39}";
+    public static final String EVIDENCE_ID_REGEX = "[A-Za-z0-9:_-]{1,64}";
+    private static final Pattern SOURCE_TYPE = Pattern.compile(SOURCE_TYPE_REGEX);
+    private static final Pattern EVIDENCE_ID = Pattern.compile(EVIDENCE_ID_REGEX);
 
     private DiscoveryResponseValidator() {}
 

@@ -13,6 +13,8 @@ import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.contract.ProductionCostPort.StepOwner;
 import com.aistudio.production.contract.ProductionPlanning;
 import com.aistudio.production.contract.ProductionStage;
+import com.aistudio.production.contract.RealMediaProfile;
+import com.aistudio.production.media.product.RealMediaWork;
 import com.aistudio.production.media.MediaAvailability;
 import com.aistudio.production.media.storage.MediaProfileMapper;
 import com.aistudio.production.media.storage.LocalMediaAssets;
@@ -36,10 +38,15 @@ class MediaFlow {
     private final JsonMapper json;
     private final LocalMediaAssets assets;
     private final MediaEffectPort effects;
+    private final RealMediaWork real;
+    private final com.aistudio.production.media.product.AttemptRender attemptRender;
+
 
     MediaFlow(MediaAvailability availability, ObjectProvider<MediaStageWork> work, MediaProfileMapper profiles,
             MediaWorkMapper items, PlanningResultMapper planning, JsonMapper json, LocalMediaAssets assets,
-            MediaEffectPort effects) {
+            MediaEffectPort effects, RealMediaWork real,
+            com.aistudio.production.media.product.AttemptRender attemptRender) {
+        this.attemptRender = attemptRender;
         this.availability = availability;
         this.work = work;
         this.profiles = profiles;
@@ -48,20 +55,93 @@ class MediaFlow {
         this.json = json;
         this.assets = assets;
         this.effects = effects;
+        this.real = real;
     }
 
-    boolean ready() {
-        return availability.ready();
+    boolean ready(boolean realMedia) {
+        return realMedia ? availability.protectedReady() : availability.ready();
     }
 
     void finishStage(long requestId) {
         availability.finishStage(requestId);
     }
 
-    MediaStageWork.Result recoverCosts(MediaStageWork.Context context) {
+    String supplierModeUnavailableBeforeFreeze(long requestId, ProductionStage stage) {
+        if (!items.items(requestId, stage).isEmpty()) {
+            return null;
+        }
+        return supplierModeUnavailable(workerProfile(requestId));
+    }
+
+    /**
+     * Early sound-library check for a paid stage that has not frozen any paid item yet: before the step starts, so a
+     * failure waits without an attempt, with the reviewed plan's scene estimates. It is not the last word: right before
+     * the first item without an operation would be reserved ({@code RealPaidItems.run}) the check runs again under the
+     * running lease, with the measured narration timeline for IMAGE, and also after a restart that left items frozen
+     * but unsent. Items that already hold an operation are only recovered and settled.
+     */
+    String audioUnavailableBeforeFreeze(long requestId, ProductionStage stage) {
+        if (!items.items(requestId, stage).isEmpty()) {
+            return null;
+        }
+        var profile = profiles.find(requestId);
+        if (profile == null || !PlanningJson.matches(profile.json(), profile.hash())) {
+            return null; // left to the stage's own profile checks
+        }
+        return real.audioUnavailable(requestId, profile.json());
+    }
+
+    private String supplierModeUnavailable(RealMediaProfile profile) {
+        if (profile == null || profile.supplierMode() == null) {
+            return "MEDIA_SUPPLIER_MODE_UNVERIFIED";
+        }
+        return profile.supplierMode() == real.supplierMode() ? null : "MEDIA_SUPPLIER_MODE_MISMATCH";
+    }
+
+    /**
+     * Why the narration input cannot be frozen now, or {@code null}. Frozen TTS items are authoritative and are only
+     * recovered (their supplier operation keeps its own lineage); this check only guards a new narration input. Frozen
+     * prompts are used only when this app supports their snapshot format. A request created before prompts were
+     * frozen waits only when its strategy bundle changed.
+     */
+    String narrationUnavailable(long requestId) {
+        if (!items.items(requestId, ProductionStage.TTS).isEmpty()) {
+            return null;
+        }
+        var profile = workerProfile(requestId);
+        if (profile == null) {
+            return null;
+        }
+        if (profile.prompts() != null) {
+            return com.aistudio.production.contract.FrozenPrompts.supported(profile.prompts())
+                    ? null : "MEDIA_PROMPTS_UNSUPPORTED";
+        }
+        if (profile.contentStrategy() == null) {
+            return null;
+        }
+        return com.aistudio.production.content.ContentStrategies.find(profile.contentStrategy())
+                .filter(pack -> pack.sha256().equals(profile.contentStrategySha256())).isPresent()
+                        ? null : "MEDIA_STRATEGY_CHANGED";
+    }
+
+    RealMediaProfile workerProfile(long requestId) {
+        var profile = profiles.find(requestId);
+        if (profile == null) {
+            return null;
+        }
+        if (!PlanningJson.matches(profile.json(), profile.hash())) {
+            throw new IllegalStateException("Invalid Worker media profile");
+        }
+        return json.readValue(profile.json(), RealMediaProfile.class);
+    }
+
+    MediaStageWork.Result recoverCosts(MediaStageWork.Context context, boolean realMedia) {
         if (context.stage() != ProductionStage.IMAGE && context.stage() != ProductionStage.TTS) {
             return new MediaStageWork.Result(context.cancelled().getAsBoolean()
                     ? MediaStageWork.Outcome.BLOCKED : MediaStageWork.Outcome.RETRY, "MEDIA_UNAVAILABLE");
+        }
+        if (realMedia && context.cancelled().getAsBoolean()) {
+            return real.recoverCosts(context);
         }
         boolean pending = false;
         for (var frozen : context.items()) {
@@ -87,8 +167,39 @@ class MediaFlow {
                 : new MediaStageWork.Result(MediaStageWork.Outcome.APPLIED, null);
     }
 
-    MediaStageWork work() {
-        return work.getObject();
+    MediaStageWork.Result run(MediaStageWork.Context context, boolean realMedia, boolean recover) {
+        if (realMedia) {
+            if (paidStage(context.stage())) {
+                var profile = json.readValue(context.profileJson(), RealMediaProfile.class);
+                String problem = supplierModeUnavailable(profile);
+                if (problem != null) {
+                    // Finalize any already recorded evidence locally. Never bind a transport for this request.
+                    recoverCosts(context, false);
+                    return new MediaStageWork.Result(MediaStageWork.Outcome.RECOVERY_REQUIRED,
+                            problem);
+                }
+            }
+            return real.run(context);
+        }
+        var stages = work.getObject();
+        return recover ? stages.recover(context) : stages.execute(context);
+    }
+
+    /** Local stages of v2-media-3: the adopted clips and narration of the attempts become the final file. */
+    MediaStageWork.Result runAttempts(MediaStageWork.Context context) {
+        return attemptRender.run(context);
+    }
+
+    MediaStageWork.Context attemptContext(ExecutionMapper.RequestRow request, StepOwner owner, ProductionStage stage,
+            int attempt, java.util.function.BooleanSupplier cancelled) {
+        var profile = profiles.find(request.id());
+        var snapshot = planning.snapshot(request.id());
+        if (snapshot == null || profile == null || !PlanningJson.matches(profile.json(), profile.hash())) {
+            throw new IllegalStateException("Media profile is unavailable");
+        }
+        return new MediaStageWork.Context(owner, request.channelId(), request.contentId(), request.runId(),
+                snapshot.revisionId(), attempt, stage, profile.json(), profile.hash(), List.of(), cancelled,
+                request.cancelRequested());
     }
 
     static boolean paidStage(ProductionStage stage) {
@@ -102,14 +213,25 @@ class MediaFlow {
         };
     }
 
-    Frozen freeze(StepOwner owner, ProductionStage stage, boolean recoveryOnly) {
+    Frozen freeze(StepOwner owner, ProductionStage stage, boolean recoveryOnly, boolean realMedia) {
         var profile = profiles.find(owner.requestId());
         var snapshot = planning.snapshot(owner.requestId());
         if (snapshot == null || profile == null || !PlanningJson.matches(profile.json(), profile.hash())) {
             throw new IllegalStateException("Media profile is unavailable");
         }
         var fixed = items.items(owner.requestId(), stage);
-        if (fixed.isEmpty() && !recoveryOnly) {
+        if (fixed.isEmpty() && !recoveryOnly && realMedia && stage == ProductionStage.TTS) {
+            accepted(owner.requestId(), ProductionStage.SCENES);
+            var script = accepted(owner.requestId(), ProductionStage.SCRIPT);
+            var narration = real.narration(json.readValue(profile.json(), RealMediaProfile.class),
+                    json.readValue(script.bodyJson(), ProductionPlanning.Script.class));
+            if (narration != null) {
+                if (items.insert(owner.requestId(), stage, narration.targetKey(), 1, narration.input()) != 1) {
+                    throw new IllegalStateException("Cannot freeze narration input");
+                }
+                fixed = items.items(owner.requestId(), stage);
+            }
+        } else if (fixed.isEmpty() && !recoveryOnly && !realMedia) {
             var scenes = accepted(owner.requestId(), ProductionStage.SCENES);
             var script = accepted(owner.requestId(), ProductionStage.SCRIPT);
             if (stage == ProductionStage.IMAGE) {

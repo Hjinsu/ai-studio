@@ -1,9 +1,12 @@
 package com.aistudio.production.execution;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -67,6 +70,7 @@ import com.aistudio.production.contract.MediaStageWork;
 import com.aistudio.production.contract.MediaStore.Role;
 import com.aistudio.production.contract.PlanningExecutionPort;
 import com.aistudio.production.contract.PlanningJson;
+import com.aistudio.production.contract.DynamicScenePlan;
 import com.aistudio.production.contract.ProductionPlanning.ScenePlan;
 
 import com.aistudio.ApiTestSupport;
@@ -87,6 +91,7 @@ import com.aistudio.production.contract.ProductionPlanning.ClaimKind;
 import com.aistudio.production.contract.ProductionPlanning.InputVersion;
 import com.aistudio.production.contract.ProductionPlanning.SceneDraft;
 import com.aistudio.production.contract.ProductionPlanning.Research;
+import com.aistudio.production.contract.ProductionPlanning.ResearchInput;
 import com.aistudio.production.contract.ProductionPlanning.Scene;
 import com.aistudio.production.contract.ProductionPlanning.Scenes;
 import com.aistudio.production.contract.ProductionPlanning.ScenesInput;
@@ -95,11 +100,24 @@ import com.aistudio.production.contract.ProductionPlanning.ScriptInput;
 import com.aistudio.production.contract.ProductionPlanning.Validation;
 import com.aistudio.production.contract.ProductionPlanning.Segment;
 import com.aistudio.production.contract.ProductionPlanning.Source;
+import com.aistudio.production.contract.ProductionPlanning.SourceOrigin;
+import com.aistudio.production.contract.ProductionPlanning.SourceStatus;
 import com.aistudio.production.contract.ProductionSelectionPort;
 import com.aistudio.production.contract.ProductionStage;
+import com.aistudio.production.contract.WorkerExchange;
+import com.aistudio.production.media.provider.ApprovedSku;
+import com.aistudio.production.media.provider.MediaSuppliers;
+import com.aistudio.production.media.provider.ProviderHttp;
+import com.aistudio.production.worker.WorkerEnvelopes;
+import com.aistudio.production.worker.WorkerInstructions;
+import com.aistudio.production.worker.WorkerPorts.Kind;
+import com.aistudio.production.contract.ProductionMediaSupplier;
+import com.aistudio.production.contract.RealMediaEffectPort;
+import com.aistudio.production.contract.RealMediaProfile.SupplierMode;
 import com.aistudio.production.discovery.DiscoveryFixtures;
 import com.aistudio.production.discovery.DiscoveryRules;
 import com.aistudio.production.discovery.RuleBasedDiscoveryEvaluator;
+import com.aistudio.production.stage.TrustedDocuments;
 import com.aistudio.security.AdminAccountService;
 import com.aistudio.security.AdminPrincipal;
 import com.aistudio.shared.db.BudgetControlLock;
@@ -124,6 +142,9 @@ import tools.jackson.databind.json.JsonMapper;
         "ai-studio.production.executor.recovery-recheck=PT1H",
         "ai-studio.production.planning-enabled=true",
         "ai-studio.production.media.enabled=true",
+        "ai-studio.production.media.real-dispatch-enabled=true",
+        "ai-studio.production.media.providers.fake-dispatch-enabled=true",
+        "ai-studio.production.media.real-pipeline-enabled=true",
         "ai-studio.production.media.fixture-catalog=it-fixture-1",
         "ai-studio.production.media.voice-id=it-voice" })
 @AutoConfigureMockMvc
@@ -134,6 +155,9 @@ class PlanningExecutionIT {
     private static final java.util.concurrent.atomic.AtomicBoolean failMediaWrite = new java.util.concurrent.atomic.AtomicBoolean();
     private static final java.util.concurrent.atomic.AtomicBoolean mediaProcessReady = new java.util.concurrent.atomic.AtomicBoolean(true);
     private static final AtomicInteger mediaDispatches = new AtomicInteger();
+    /** Runs inside the fixture narration send, after the pre-dispatch checks of TTS have passed. */
+    private static final java.util.concurrent.atomic.AtomicReference<Runnable> onNarrationSend =
+            new java.util.concurrent.atomic.AtomicReference<>(() -> {});
     private static final java.util.concurrent.atomic.AtomicReference<Runnable> onMediaSend =
             new java.util.concurrent.atomic.AtomicReference<>(() -> {});
     /** Runs before a local media stage publishes; a test can fail the attempt or stop the JVM-equivalent there. */
@@ -160,7 +184,65 @@ class PlanningExecutionIT {
         registry.add("spring.flyway.password", () -> DB.server().password());
         String mediaRoot = isolatedMediaRoot();
         registry.add("ai-studio.production.media.storage-root", () -> mediaRoot);
+        registry.add("ai-studio.production.media.audio-library-root", () -> AUDIO_ROOT.toString());
     }
+
+    /** A rights-verified sound library shared by the class; tests that change it restore it. */
+    static final Path AUDIO_ROOT = audioLibrary();
+
+    static Path audioLibrary() {
+        try {
+            Path root = java.nio.file.Files.createTempDirectory("planning-it-audio");
+            writeAudioLibrary(root, true, true);
+            return root;
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    static byte[] sha256(byte[] bytes) {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static byte[] silentWav(int ms) {
+        int frames = 48 * ms;
+        var buffer = java.nio.ByteBuffer.allocate(44 + frames * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        buffer.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36 + frames * 2)
+                .put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short) 1).putShort((short) 1)
+                .putInt(48_000).putInt(96_000).putShort((short) 2).putShort((short) 16)
+                .put("data".getBytes(StandardCharsets.US_ASCII)).putInt(frames * 2);
+        return buffer.array();
+    }
+
+    /** Writes a BGM bed and, when {@code withImpact}, an "impact" effect; {@code commercial} sets their rights. */
+    static void writeAudioLibrary(Path root, boolean withImpact, boolean commercial) throws IOException {
+        var entries = new ArrayList<String>();
+        for (String[] s : withImpact ? new String[][] {{"bgm-bed", "BGM", "bright"}, {"sfx-impact", "SFX", "impact"}}
+                : new String[][] {{"bgm-bed", "BGM", "bright"}}) {
+            byte[] bytes = silentWav(800);
+            java.nio.file.Files.write(root.resolve(s[0] + ".wav"), bytes);
+            entries.add("{\"id\":\"" + s[0] + "\",\"category\":\"" + s[1] + "\",\"tags\":[\"" + s[2]
+                    + "\"],\"mood\":\"\",\"durationMs\":800,\"loopable\":true,\"file\":\"" + s[0]
+                    + ".wav\",\"sha256\":\"" + java.util.HexFormat.of().formatHex(sha256(bytes))
+                    + "\",\"bytes\":" + bytes.length + ",\"sourceUrl\":\"https://example.org/" + s[0]
+                    + "\",\"editAllowed\":true,\"attribution\":\"\",\"rights\":{\"source\":\"test tone\","
+                    + "\"provider\":\"ai-studio test\",\"license\":\"CC0-1.0\",\"evidenceRef\":\"generated in test\","
+                    + "\"verifiedBy\":\"test\",\"verifiedAt\":\"2026-12-01T00:00:00Z\",\"commercialUse\":" + commercial
+                    + ",\"publish\":true,\"redistribution\":true,\"conditions\":\"\"}}");
+        }
+        java.nio.file.Files.writeString(root.resolve("library.json"),
+                "{\"schemaVersion\":1,\"libraryId\":\"planning-it\",\"sounds\":[" + String.join(",", entries) + "]}");
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${ai-studio.production.media.storage-root}")
+    String mediaRoot;
+
+    @Autowired
+    com.aistudio.production.media.product.MediaMotionReviews motionReviews;
 
     private static String isolatedMediaRoot() {
             try {
@@ -170,8 +252,1410 @@ class PlanningExecutionIT {
             }
     }
 
+    @Autowired
+    ManualWorkerExchange workerExchange;
+
+    @MockitoSpyBean(name = "fixtureMediaSuppliers")
+    MediaSuppliers fixtureMediaSuppliers;
+
+    @Test
+    void exchangeRejectsStaleLeaseAndAppliesOnlyOnceAfterReclaim() {
+        var fixtures = new com.aistudio.content.ContentFixtures(jdbc);
+        long channel = fixtures.channel();
+        long config = fixtures.config(channel, 1);
+        String key = "worker-exchange-" + UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO production_request (channel_id, channel_config_id, requested_by, content_type,
+                    pipeline_version, request_key, request_hash, limit_krw, status, lease_owner, lease_epoch,
+                    lease_until, created_at)
+                VALUES (?, ?, ?, 'SHORTS', 'v2-media-2', ?, SHA2(?, 256), 3000, 'RUNNING', 'first', 1,
+                    UTC_TIMESTAMP(6) + INTERVAL 2 MINUTE, UTC_TIMESTAMP(6))
+                """, channel, config, fixtures.admin(), key, key);
+        long request = jdbc.queryForObject("SELECT id FROM production_request WHERE request_key = ?", Long.class, key);
+        jdbc.update("""
+                INSERT INTO production_step (production_request_id, stage, status, attempts)
+                VALUES (?, 'DISCOVER', 'RUNNING', 1)
+                """, request);
+        long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ?", Long.class,
+                request);
+        var first = new ProductionCostPort.StepOwner(request, step, "first", 1);
+        var next = new ProductionCostPort.StepOwner(request, step, "second", 2);
+        String hash = com.aistudio.content.command.CanonicalJson.sha256Hex("{}");
+        var issued = workerExchange.issue(first, ProductionStage.DISCOVER, "{}");
+        assertThat(issued.identity().inputSha256()).isEqualTo(hash);
+        assertThat(issued.canonicalInput()).isEqualTo("{}");
+
+        jdbc.update("UPDATE production_request SET lease_owner = 'second', lease_epoch = 2 WHERE id = ?", request);
+        assertThat(workerExchange.issue(next, ProductionStage.DISCOVER, "{\"new\":true}")).isEqualTo(issued);
+        var draft = new WorkerExchange.Draft(issued.identity(), "{}", hash);
+        var review = new WorkerExchange.Review(issued.identity(), hash, "{}", hash);
+        assertThatThrownBy(() -> workerExchange.adopt(first, ProductionStage.DISCOVER, draft, review, ignored -> {}))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> workerExchange.adopt(next, ProductionStage.DISCOVER, draft, review, ignored -> {
+            throw new IllegalArgumentException("Reject invalid stage payload");
+        })).isInstanceOf(IllegalStateException.class);
+        jdbc.update("UPDATE production_step SET attempts = 2 WHERE id = ?", step);
+        var replacement = workerExchange.issue(next, ProductionStage.DISCOVER, "{}");
+        var newDraft = new WorkerExchange.Draft(replacement.identity(), "{}", hash);
+        var newReview = new WorkerExchange.Review(replacement.identity(), hash, "{}", hash);
+        assertThatThrownBy(() -> workerExchange.adopt(next, ProductionStage.DISCOVER, newDraft, newReview, ignored -> {
+            throw new IllegalArgumentException("Reject invalid stage payload");
+        })).isInstanceOf(IllegalArgumentException.class);
+        var applied = new AtomicInteger();
+        assertThat(workerExchange.adopt(next, ProductionStage.DISCOVER, newDraft, newReview,
+                ignored -> applied.incrementAndGet())).isTrue();
+        assertThat(workerExchange.adopt(next, ProductionStage.DISCOVER, newDraft, newReview,
+                ignored -> applied.incrementAndGet())).isFalse();
+        assertThat(applied.get()).isEqualTo(1);
+    }
+
+    @Autowired WorkerStageAdoption workerAdoption;
+    @Autowired RealMediaEffectPort realEffects;
+    @Autowired MediaAssets storedAssets;
+
+    @Test
+    void userWorkerLeasePublishesAndAdoptsDiscovery(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root)
+            throws Exception {
+        discover(VENUS);
+        long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\",\"pipelineVersion\":\"v2-media-2\"");
+        assertThat(executionMapper.steps(request).stream().map(ExecutionMapper.StepRow::stage).toList())
+                .isEqualTo(com.aistudio.production.contract.RealMediaProfile.order("v2-media-2"));
+        assertThat(jdbc.queryForObject("""
+                SELECT JSON_UNQUOTE(JSON_EXTRACT(input_json, '$.voiceId'))
+                FROM production_media_item WHERE production_request_id = ? AND kind = 'PROFILE'
+                """, String.class, request)).isEqualTo("Puck");
+        assertWorkerReason(request, "WAITING_FOR_USER");
+        var first = executor.open(request, "first-user-worker").orElseThrow();
+        assertWorkerReason(request, "LEASE_ACTIVE");
+        assertThat(executor.open(request, "competing-user-worker")).isEmpty();
+        assertThat(executor.runOnce("automatic-worker")).isFalse();
+        executor.close(first);
+        var second = executor.open(request, "second-user-worker").orElseThrow();
+        try {
+            assertThat(second.stage()).isEqualTo(ProductionStage.DISCOVER);
+            assertThat(second.owner().leaseEpoch()).isGreaterThan(first.owner().leaseEpoch());
+            var input = discoveryPort.input(request);
+            var fixed = PlanningJson.encode(new com.aistudio.production.contract.WorkerDiscoveryRequest(
+                    input, second.channelId(), "Science", second.limitKrw(), 1, List.of(), List.of("visualPotential")));
+            var issued = workerExchange.issue(second.owner(), second.stage(), fixed.json());
+            var files = new WorkerExchangeFiles(root);
+            files.publish(Kind.REQUEST, issued.identity(), PlanningJson.encode(issued).json());
+            assertThat(files.read(Kind.REQUEST, issued.identity())).isEqualTo(PlanningJson.encode(issued).json());
+            var response = PlanningJson.encode(discovery.responses.apply(input));
+            files.publish(Kind.DRAFT, issued.identity(),
+                    WorkerEnvelopes.writeDraft(issued.identity(), response.json(), json));
+            files.publish(Kind.RESULT, issued.identity(), WorkerEnvelopes.writeReview(
+                    issued.identity(), response.hash(), response.json(), json));
+            var draft = WorkerEnvelopes.draft(files.read(Kind.DRAFT, issued.identity()), json);
+            var review = WorkerEnvelopes.review(files.read(Kind.RESULT, issued.identity()), json);
+            assertThat(workerAdoption.adopt(second.owner(), fixed.json(), draft, review)).isTrue();
+        } finally {
+            executor.close(second);
+        }
+        var select = executor.open(request, "select-user-worker").orElseThrow();
+        try {
+            assertThat(select.stage()).isEqualTo(ProductionStage.SELECT);
+            assertThat(executor.selectWorker(select.owner())).isTrue();
+        } finally {
+            executor.close(select);
+        }
+    }
+
+    // ------------------------------------------------------------------ V2-05A fix (A-H01 ~ A-H03)
+
+    @Autowired com.aistudio.production.media.storage.MediaProfileMapper profileMapper;
+    @Autowired MediaFlow media;
+
+    private ChannelSettings strategySettings(String contentType, boolean strategy) {
+        return new ChannelSettings(contentType, 40, 60, 480, 720, DiscoveryFixtures.STRATEGY, DiscoveryFixtures.AUDIENCE,
+                "Energetic and clear", "Clean infographic", true,
+                strategy ? Map.of("realMedia", Map.of("contentStrategy", "ifnova")) : null);
+    }
+
+    @Autowired com.aistudio.production.media.product.RealMediaWork realMedia;
+
+    /** Holds the request lease with its IMAGE step running (attempt 1), as an IMAGE run does before dispatching. */
+    private MediaStageWork.Context runningImageContext(long request) {
+        long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'IMAGE'",
+                Long.class, request);
+        long epoch = jdbc.queryForObject("SELECT lease_epoch FROM production_request WHERE id = ?", Long.class, request) + 1;
+        jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = 1 WHERE id = ?", step);
+        jdbc.update("UPDATE production_request SET lease_owner = 'image-probe', lease_epoch = ?,"
+                + " lease_until = UTC_TIMESTAMP(6) + INTERVAL 5 MINUTE WHERE id = ?", epoch, request);
+        var stored = profileMapper.find(request);
+        var row = executionMapper.read(request);
+        return new MediaStageWork.Context(new ProductionCostPort.StepOwner(request, step, "image-probe", epoch),
+                row.channelId(), row.contentId(), row.runId(), port.scenesInput(request).snapshot().revisionId(), 1,
+                ProductionStage.IMAGE, stored.json(), stored.hash(), List.of(), () -> false, false);
+    }
+
+    /** Ends the probe lease and returns the IMAGE step to its waiting state without an attempt. */
+    private void releaseImageLease(long request, MediaStageWork.Context context) {
+        assertThat(executionMapper.release(request, "image-probe", context.owner().leaseEpoch())).isEqualTo(1);
+        jdbc.update("UPDATE production_step SET status = 'RETRY_WAIT', attempts = 0 WHERE id = ?",
+                context.owner().stepId());
+    }
+
+    private com.aistudio.production.contract.RealMediaProfile profileOf(long request) {
+        var stored = profileMapper.find(request);
+        assertThat(PlanningJson.matches(stored.json(), stored.hash())).isTrue();
+        return json.readValue(stored.json(), com.aistudio.production.contract.RealMediaProfile.class);
+    }
+
+    /** Simulates a request created by an earlier build: replaces its immutable profile row as the DB owner. */
+    private void replaceProfile(long request, com.aistudio.production.contract.RealMediaProfile profile) {
+        assertThat(root().update("DELETE FROM production_media_item WHERE production_request_id = ? AND kind = 'PROFILE'",
+                request)).isEqualTo(1);
+        assertThat(profileMapper.insert(request, PlanningJson.encode(profile))).isEqualTo(1);
+    }
+
+    private static com.aistudio.production.contract.RealMediaProfile legacy(
+            com.aistudio.production.contract.RealMediaProfile p, String strategy, String strategySha) {
+        return new com.aistudio.production.contract.RealMediaProfile(1, p.channelConfigId(), p.language(), p.voiceId(),
+                p.audioStyle(), p.subtitlesEnabled(), p.priceVersion(), p.executionMode(), p.approvedSkus(),
+                p.creativeProfile(), strategy, strategySha, null, p.supplierMode());
+    }
+
+    @Test
+    void ifnovaChannelsAndRequestsRequireEnglishUsOnTheServer() throws Exception {
+        Actor actor = Actor.admin(admin.id());
+        assertThatThrownBy(() -> channels.create(ApiTestSupport.uniqueKey("ifnova-ko"), "ko-KR", "UTC",
+                strategySettings("SHORTS", true), actor)).isInstanceOf(com.aistudio.shared.api.ApiException.class);
+        assertThatThrownBy(() -> channels.create(ApiTestSupport.uniqueKey("ifnova-long"), "en-US", "UTC",
+                strategySettings("LONGFORM", true), actor)).isInstanceOf(com.aistudio.shared.api.ApiException.class);
+        long korean = channels.create(ApiTestSupport.uniqueKey("ko-plain"), "ko-KR", "UTC",
+                strategySettings("SHORTS", false), actor).channel().id();
+        assertThatThrownBy(() -> channels.createConfigRevision(korean, 1, strategySettings("SHORTS", true), "bind", actor))
+                .isInstanceOf(com.aistudio.shared.api.ApiException.class);
+        long ifnova = channels.create(ApiTestSupport.uniqueKey("ifnova-en"), "en-US", "UTC",
+                strategySettings("SHORTS", true), actor).channel().id();
+        policies.create("CONTENT_TYPE", ifnova, "SHORTS", "LIFETIME", new BigDecimal("3000"), "UTC", null, actor);
+        long version = channels.get(ifnova).channel().version();
+        assertThatThrownBy(() -> channels.update(ifnova, version, null, "ko-KR", null, actor))
+                .isInstanceOf(com.aistudio.shared.api.ApiException.class);
+
+        long previous = channel;
+        channel = ifnova;
+        try {
+            discover(VENUS);
+            long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\",\"pipelineVersion\":\"v2-media-2\"");
+            var profile = profileOf(request);
+            assertThat(profile.language()).isEqualTo("en-US");
+            assertThat(profile.contentStrategy()).isEqualTo("ifnova");
+            assertThat(profile.prompts().outputSchema()).isEqualTo(WorkerInstructions.OUTPUT_SCHEMA);
+            assertThat(profile.prompts().worker().get(ProductionStage.SCRIPT).text())
+                    .contains("# IFNOVA — SCIENCE CONTENT MASTER PROMPT v1.0");
+            assertThat(profile.prompts().narrationStyle()).startsWith("Speak like a charismatic native American English");
+            // server defense: a channel row changed outside the service never yields a mismatched IFNOVA request
+            root().update("UPDATE channel SET language = 'ko-KR' WHERE id = ?", ifnova);
+            mvc.perform(post(PATH).with(ApiTestSupport.as(admin)).header("Idempotency-Key", ApiTestSupport.uniqueKey("drift"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"channelId\":\"" + ifnova + "\",\"contentType\":\"SHORTS\",\"pipelineVersion\":\"v2-media-2\"}"))
+                    .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("POLICY_VIOLATION"));
+            assertThat(profileOf(request).language()).isEqualTo("en-US"); // the earlier snapshot is preserved
+        } finally {
+            channel = previous;
+        }
+        // channels without a strategy keep their language and requests
+        long plain = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\",\"pipelineVersion\":\"v2-media-2\"");
+        assertThat(profileOf(plain).language()).isEqualTo("en");
+        assertThat(profileOf(plain).contentStrategy()).isNull();
+        assertThat(jdbc.queryForObject("""
+                SELECT JSON_CONTAINS_PATH(input_json, 'one', '$.contentStrategy')
+                FROM production_media_item WHERE production_request_id = ? AND kind = 'PROFILE'
+                """, Integer.class, plain)).isZero();
+    }
+
+    private org.springframework.test.web.servlet.ResultActions postRequest(long channelId, String type, String extra,
+            String key) throws Exception {
+        return mvc.perform(post(PATH).with(ApiTestSupport.as(admin)).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"channelId\":\"" + channelId + "\",\"contentType\":\"" + type + "\"" + extra + "}"));
+    }
+
+    /** Codex re-review repro (A-H01/A-M02): the existing fixed and discovery paths skipped the strategy policy. */
+    @Test
+    void ifnovaPolicyAppliesToEveryNewRequestPathAndKeepsStoredRequests() throws Exception {
+        Actor actor = Actor.admin(admin.id());
+        long ifnova = channels.create(ApiTestSupport.uniqueKey("ifnova-paths"), "en-US", "UTC",
+                strategySettings("SHORTS", true), actor).channel().id();
+        policies.create("CONTENT_TYPE", ifnova, "SHORTS", "LIFETIME", new BigDecimal("3000"), "UTC", null, actor);
+        policies.create("CONTENT_TYPE", ifnova, "LONGFORM", "LIFETIME", new BigDecimal("3000"), "UTC", null, actor);
+        String requests = "SELECT COUNT(*) FROM production_request WHERE channel_id = ?";
+
+        // LONGFORM through the existing fixed path (no pipelineVersion) is refused before anything is stored
+        postRequest(ifnova, "LONGFORM", "", ApiTestSupport.uniqueKey("long"))
+                .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("POLICY_VIOLATION"));
+        assertThat(jdbc.queryForObject(requests, Integer.class, ifnova)).isZero();
+
+        // en-US SHORTS on the existing discovery path and on v2-media-2 are created with English discovery
+        String stored = ApiTestSupport.uniqueKey("existing-path");
+        postRequest(ifnova, "SHORTS", "", stored).andExpect(status().isCreated());
+        long existing = jdbc.queryForObject("SELECT id FROM production_request WHERE request_key = ?", Long.class, stored);
+        assertThat(jdbc.queryForObject("SELECT pipeline_version FROM production_request WHERE id = ?", String.class,
+                existing)).isNotEqualTo("v2-media-2");
+        assertThat(jdbc.queryForObject("SELECT language FROM production_discovery WHERE production_request_id = ?",
+                String.class, existing)).isEqualTo("en-US");
+        String media = ApiTestSupport.uniqueKey("media-path");
+        postRequest(ifnova, "SHORTS", ",\"pipelineVersion\":\"v2-media-2\"", media).andExpect(status().isCreated());
+
+        // the channel language drifts outside the service: no new request of any path, Korean discovery never created
+        root().update("UPDATE channel SET language = 'ko-KR' WHERE id = ?", ifnova);
+        for (String extra : List.of("", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\"",
+                ",\"pipelineVersion\":\"v2-media-2\"")) {
+            postRequest(ifnova, "SHORTS", extra, ApiTestSupport.uniqueKey("drift"))
+                    .andExpect(status().isUnprocessableContent()).andExpect(jsonPath("$.code").value("POLICY_VIOLATION"));
+        }
+        postRequest(ifnova, "LONGFORM", "", ApiTestSupport.uniqueKey("drift-long"))
+                .andExpect(status().isUnprocessableContent());
+        assertThat(jdbc.queryForObject(requests, Integer.class, ifnova)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM production_discovery d JOIN production_request r ON r.id = d.production_request_id
+                WHERE r.channel_id = ? AND d.language <> 'en-US'
+                """, Integer.class, ifnova)).isZero();
+
+        // stored requests are untouched and their idempotent replays still answer
+        postRequest(ifnova, "SHORTS", "", stored).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(Long.toString(existing)));
+        postRequest(ifnova, "SHORTS", ",\"pipelineVersion\":\"v2-media-2\"", media).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT language FROM production_discovery WHERE production_request_id = ?",
+                String.class, existing)).isEqualTo("en-US");
+
+        // channels without a strategy keep every language, format and path
+        long korean = channels.create(ApiTestSupport.uniqueKey("ko-free"), "ko-KR", "UTC",
+                strategySettings("SHORTS", false), actor).channel().id();
+        policies.create("CONTENT_TYPE", korean, "SHORTS", "LIFETIME", new BigDecimal("3000"), "UTC", null, actor);
+        policies.create("CONTENT_TYPE", korean, "LONGFORM", "LIFETIME", new BigDecimal("3000"), "UTC", null, actor);
+        postRequest(korean, "SHORTS", "", ApiTestSupport.uniqueKey("ko-shorts")).andExpect(status().isCreated());
+        postRequest(korean, "LONGFORM", "", ApiTestSupport.uniqueKey("ko-long")).andExpect(status().isCreated());
+    }
+
+    @Test
+    void unavailableWorkerInstructionsWaitWithoutSpendingAttemptsAndResumeWhenRestored() throws Exception {
+        discover(VENUS);
+        long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\",\"pipelineVersion\":\"v2-media-2\"");
+        var frozen = profileOf(request);
+        replaceProfile(request, legacy(frozen, null, null)); // created before prompts were frozen
+        long epoch = jdbc.queryForObject("SELECT lease_epoch FROM production_request WHERE id = ?", Long.class, request);
+        for (int i = 0; i < 5; i++) {
+            assertThatThrownBy(() -> executor.open(request, "user-worker"))
+                    .isInstanceOf(WorkerInstructions.StrategyChanged.class).hasMessage("WORKER_INSTRUCTIONS_UNFROZEN");
+        }
+        var discoverStep = jdbc.queryForMap("SELECT status, attempts FROM production_step WHERE production_request_id = ?"
+                + " AND stage = 'DISCOVER'", request);
+        assertThat(discoverStep.get("status")).isEqualTo("PENDING");
+        assertThat(((Number) discoverStep.get("attempts")).intValue()).isZero();
+        var row = jdbc.queryForMap("SELECT lease_owner, lease_epoch FROM production_request WHERE id = ?", request);
+        assertThat(row.get("lease_owner")).isNull();
+        assertThat(((Number) row.get("lease_epoch")).longValue()).isEqualTo(epoch);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_worker_exchange WHERE production_request_id = ?",
+                Integer.class, request)).isZero();
+        assertWorkerReason(request, "INSTRUCTIONS_UNAVAILABLE");
+        // restoring the frozen prompts resumes normally with the first attempt
+        replaceProfile(request, frozen);
+        var session = executor.open(request, "user-worker").orElseThrow();
+        try {
+            assertThat(session.stage()).isEqualTo(ProductionStage.DISCOVER);
+            assertThat(WorkerInstructions.unavailable(session.stage(), session.profile())).isNull();
+            assertThat(jdbc.queryForObject("SELECT attempts FROM production_step WHERE id = ?", Integer.class,
+                    session.owner().stepId())).isEqualTo(1);
+        } finally {
+            executor.close(session);
+        }
+        assertWorkerReason(request, "WAITING_FOR_USER");
+    }
+
+    @Test
+    void changedStrategyBeforeNarrationWaitsWithoutAttemptOrDispatchAndResumesAfterRestore() throws Exception {
+        long request = plannedForNarration();
+        var frozen = profileOf(request);
+
+        // a request created before styles were frozen, whose strategy bundle no longer matches
+        replaceProfile(request, legacy(frozen, "ifnova", "0".repeat(64)));
+        Ports.narrationDuration.set(42);
+        try {
+            executor.runOnce("media-worker");
+            var tts = jdbc.queryForMap("SELECT status, attempts, last_error_code FROM production_step"
+                    + " WHERE production_request_id = ? AND stage = 'TTS'", request);
+            assertThat(tts.get("status")).isEqualTo("RETRY_WAIT");
+            assertThat(((Number) tts.get("attempts")).intValue()).isZero();
+            assertThat(tts.get("last_error_code")).isEqualTo("MEDIA_STRATEGY_CHANGED");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
+                    Integer.class, request)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_media_item WHERE production_request_id = ?"
+                    + " AND kind = 'TTS'", Integer.class, request)).isZero();
+            assertThat(jdbc.queryForObject("SELECT status FROM production_request WHERE id = ?", String.class, request))
+                    .isNotEqualTo("RECOVERY_REQUIRED");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_stage_result WHERE request_id = ?",
+                    Integer.class, request)).isEqualTo(3); // Worker results stay adopted
+
+            // the strategy bundle is restored (pack hash matches again): narration proceeds once, from attempt 1
+            replaceProfile(request, legacy(frozen, "ifnova",
+                    com.aistudio.production.content.ContentStrategies.require("ifnova").sha256()));
+            jdbc.update("UPDATE production_step SET retry_at = UTC_TIMESTAMP(6) WHERE production_request_id = ?"
+                    + " AND stage = 'TTS'", request);
+            assertThat(executor.runOnce("media-worker-restored")).isTrue();
+            var resumed = jdbc.queryForMap("SELECT status, attempts FROM production_step WHERE production_request_id = ?"
+                    + " AND stage = 'TTS'", request);
+            assertThat(resumed.get("status")).isEqualTo("SUCCEEDED");
+            assertThat(((Number) resumed.get("attempts")).intValue()).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
+                    Integer.class, request)).isEqualTo(1);
+        } finally {
+            Ports.narrationDuration.remove();
+        }
+    }
+
+    /** A v2-media-2 request whose five Worker stages are adopted, released and ready for TTS. */
+    private long plannedForNarration() throws Exception {
+        return plannedForNarration(List.of());
+    }
+
+    /** As above; the first reviewed scene carries the given sound events. */
+    private long plannedForNarration(List<DynamicScenePlan.SoundEvent> firstSceneSounds) throws Exception {
+        discover(VENUS);
+        long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\",\"pipelineVersion\":\"v2-media-2\"");
+        jdbc.update("""
+                UPDATE production_request SET lease_owner = 'manual', lease_epoch = 1,
+                    lease_until = UTC_TIMESTAMP(6) + INTERVAL 2 MINUTE, status = 'RUNNING'
+                WHERE id = ?
+                """, request);
+        long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'DISCOVER'",
+                Long.class, request);
+        jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = 1 WHERE id = ?", step);
+        var owner = new ProductionCostPort.StepOwner(request, step, "manual", 1);
+        var input = discoveryPort.input(request);
+        String fixed = PlanningJson.encode(new com.aistudio.production.contract.WorkerDiscoveryRequest(
+                input, channel, "Science", "3000", 1, List.of(), List.of("visualPotential"))).json();
+        var issued = workerExchange.issue(owner, ProductionStage.DISCOVER, fixed);
+        var canonical = PlanningJson.encode(discovery.responses.apply(input));
+        assertThat(workerAdoption.adopt(owner, fixed, new WorkerExchange.Draft(issued.identity(), canonical.json(),
+                canonical.hash()), new WorkerExchange.Review(issued.identity(), canonical.hash(), canonical.json(),
+                canonical.hash()))).isTrue();
+        long select = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'SELECT'",
+                Long.class, request);
+        assertThat(executor.selectWorker(new ProductionCostPort.StepOwner(request, select, "manual", 1))).isTrue();
+        var before = port.researchInput(request);
+        adoptWorkerPlanning(request, ProductionStage.RESEARCH, before, workerResearch(before));
+        var scriptInput = port.scriptInput(request);
+        Script script = provider.writeScript(scriptInput);
+        adoptWorkerPlanning(request, ProductionStage.SCRIPT, scriptInput, script);
+        var scenesInput = port.scenesInput(request);
+        var scenePlan = provider.planScenes(scenesInput);
+        var scenes = scenePlan.scenes().stream().map(draftScene -> {
+            String narration = script.segments().stream().filter(segment -> draftScene.segmentIds().contains(segment.id()))
+                    .map(Segment::narration).collect(java.util.stream.Collectors.joining(" "));
+            return new Scene(draftScene.id(), draftScene.order(), draftScene.segmentIds(), draftScene.estimatedDurationMs(),
+                    narration, draftScene.visualDescription(), draftScene.imagePrompt(), draftScene.direction(),
+                    draftScene.transition(), narration);
+        }).toList();
+        var intents = scenes.stream().map(scene -> new DynamicScenePlan.Scene(scene.id(), scene.segmentIds(),
+                scene.estimatedDurationMs(), DynamicScenePlan.Media.IMAGE, List.of(), false,
+                DynamicScenePlan.Priority.NORMAL, scene == scenes.getFirst() ? firstSceneSounds : List.of())).toList();
+        adoptWorkerPlanning(request, ProductionStage.SCENES, scenesInput,
+                new Scenes(scenePlan.visualStyle(), scenes, new DynamicScenePlan(1, intents)));
+        assertThat(executionMapper.release(request, "manual", 1)).isEqualTo(1);
+        return request;
+    }
+
+    /** Same JSON shape as the supported snapshot, but a format this app does not know (Codex repro A-H03). */
+    private static com.aistudio.production.contract.RealMediaProfile unsupportedPrompts(
+            com.aistudio.production.contract.RealMediaProfile p) {
+        var f = p.prompts();
+        return new com.aistudio.production.contract.RealMediaProfile(1, p.channelConfigId(), p.language(), p.voiceId(),
+                p.audioStyle(), p.subtitlesEnabled(), p.priceVersion(), p.executionMode(), p.approvedSkus(),
+                p.creativeProfile(), p.contentStrategy(), p.contentStrategySha256(),
+                new com.aistudio.production.contract.FrozenPrompts(2, f.outputSchema(), f.worker(), f.narrationStyle(),
+                        f.narrationHookStyle()), p.supplierMode());
+    }
+
+    static DynamicScenePlan.SoundEvent criticalImpact() {
+        return new DynamicScenePlan.SoundEvent("bang", DynamicScenePlan.Category.SFX, "the rock lands", "playful",
+                List.of("impact"), new DynamicScenePlan.Anchor(DynamicScenePlan.AnchorType.SCENE_START, null), 0, null,
+                null, DynamicScenePlan.Priority.CRITICAL, DynamicScenePlan.Portrayal.STYLISTIC);
+    }
+
+    static String breakAudioLibrary(String fault) throws IOException {
+        switch (fault) {
+            case "missing" -> writeAudioLibrary(AUDIO_ROOT, false, true);
+            case "rights" -> writeAudioLibrary(AUDIO_ROOT, true, false);
+            default -> java.nio.file.Files.write(AUDIO_ROOT.resolve("sfx-impact.wav"), silentWav(801));
+        }
+        return switch (fault) {
+            case "missing" -> "MEDIA_AUDIO_CRITICAL_MISSING";
+            case "rights" -> "MEDIA_AUDIO_RIGHTS";
+            default -> "MEDIA_AUDIO_INTEGRITY";
+        };
+    }
+
+    private Map<String, Object> stageStep(long request, String stage) {
+        return jdbc.queryForMap("SELECT status, attempts, last_error_code, retry_at FROM production_step"
+                + " WHERE production_request_id = ? AND stage = ?", request, stage);
+    }
+
+    /** Required sounds are verified before any paid stage freezes or sends anything (approved audio precheck). */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"missing", "rights", "hash"})
+    void unreadySoundLibraryHoldsPaidStagesWithoutAttemptsOrSpendAndResumesWhenFixed(String fault) throws Exception {
+        long request = plannedForNarration(List.of(criticalImpact()));
+        int reservations = jdbc.queryForObject("SELECT COUNT(*) FROM budget_reservation", Integer.class);
+        Ports.narrationDuration.set(42);
+        try {
+            String code = breakAudioLibrary(fault);
+            // the second pass is a restarted executor (new owner) and keeps the same contract
+            for (String worker : List.of("media-worker", "media-worker-restarted")) {
+                jdbc.update("UPDATE production_step SET retry_at = NULL WHERE production_request_id = ? AND stage = 'TTS'",
+                        request);
+                executor.runOnce(worker);
+                var tts = stageStep(request, "TTS");
+                assertThat(tts.get("status")).isEqualTo("RETRY_WAIT");
+                assertThat(((Number) tts.get("attempts")).intValue()).isZero();
+                assertThat(tts.get("last_error_code")).isEqualTo(code);
+                assertThat(tts.get("retry_at")).isNotNull();
+            }
+            assertThat(count(OPERATIONS, request)).isZero();
+            assertThat(count(TTS_ITEMS, request)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_reservation", Integer.class)).isEqualTo(reservations);
+            var row = jdbc.queryForMap("SELECT status, lease_owner FROM production_request WHERE id = ?", request);
+            assertThat(row.get("status")).isNotEqualTo("RECOVERY_REQUIRED");
+            assertThat(row.get("lease_owner")).isNull();
+
+            // the library is fixed: the same request resumes and narrates once from attempt 1
+            writeAudioLibrary(AUDIO_ROOT, true, true);
+            // and breaks again while the narration is sent, so the next paid stage sees the broken library
+            onNarrationSend.set(() -> {
+                try {
+                    breakAudioLibrary(fault);
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            });
+            jdbc.update("UPDATE production_step SET retry_at = UTC_TIMESTAMP(6) WHERE production_request_id = ? AND stage = 'TTS'",
+                    request);
+            assertThat(executor.runOnce("media-worker-fixed")).isTrue();
+            var tts = stageStep(request, "TTS");
+            assertThat(tts.get("status")).isEqualTo("SUCCEEDED");
+            assertThat(((Number) tts.get("attempts")).intValue()).isEqualTo(1);
+            assertThat(count(OPERATIONS, request)).isEqualTo(1);
+
+            // the library broke after narration: paid images and clips waited before anything was frozen or sent
+            var image = stageStep(request, "IMAGE");
+            assertThat(image.get("status")).isEqualTo("RETRY_WAIT");
+            assertThat(((Number) image.get("attempts")).intValue()).isZero();
+            assertThat(image.get("last_error_code")).isEqualTo(code);
+            assertThat(count(OPERATIONS, request)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM production_media_item i JOIN production_step s ON s.id = i.production_step_id
+                    WHERE i.production_request_id = ? AND s.stage = 'IMAGE' AND i.kind <> 'PROFILE'
+                    """, Integer.class, request)).isZero();
+            // a frozen and sent narration is only recovered, never held by the current library
+            assertThat(media.audioUnavailableBeforeFreeze(request, ProductionStage.TTS)).isNull();
+
+            // right before an IMAGE dispatch the check runs under the running IMAGE lease on the measured narration
+            // timeline (AP-R03): it reads and verifies the TTS alignment, so a damaged alignment is reported too
+            var imageContext = runningImageContext(request);
+            assertThat(realMedia.audioUnavailable(imageContext)).isEqualTo(code);
+            writeAudioLibrary(AUDIO_ROOT, true, true);
+            assertThat(realMedia.audioUnavailable(imageContext)).isNull();
+            // the measured read is lease-bound: a context whose lease is no longer current cannot read the alignment
+            releaseImageLease(request, imageContext);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> realMedia.audioUnavailable(imageContext))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(count(OPERATIONS, request)).isEqualTo(1);
+
+            // the library is fixed again: IMAGE resumes past the sound check
+            writeAudioLibrary(AUDIO_ROOT, true, true);
+            jdbc.update("UPDATE production_step SET retry_at = UTC_TIMESTAMP(6) WHERE production_request_id = ?"
+                    + " AND stage = 'IMAGE'", request);
+            executor.runOnce("media-worker-images");
+            var resumed = stageStep(request, "IMAGE");
+            assertThat(String.valueOf(resumed.get("last_error_code"))).doesNotStartWith("MEDIA_AUDIO_");
+            assertThat(count(OPERATIONS, request)).isEqualTo(1);
+        } finally {
+            onNarrationSend.set(() -> {});
+            writeAudioLibrary(AUDIO_ROOT, true, true);
+            Ports.narrationDuration.remove();
+        }
+    }
+
+    /**
+     * AP-R02: the previous process froze the narration input and stopped before reserving it. On restart the frozen
+     * item is the only kind that can still reach the supplier, so it is checked right before its first dispatch: a
+     * broken library holds it with no new attempt, reservation or send, and the same item is sent once after the fix.
+     */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"missing", "rights", "hash"})
+    void narrationFrozenBeforeARestartIsCheckedBeforeItsFirstDispatch(String fault) throws Exception {
+        long request = plannedForNarration(List.of(criticalImpact()));
+        long step = ((Number) ttsStep(request).get("id")).longValue();
+        // the stopped process: TTS started (attempt 1), froze its narration item, and its lease expired
+        jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = 1, started_at = UTC_TIMESTAMP(6)"
+                + " WHERE id = ?", step);
+        jdbc.update("UPDATE production_request SET status = 'RUNNING' WHERE id = ?", request);
+        var frozen = media.freeze(new ProductionCostPort.StepOwner(request, step, "stopped-worker", 0),
+                ProductionStage.TTS, false, true);
+        assertThat(frozen.items()).hasSize(1).allSatisfy(item -> assertThat(item.operationId()).isNull());
+        int reservations = jdbc.queryForObject("SELECT COUNT(*) FROM budget_reservation", Integer.class);
+        var sends = new AtomicInteger();
+        onNarrationSend.set(sends::incrementAndGet);
+        Ports.narrationDuration.set(42);
+        try {
+            String code = breakAudioLibrary(fault);
+            executor.runOnce("media-worker-restarted");
+            var held = ttsStep(request);
+            assertThat(held.get("status")).isEqualTo("RECOVERY_REQUIRED");
+            assertThat(((Number) held.get("attempts")).intValue()).isEqualTo(1); // the interrupted attempt, kept
+            assertThat(held.get("last_error_code")).isEqualTo(code);
+            assertThat(held.get("retry_at")).isNotNull();
+            assertThat(count(OPERATIONS, request)).isZero();
+            assertThat(count(TTS_ITEMS, request)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_reservation", Integer.class)).isEqualTo(reservations);
+            assertThat(sends).hasValue(0);
+            assertThat(jdbc.queryForObject("SELECT lease_owner FROM production_request WHERE id = ?", String.class,
+                    request)).isNull();
+            // not claimable again before the recheck time
+            assertThat(executor.runOnce("media-worker-early")).isFalse();
+
+            // a second restart while the library is still broken keeps the same hold
+            makeDue(request);
+            executor.runOnce("media-worker-restarted-again");
+            assertThat(ttsStep(request).get("last_error_code")).isEqualTo(code);
+            assertThat(((Number) ttsStep(request).get("attempts")).intValue()).isEqualTo(1);
+            assertThat(count(OPERATIONS, request)).isZero();
+            assertThat(sends).hasValue(0);
+
+            // the library is fixed: the same frozen item is sent once, still on the interrupted attempt
+            writeAudioLibrary(AUDIO_ROOT, true, true);
+            makeDue(request);
+            assertThat(executor.runOnce("media-worker-fixed")).isTrue();
+            var resumed = ttsStep(request);
+            assertThat(resumed.get("status")).isEqualTo("SUCCEEDED");
+            assertThat(((Number) resumed.get("attempts")).intValue()).isEqualTo(1);
+            assertThat(count(OPERATIONS, request)).isEqualTo(1);
+            assertThat(count(TTS_ITEMS, request)).isEqualTo(1);
+            assertThat(sends).hasValue(1);
+            assertThat(jdbc.queryForObject("SELECT operation_id FROM production_media_item WHERE id = ?", Long.class,
+                    frozen.items().getFirst().id())).isNotNull();
+        } finally {
+            onNarrationSend.set(() -> {});
+            writeAudioLibrary(AUDIO_ROOT, true, true);
+            Ports.narrationDuration.remove();
+        }
+    }
+
+    /**
+     * V2-05 paid policy: the TTS maximum charge is not verified, so a bill above the reservation must be caught. The
+     * actual usage is recorded as the cost and the request's spending is blocked, so no later paid stage reserves or
+     * sends (the shared permit check, see ProductionCostIT#overrunsAreRecordedAndBlockSubsequentSpending).
+     */
+    @Test
+    void narrationBilledAboveItsReservationIsRecordedAndBlocksFurtherPaidDispatch() throws Exception {
+        long request = plannedForNarration(List.of(criticalImpact()));
+        Ports.narrationDuration.set(42);
+        Ports.narrationOutputTokens.set(5_000_000L); // far above the reserved max_output_tokens
+        try {
+            executor.runOnce("media-worker-overrun");
+        } finally {
+            Ports.narrationDuration.remove();
+            Ports.narrationOutputTokens.remove();
+        }
+        var tts = jdbc.queryForMap("""
+                SELECT r.estimate_original, r.recognized_cost_krw, r.reserved_remaining_krw FROM provider_operation o
+                JOIN production_step s ON s.id = o.production_step_id
+                JOIN budget_reservation r ON r.id = o.reservation_id
+                WHERE o.production_request_id = ? AND s.stage = 'TTS'
+                """, request);
+        BigDecimal reserved = (BigDecimal) tts.get("estimate_original");
+        BigDecimal recognized = (BigDecimal) tts.get("recognized_cost_krw");
+        // 100 x 10 / 1M + 5,000,000 x 10 / 1M KRW: the billed usage, not the reservation
+        assertThat(recognized).isGreaterThanOrEqualTo(new BigDecimal("50"));
+        assertThat(recognized).isGreaterThan(reserved);
+        assertThat((BigDecimal) tts.get("reserved_remaining_krw")).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(jdbc.queryForObject("SELECT spending_blocked FROM production_request WHERE id = ?", Boolean.class,
+                request)).isTrue();
+        // nothing after the narration reserves or sends
+        makeDue(request);
+        executor.runOnce("media-worker-after-overrun");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM provider_operation o JOIN production_step s ON s.id = o.production_step_id
+                WHERE o.production_request_id = ? AND s.stage <> 'TTS' AND s.stage IN ('IMAGE')
+                """, Integer.class, request)).isZero();
+        assertThat(count(OPERATIONS, request)).isEqualTo(1);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {200, 429, 503, 0})
+    void riskApprovalAuditExistsBeforeSendAndSurvivesRecovery(int status) throws Exception {
+        long request = plannedForNarration();
+        long step = ((Number) ttsStep(request).get("id")).longValue();
+        jdbc.update("""
+                UPDATE production_request SET lease_owner='manual',lease_epoch=1,
+                    lease_until=UTC_TIMESTAMP(6)+INTERVAL 2 MINUTE,status='RUNNING' WHERE id=?
+                """, request);
+        jdbc.update("UPDATE production_step SET status='RUNNING',attempts=1 WHERE id=?", step);
+        var owner = new ProductionCostPort.StepOwner(request, step, "manual", 1);
+        var frozen = media.freeze(owner, ProductionStage.TTS, false, true).items().getFirst();
+        var item = new MediaEffectPort.Item(owner, frozen.id());
+        var base = fixtureMediaSuppliers.sku("gemini", "gemini-3.8-flash-tts").orElseThrow();
+        var contract = new ProductionMediaSupplier.RiskScope(base.namespace(), base.endpoint(), base.sku(),
+                base.priceVersion(), base.validUntil(), ApprovedSku.GEMINI_TTS_RISK_SCOPE);
+        var now = java.time.Instant.now();
+        var risk = new ApprovedSku.RiskAcceptance("review-user", now.minusSeconds(1), now.plusSeconds(60),
+                "test-decision", contract);
+        var accepted = new ApprovedSku(true, base.namespace(), base.sku(), base.output(), base.endpoint(),
+                base.priceVersion(), base.currency(), base.unitPrices(), base.validUntil(), false, true,
+                base.rights(), null, risk);
+        var sends = new AtomicInteger();
+        ProviderHttp offline = call -> {
+            sends.incrementAndGet();
+            var snapshot = json.readTree(riskDispatchAudit(request));
+            assertThat(snapshot.path("approval").path("decisionRef").asString()).isEqualTo("test-decision");
+            assertThat(snapshot.path("approval").path("contract").path("model").asString()).isEqualTo(base.endpoint());
+            assertThat(snapshot.path("approval").path("contract").path("priceVersion").asString()).isEqualTo(base.priceVersion());
+            assertThat(snapshot.path("inputSha256").asString()).isEqualTo(frozen.inputHash());
+            assertThat(snapshot.path("maximumAmount").asString()).isNotBlank();
+            if (status == 0) {
+                throw new ProviderHttp.Indeterminate("offline connection loss", new IOException("fixture"));
+            }
+            var audio = Map.of("type", "audio", "mime_type", "audio/wav", "data",
+                    java.util.Base64.getEncoder().encodeToString(silentWav(800)));
+            return new ProviderHttp.Reply(status, "application/json", json.writeValueAsBytes(Map.of(
+                    "status", "completed", "steps", List.of(Map.of("content", List.of(audio))))));
+        };
+        var adapter = new com.aistudio.production.media.provider.GeminiTtsSupplier(accepted, frozen.inputJson(), offline,
+                () -> "x".repeat(24), json, java.time.Clock.systemUTC());
+        var result = realEffects.executeReal(item, adapter.quote(), adapter);
+        String audit = riskDispatchAudit(request);
+        assertThat(sends).hasValue(1);
+        if (status == 0) {
+            assertThat(result.disposition()).isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
+            assertThat(jdbc.queryForObject("SELECT status FROM provider_operation WHERE production_request_id=?",
+                    String.class, request)).isEqualTo("UNKNOWN");
+            jdbc.update("""
+                    UPDATE production_request SET cancel_requested_at=UTC_TIMESTAMP(6),lease_owner='after-restart',
+                        lease_epoch=2,lease_until=UTC_TIMESTAMP(6)+INTERVAL 2 MINUTE WHERE id=?
+                    """,request);
+            var restarted = new com.aistudio.production.media.provider.GeminiTtsSupplier(base, frozen.inputJson(),
+                    call -> { throw new AssertionError("UNKNOWN cannot make a provider call"); },
+                    () -> "x".repeat(24), json, java.time.Clock.systemUTC());
+            var recovered = new MediaEffectPort.Item(new ProductionCostPort.StepOwner(request,step,"after-restart",2),
+                    frozen.id());
+            assertThat(realEffects.recoverReal(recovered, restarted).disposition())
+                    .isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
+        } else {
+            assertThat(result.disposition()).isEqualTo(ProductionCostPort.Disposition.RECEIPT);
+            assertThat(jdbc.queryForObject("SELECT status FROM provider_operation WHERE production_request_id=?",
+                    String.class, request)).isEqualTo("SETTLED");
+        }
+        assertThat(riskDispatchAudit(request)).isEqualTo(audit);
+        assertThat(count(OPERATIONS, request)).isEqualTo(1);
+    }
+
+    private String riskDispatchAudit(long request) {
+        return jdbc.queryForObject("""
+                SELECT a.details_json FROM audit_event a JOIN provider_operation o ON a.entity_id=CAST(o.id AS CHAR)
+                WHERE a.action='PRODUCTION_PROVIDER_RISK_ACCEPTED' AND a.entity_type='provider_operation'
+                  AND o.production_request_id=?
+                """, String.class, request);
+    }
+
+    private Map<String, Object> ttsStep(long request) {
+        return jdbc.queryForMap("SELECT id, status, attempts, last_error_code, retry_at FROM production_step"
+                + " WHERE production_request_id = ? AND stage = 'TTS'", request);
+    }
+
+    private int count(String sql, long request) {
+        return jdbc.queryForObject(sql, Integer.class, request);
+    }
+
+    private static final String OPERATIONS = "SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?";
+    private static final String TTS_ITEMS = "SELECT COUNT(*) FROM production_media_item WHERE production_request_id = ?"
+            + " AND kind = 'TTS'";
+
+    @Test
+    void unsupportedFrozenPromptsNeverDispatchNarrationAndResumeOnceRestored() throws Exception {
+        long request = plannedForNarration();
+        var frozen = profileOf(request);
+        replaceProfile(request, unsupportedPrompts(frozen));
+        int reservations = jdbc.queryForObject("SELECT COUNT(*) FROM budget_reservation", Integer.class);
+        long epoch = jdbc.queryForObject("SELECT lease_epoch FROM production_request WHERE id = ?", Long.class, request);
+        Ports.narrationDuration.set(42);
+        try {
+            for (int i = 0; i < 3; i++) {
+                jdbc.update("UPDATE production_step SET retry_at = NULL WHERE production_request_id = ? AND stage = 'TTS'",
+                        request);
+                executor.runOnce("media-worker-" + i);
+                var tts = ttsStep(request);
+                assertThat(tts.get("status")).isEqualTo("RETRY_WAIT");
+                assertThat(((Number) tts.get("attempts")).intValue()).isZero();
+                assertThat(tts.get("last_error_code")).isEqualTo("MEDIA_PROMPTS_UNSUPPORTED");
+                assertThat(tts.get("retry_at")).isNotNull();
+            }
+            assertThat(count(OPERATIONS, request)).isZero();
+            assertThat(count(TTS_ITEMS, request)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_reservation", Integer.class)).isEqualTo(reservations);
+            var row = jdbc.queryForMap("SELECT status, lease_owner FROM production_request WHERE id = ?", request);
+            assertThat(row.get("lease_owner")).isNull();
+            assertThat(row.get("status")).isNotEqualTo("RECOVERY_REQUIRED");
+            assertThat(jdbc.queryForObject("SELECT lease_epoch FROM production_request WHERE id = ?", Long.class, request))
+                    .isGreaterThanOrEqualTo(epoch);
+
+            // the supported snapshot is restored: one narration dispatch from attempt 1
+            replaceProfile(request, frozen);
+            jdbc.update("UPDATE production_step SET retry_at = UTC_TIMESTAMP(6) WHERE production_request_id = ?"
+                    + " AND stage = 'TTS'", request);
+            assertThat(executor.runOnce("media-worker-restored")).isTrue();
+            var resumed = ttsStep(request);
+            assertThat(resumed.get("status")).isEqualTo("SUCCEEDED");
+            assertThat(((Number) resumed.get("attempts")).intValue()).isEqualTo(1);
+            assertThat(count(OPERATIONS, request)).isEqualTo(1);
+        } finally {
+            Ports.narrationDuration.remove();
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"strategy", "schema"})
+    void narrationInterruptedBeforeFreezingIsRecheckedOnRecoveryAndKeepsItsAttempt(String change) throws Exception {
+        long request = plannedForNarration();
+        var frozen = profileOf(request);
+        // the previous process started TTS (attempt 1) and stopped before it froze any narration input
+        jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = 1, started_at = UTC_TIMESTAMP(6)"
+                + " WHERE production_request_id = ? AND stage = 'TTS'", request);
+        jdbc.update("UPDATE production_request SET status = 'RUNNING' WHERE id = ?", request);
+        replaceProfile(request, "strategy".equals(change) ? legacy(frozen, "ifnova", "0".repeat(64))
+                : unsupportedPrompts(frozen));
+        String code = "strategy".equals(change) ? "MEDIA_STRATEGY_CHANGED" : "MEDIA_PROMPTS_UNSUPPORTED";
+        int reservations = jdbc.queryForObject("SELECT COUNT(*) FROM budget_reservation", Integer.class);
+        Ports.narrationDuration.set(42);
+        try {
+            executor.runOnce("media-worker-restarted");
+            var tts = ttsStep(request);
+            assertThat(tts.get("status")).isEqualTo("RUNNING"); // still an interrupted step, resumed by recovery
+            assertThat(((Number) tts.get("attempts")).intValue()).isEqualTo(1);
+            assertThat(tts.get("last_error_code")).isEqualTo(code);
+            assertThat(tts.get("retry_at")).isNotNull();
+            assertThat(count(OPERATIONS, request)).isZero();
+            assertThat(count(TTS_ITEMS, request)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM budget_reservation", Integer.class)).isEqualTo(reservations);
+            var row = jdbc.queryForMap("SELECT status, lease_owner FROM production_request WHERE id = ?", request);
+            assertThat(row.get("status")).isNotEqualTo("RECOVERY_REQUIRED"); // not misread as MEDIA_INTERRUPTED
+            assertThat(row.get("lease_owner")).isNull();
+            // not claimable again until the recheck time
+            assertThat(executor.runOnce("media-worker-early")).isFalse();
+            assertThat(((Number) ttsStep(request).get("attempts")).intValue()).isEqualTo(1);
+
+            replaceProfile(request, "strategy".equals(change) ? legacy(frozen, "ifnova",
+                    com.aistudio.production.content.ContentStrategies.require("ifnova").sha256()) : frozen);
+            jdbc.update("UPDATE production_step SET retry_at = UTC_TIMESTAMP(6) WHERE production_request_id = ?"
+                    + " AND stage = 'TTS'", request);
+            assertThat(executor.runOnce("media-worker-resumed")).isTrue();
+            var resumed = ttsStep(request);
+            assertThat(resumed.get("status")).isEqualTo("SUCCEEDED");
+            assertThat(((Number) resumed.get("attempts")).intValue()).isEqualTo(1); // the interrupted attempt, kept
+            assertThat(count(OPERATIONS, request)).isEqualTo(1);
+            assertThat(count(TTS_ITEMS, request)).isEqualTo(1);
+
+            // once narration is frozen and sent, a later prompt or schema change never blocks its recovery
+            long step = ((Number) resumed.get("id")).longValue();
+            replaceProfile(request, unsupportedPrompts(frozen));
+            assertThat(media.narrationUnavailable(request)).isNull();
+            assertThat(executionMapper.deferStep(request, step, "MEDIA_PROMPTS_UNSUPPORTED", 1_000_000)).isZero();
+        } finally {
+            Ports.narrationDuration.remove();
+        }
+    }
+
+    private void assertWorkerReason(long id, String reason) throws Exception {
+        mvc.perform(get(PATH + "/" + id).with(ApiTestSupport.as(admin)))
+                .andExpect(status().isOk()).andExpect(ApiTestSupport.matchesContract())
+                .andExpect(jsonPath("$.worker.reason").value(reason));
+    }
+
+    @Test
+    void cueApprovalIsBoundToThePendingHashAndAuditedOnce() throws Exception {
+        long request = create("SHORTS", ",\"pipelineVersion\":\"v2-media-2\"");
+        String hash = "a".repeat(64);
+        jdbc.update("UPDATE production_request SET status = 'RUNNING' WHERE id = ?", request);
+        jdbc.update("""
+                UPDATE production_step SET attempts = 3, status = 'RETRY_WAIT', last_error_code = 'MEDIA_CUE_REVIEW_REQUIRED'
+                WHERE production_request_id = ? AND stage = 'RENDER'
+                """, request);
+        jdbc.update("""
+                INSERT INTO production_media_cue_review(production_request_id, source_sha256, pending_json)
+                VALUES (?, ?, ?)
+                """, request, hash, """
+                [{"key":"s1/hit","sceneId":"s1","category":"FOLEY","fromMs":100,"toMs":1000}]
+                """);
+        var url = PATH + "/" + request + "/cue-review";
+        mvc.perform(get(url).with(ApiTestSupport.as(admin))).andExpect(status().isOk())
+                .andExpect(ApiTestSupport.matchesContract()).andExpect(jsonPath("$.cues[0].key").value("s1/hit"));
+        String body = "{\"sourceSha256\":\"%s\",\"positions\":{\"s1/hit\":500}}".formatted(hash);
+        mvc.perform(post(url).with(ApiTestSupport.as(admin)).contentType(MediaType.APPLICATION_JSON)
+                .content(body.replace(hash, "b".repeat(64)))).andExpect(status().isConflict());
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(url).with(ApiTestSupport.as(admin)).contentType(MediaType.APPLICATION_JSON)
+                    .content(body)).andExpect(status().isOk()).andExpect(ApiTestSupport.matchesContract())
+                    .andExpect(jsonPath("$.positions['s1/hit']").value(500));
+        }
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_event WHERE action = 'MEDIA_CUE_APPROVE' AND entity_id = ?
+                """, Integer.class, Long.toString(request))).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT last_error_code FROM production_step WHERE production_request_id = ? AND stage = 'RENDER'
+                """, String.class, request)).isNull();
+        assertThat(renderAttempts(request)).isEqualTo(2);
+    }
+
+    @Test
+    void motionReviewResumesOnlyAfterAllCurrentAssetsAreApproved() throws Exception {
+        long request = create("SHORTS", ",\"pipelineVersion\":\"v2-media-2\"");
+        var fixtures = new com.aistudio.content.ContentFixtures(root());
+        long config = jdbc.queryForObject("SELECT channel_config_id FROM production_request WHERE id = ?", Long.class, request);
+        var content = fixtures.content(channel, fixtures.topic(channel), config);
+        long run = fixtures.activate(content.contentId(), content.revisionId(), 1);
+        jdbc.update("""
+                UPDATE production_request SET content_id = ?, run_id = ?, selection_hash = ?, status = 'RUNNING'
+                WHERE id = ?
+                """, content.contentId(), run, "1".repeat(64), request);
+        long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id=? AND stage='IMAGE'",
+                Long.class, request);
+        var scenes = List.of(motionAsset(request, step, content.contentId(), run, "s1"),
+                motionAsset(request, step, content.contentId(), run, "s2"));
+        String hash = PlanningJson.encode(scenes).hash();
+        var reviewCode = com.aistudio.production.media.product.MediaMotionReviews.HOLD_CODE;
+        long render = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id=? AND stage='RENDER'",
+                Long.class, request);
+        jdbc.update("""
+                UPDATE production_request SET lease_owner='render-hold', lease_epoch=1,
+                    lease_until=UTC_TIMESTAMP(6) + INTERVAL 2 MINUTE WHERE id=?
+                """, request);
+        jdbc.update("UPDATE production_step SET attempts=3, status='RUNNING' WHERE id=?", render);
+        var owner = new ProductionCostPort.StepOwner(request, render, "render-hold", 1);
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(motionReviews, "pending", owner, hash, scenes);
+        assertThat(executionMapper.holdMedia(request, render, reviewCode)).isEqualTo(1);
+        assertThat(executionMapper.release(request, "render-hold", 1)).isEqualTo(1);
+        String url = PATH + "/" + request + "/motion-review";
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get(url).with(ApiTestSupport.as(admin))).andExpect(status().isOk())
+                .andExpect(ApiTestSupport.matchesContract()).andExpect(jsonPath("$.scenes[1].direction").value("jump"));
+        mvc.perform(get(PATH + "/" + request + "/media/" + scenes.getFirst().assetId()).with(ApiTestSupport.as(admin)))
+                .andExpect(status().isOk());
+        String first = PlanningJson.encode(Map.of("sourceSha256", hash, "sceneId", "s1", "reason", "Object moved")).json();
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(url).with(ApiTestSupport.as(admin)).contentType(MediaType.APPLICATION_JSON).content(first))
+                    .andExpect(status().isOk()).andExpect(ApiTestSupport.matchesContract())
+                    .andExpect(jsonPath("$.approvals.s1").value("Object moved"));
+        }
+        assertThat(renderAttempts(request)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("""
+                SELECT last_error_code FROM production_step WHERE production_request_id=? AND stage='RENDER'
+                """, String.class, request)).isEqualTo(reviewCode);
+        var second = first.replace("s1", "s2");
+        String relative = jdbc.queryForObject("SELECT relative_path FROM production_media_asset WHERE id=?",
+                String.class, Long.parseLong(scenes.getFirst().assetId()));
+        Path clip = Path.of(mediaRoot).resolve(relative);
+        byte[] original = java.nio.file.Files.readAllBytes(clip);
+        try {
+            java.nio.file.Files.write(clip, new byte[original.length]);
+            assertThat(approveMotionStatus(url, second)).isEqualTo(409);
+        } finally {
+            java.nio.file.Files.write(clip, original);
+        }
+        mvc.perform(post(url).with(ApiTestSupport.as(admin)).contentType(MediaType.APPLICATION_JSON)
+                        .content(second.replace(hash, "0".repeat(64)))).andExpect(status().isConflict());
+        jdbc.update("UPDATE production_request SET cancel_requested_at=UTC_TIMESTAMP(6) WHERE id=?", request);
+        mvc.perform(post(url).with(ApiTestSupport.as(admin)).contentType(MediaType.APPLICATION_JSON).content(second))
+                .andExpect(status().isConflict());
+        // Isolated fixture reset, then simulate concurrent retries of the final approval.
+        jdbc.update("UPDATE production_request SET cancel_requested_at=NULL WHERE id=?", request);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var calls = pool.invokeAll(List.<java.util.concurrent.Callable<Integer>>of(
+                    () -> approveMotionStatus(url, second), () -> approveMotionStatus(url, second)));
+            assertThat(calls.get(0).get()).isEqualTo(200);
+            assertThat(calls.get(1).get()).isEqualTo(200);
+        }
+        assertThat(renderAttempts(request)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_event WHERE action='MEDIA_MOTION_APPROVE' AND entity_id=?
+                """, Integer.class, Long.toString(request))).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id=?",
+                Integer.class, request)).isZero();
+    }
+
+    private int approveMotionStatus(String url, String body) throws Exception {
+        return mvc.perform(post(url).with(ApiTestSupport.as(admin)).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andReturn().getResponse().getStatus();
+    }
+
+    private int renderAttempts(long request) {
+        return jdbc.queryForObject("SELECT attempts FROM production_step WHERE production_request_id=? AND stage='RENDER'",
+                Integer.class, request);
+    }
+
+    private com.aistudio.production.media.product.MediaMotionReviews.Scene motionAsset(
+            long request, long step, long content, long run, String scene) throws IOException {
+        long item = insertRealMediaItem(request, step, "video:" + scene, PlanningJson.encode(Map.of()));
+        jdbc.update("UPDATE production_media_item SET state='ACTIVE',attempt_no=1,lease_epoch=1 WHERE id=?", item);
+        var attempt = new com.aistudio.production.contract.MediaStore.Attempt(channel, content, run, item, 1);
+        var role = Role.NORMALIZED_VIDEO;
+        var store = new com.aistudio.production.media.storage.WorkspaceMediaStore(Path.of(mediaRoot));
+        var identity = store.stage(attempt, role, new java.io.ByteArrayInputStream(scene.getBytes(StandardCharsets.UTF_8)), 32);
+        store.commit(attempt, role, identity);
+        jdbc.update("""
+                INSERT INTO production_media_asset (item_id, role, attempt_no, writer_epoch, relative_path,
+                    mime_type, byte_length, sha256, lineage_json, rights_json, state, created_at)
+                VALUES (?, 'NORMALIZED_VIDEO', 1, 1, ?, 'video/mp4', ?, ?, '{}', '{}', 'STAGED', UTC_TIMESTAMP(6))
+                """, item, attempt.relativePath(role), identity.bytes(), identity.sha256());
+        jdbc.update("UPDATE production_media_asset SET state='FINAL',finalized_at=UTC_TIMESTAMP(6) WHERE item_id=?", item);
+        jdbc.update("UPDATE production_media_item SET state='APPLIED' WHERE id=?", item);
+        long asset = jdbc.queryForObject("SELECT id FROM production_media_asset WHERE item_id=?", Long.class, item);
+        return new com.aistudio.production.media.product.MediaMotionReviews.Scene(scene, Long.toString(asset),
+                identity.sha256(), "jump", "jump over an obstacle", "SUBJECT_MOTION_UNCERTAIN");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {-2, -1, 0, 42, 61})
+    void reviewedWorkerPlanningHandsOffToNarration(int narrationSeconds) throws Exception {
+        boolean appPipeline = narrationSeconds > 0;
+        discover(VENUS);
+        if (narrationSeconds == -2) {
+            doReturn(SupplierMode.FAKE).when(fixtureMediaSuppliers).mode();
+        }
+        long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\",\"pipelineVersion\":\"v2-media-2\"");
+        jdbc.update("""
+                UPDATE production_request SET pipeline_version = 'v2-media-2', lease_owner = 'manual',
+                    lease_epoch = 1, lease_until = UTC_TIMESTAMP(6) + INTERVAL 2 MINUTE, status = 'RUNNING'
+                WHERE id = ?
+                """, request);
+        long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'DISCOVER'",
+                Long.class, request);
+        jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = 1 WHERE id = ?", step);
+        var owner = new ProductionCostPort.StepOwner(request, step, "manual", 1);
+        var input = discoveryPort.input(request);
+        String fixed = PlanningJson.encode(new com.aistudio.production.contract.WorkerDiscoveryRequest(
+                input, channel, "Science", "3000", 1, List.of(), List.of("visualPotential"))).json();
+        var issued = workerExchange.issue(owner, ProductionStage.DISCOVER, fixed);
+        var malformed = PlanningJson.encode(Map.of("version", 1));
+        var badDraft = new WorkerExchange.Draft(issued.identity(), malformed.json(), malformed.hash());
+        var badReview = new WorkerExchange.Review(issued.identity(), malformed.hash(), malformed.json(), malformed.hash());
+        assertThatThrownBy(() -> workerAdoption.adopt(owner, fixed, badDraft, badReview))
+                .isInstanceOf(RuntimeException.class);
+        var canonical = PlanningJson.encode(discovery.responses.apply(input));
+        var draft = new WorkerExchange.Draft(issued.identity(), canonical.json(), canonical.hash());
+        var review = new WorkerExchange.Review(issued.identity(), canonical.hash(), canonical.json(), canonical.hash());
+        assertThat(workerAdoption.adopt(owner, fixed, draft, review)).isTrue();
+        assertThat(workerAdoption.adopt(owner, fixed, draft, review)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT worker_exchange_id FROM production_discovery WHERE production_request_id = ?",
+                Long.class, request)).isEqualTo(issued.identity().jobId());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
+                Integer.class, request)).isZero();
+
+        long select = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'SELECT'",
+                Long.class, request);
+        assertThat(executor.selectWorker(new ProductionCostPort.StepOwner(request, select, "manual", 1))).isTrue();
+        assertThat(jdbc.queryForObject("SELECT status FROM production_step WHERE id = ?", String.class, select))
+                .isEqualTo("SUCCEEDED");
+        assertThat(jdbc.queryForObject("SELECT selection_hash FROM production_request WHERE id = ?", String.class, request))
+                .matches("[0-9a-f]{64}");
+        var before = port.researchInput(request);
+        long research = jdbc.queryForObject(
+                "SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'RESEARCH'",
+                Long.class, request);
+        jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = 1 WHERE id = ?", research);
+        var researchOwner = new ProductionCostPort.StepOwner(request, research, "manual", 1);
+        var inputJson = PlanningJson.encode(before);
+        var researchJob = workerExchange.issue(researchOwner, ProductionStage.RESEARCH, inputJson.json());
+        jdbc.update("UPDATE production_request SET selection_hash = SHA2('changed', 256) WHERE id = ?", request);
+        var researchDraft = new WorkerExchange.Draft(researchJob.identity(), canonical.json(), canonical.hash());
+        var researchReview = new WorkerExchange.Review(researchJob.identity(), canonical.hash(), canonical.json(), canonical.hash());
+        assertThatThrownBy(() -> workerAdoption.adopt(researchOwner, inputJson.json(), researchDraft, researchReview))
+                .isInstanceOf(IllegalStateException.class);
+        jdbc.update("UPDATE production_request SET selection_hash = ? WHERE id = ?", before.snapshot().selectionHash(), request);
+        assertThatThrownBy(() -> jdbc.update("UPDATE production_request SET limit_krw = 3001 WHERE id = ?", request))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+
+        long other = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\"");
+        assertThatThrownBy(() -> jdbc.update("""
+                UPDATE production_discovery SET worker_exchange_id = ?, response_json = ?, response_hash = ?,
+                    generated_at = UTC_TIMESTAMP(6) WHERE production_request_id = ?
+                """, issued.identity().jobId(), canonical.json(), canonical.hash(), other))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+        assertThatThrownBy(() -> jdbc.update("""
+                UPDATE production_discovery SET response_json = ?, response_hash = ?, generated_at = UTC_TIMESTAMP(6)
+                WHERE production_request_id = ?
+                """, canonical.json(), canonical.hash(), other))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+
+        assertThatThrownBy(() -> new com.aistudio.production.contract.ProductionPlanning.ResultRef(
+                1L, ProductionStage.RESEARCH, canonical.hash(), 2L)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new com.aistudio.production.contract.ProductionPlanning.ResultRef(
+                null, ProductionStage.RESEARCH, canonical.hash(), null)).isInstanceOf(IllegalArgumentException.class);
+        adoptWorkerPlanning(request, ProductionStage.RESEARCH, before, workerResearch(before));
+        var scriptInput = port.scriptInput(request);
+        assertThat(scriptInput.researchRef().operationId()).isNull();
+        assertThat(scriptInput.researchRef().workerExchangeId()).isNotNull();
+        Script script = provider.writeScript(scriptInput);
+        adoptWorkerPlanning(request, ProductionStage.SCRIPT, scriptInput, script);
+        var scenesInput = port.scenesInput(request);
+        assertThat(scenesInput.scriptRef().operationId()).isNull();
+        var scenePlan = provider.planScenes(scenesInput);
+        var scenes = scenePlan.scenes().stream().map(draftScene -> {
+            String narration = script.segments().stream().filter(segment -> draftScene.segmentIds().contains(segment.id()))
+                    .map(Segment::narration).collect(java.util.stream.Collectors.joining(" "));
+            return new Scene(draftScene.id(), draftScene.order(), draftScene.segmentIds(), draftScene.estimatedDurationMs(),
+                    narration, draftScene.visualDescription(), draftScene.imagePrompt(), draftScene.direction(),
+                    draftScene.transition(), narration);
+        }).toList();
+        var intents = scenes.stream().map(scene -> new DynamicScenePlan.Scene(scene.id(), scene.segmentIds(),
+                scene.estimatedDurationMs(), DynamicScenePlan.Media.IMAGE, List.of(), false,
+                DynamicScenePlan.Priority.NORMAL, List.of())).toList();
+        adoptWorkerPlanning(request, ProductionStage.SCENES, scenesInput,
+                new Scenes(scenePlan.visualStyle(), scenes, new DynamicScenePlan(1, intents)));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_stage_result WHERE request_id = ?"
+                + " AND worker_exchange_id IS NOT NULL AND operation_id IS NULL", Integer.class, request)).isEqualTo(3);
+        var view = planning(request);
+        assertThat(view.path("executionMode").asString()).isEqualTo("USER_FILE_WORKER");
+        assertThat(view.path("results")).hasSize(3).allSatisfy(row -> {
+            assertThat(row.path("operationId").isNull()).isTrue();
+            assertThat(row.path("workerExchangeId").asString()).matches("[1-9][0-9]*");
+        });
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
+                Integer.class, request)).isZero();
+        if (appPipeline) {
+            // Leave the other request awaiting its user-side Worker rather than competing for the executor.
+            jdbc.update("UPDATE production_request SET pipeline_version = 'v2-media-2' WHERE id = ?", other);
+            assertThat(executionMapper.release(request, "manual", 1)).isEqualTo(1);
+            Ports.narrationDuration.set(narrationSeconds);
+            try {
+                assertThat(executor.runOnce("media-after-worker")).isTrue();
+            } finally {
+                Ports.narrationDuration.remove();
+            }
+            assertThat(jdbc.queryForObject("""
+                    SELECT status FROM production_step
+                    WHERE production_request_id = ? AND stage = 'TTS'
+                    """, String.class, request)).isEqualTo(narrationSeconds == 42 ? "SUCCEEDED" : "FAILED");
+            if (narrationSeconds > 60) {
+                assertThat(jdbc.queryForObject("""
+                        SELECT last_error_code FROM production_step
+                        WHERE production_request_id = ? AND stage = 'TTS'
+                        """, String.class, request)).isEqualTo("MEDIA_NARRATION_DURATION");
+            } else {
+                assertThat(jdbc.queryForObject("""
+                        SELECT last_error_code FROM production_step
+                        WHERE production_request_id = ? AND stage = 'IMAGE'
+                        """, String.class, request)).isEqualTo("MEDIA_PLAN_HOLD");
+                assertThat(executor.runOnce("held-plan-must-not-retry")).isFalse();
+            }
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
+                    Integer.class, request)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("""
+                    SELECT target_key FROM production_media_item
+                    WHERE production_request_id = ? AND kind = 'TTS' AND state = 'APPLIED'
+                    """, String.class, request)).isEqualTo("narration");
+        } else {
+            verifyRealSupplierLifecycle(request, narrationSeconds);
+        }
+    }
+
+    private Research workerResearch(ResearchInput input) {
+        Research sample = provider.research(input);
+        var sources = sample.sources().stream().map(source -> {
+            var fixture = trustedDocuments.find(source.documentHash()).orElseThrow();
+            String text = fixture.text() + "\nMock server-held document.";
+            String hash = com.aistudio.content.command.CanonicalJson.sha256Hex(text);
+            String url = "https://example.org/research/" + source.id();
+            var held = new TrustedDocuments.Document(hash, url, source.title(), source.publisher(), text, false);
+            doReturn(java.util.Optional.of(held)).when(trustedDocuments).find(hash);
+            return new Source(source.id(), SourceOrigin.RETRIEVED, SourceStatus.VERIFIED, url,
+                    source.title(), source.publisher(), "2026-11-29T00:00:00Z", hash);
+        }).toList();
+        return new Research(sample.question(), sample.angle(), sample.investigations(), sample.claims(),
+                sources, sample.limitations(), sample.scriptClaimIds());
+    }
+
+    private void adoptWorkerPlanning(long request, ProductionStage stage, Object input, Object output) {
+        long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND stage = ?",
+                Long.class, request, stage.name());
+        jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = ? WHERE id = ?",
+                stage == ProductionStage.RESEARCH ? 2 : 1, step);
+        var owner = new ProductionCostPort.StepOwner(request, step, "manual", 1);
+        var fixed = PlanningJson.encode(input);
+        var exchange = workerExchange.issue(owner, stage, fixed.json());
+        var payload = PlanningJson.encode(output);
+        var draft = new WorkerExchange.Draft(exchange.identity(), payload.json(), payload.hash());
+        var review = new WorkerExchange.Review(exchange.identity(), payload.hash(), payload.json(), payload.hash());
+        assertThat(workerAdoption.adopt(owner, fixed.json(), draft, review)).isTrue();
+        assertThat(workerAdoption.adopt(owner, fixed.json(), draft, review)).isFalse();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {5, 10, 7})
+    void wanFakeReservationMatchesFrozenLength(int seconds) throws Exception {
+        doReturn(SupplierMode.FAKE).when(fixtureMediaSuppliers).mode();
+        long request = plannedForNarration();
+        long step = jdbc.queryForObject("""
+                SELECT id FROM production_step WHERE production_request_id=? AND stage='IMAGE'
+                """, Long.class, request);
+        jdbc.update("""
+                UPDATE production_request SET lease_owner='manual',lease_epoch=1,
+                    lease_until=UTC_TIMESTAMP(6)+INTERVAL 2 MINUTE,status='RUNNING' WHERE id=?
+                """, request);
+        jdbc.update("UPDATE production_step SET status='RUNNING',attempts=1 WHERE id=?", step);
+        var owner = new ProductionCostPort.StepOwner(request, step, "manual", 1);
+        String path = "wan/v2.6/image-to-video/flash";
+        var now = java.time.Instant.now();
+        var sku = new ApprovedSku(true, "fal", path, ProductionMediaSupplier.Output.IMAGE_TO_VIDEO, path,
+                "test-price", "KRW", Map.of(ApprovedSku.Unit.SECOND, new BigDecimal("5")), now.plusSeconds(600),
+                true, true, new ApprovedSku.Rights("fixture", "ref", "review", now, ""), "wan/v2.6");
+        var http = org.mockito.Mockito.spy(new com.aistudio.production.media.provider.FakeProviderHttp(
+                Map.of(path, "wan/v2.6"), null, json));
+        byte[] frame = {1, 2, 3};
+        String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(frame));
+        var encoded = PlanningJson.encode(new com.aistudio.production.media.provider.ProviderInputs.Video(1, "fal", path,
+                "test-price", "scene-" + seconds, "an object moves", "", hash, seconds, "720p"));
+        long item = insertRealMediaItem(request, step, "video:" + seconds, encoded);
+        var supplier = new com.aistudio.production.media.provider.FalQueueSupplier(sku, encoded.json(), http,
+                () -> "xxxx:xxxx", json, java.time.Clock.systemUTC(), sha -> frame);
+        if (seconds == 7) {
+            assertThatThrownBy(supplier::quote).isInstanceOfSatisfying(
+                    com.aistudio.production.media.provider.ProviderBlocked.class,
+                    error -> assertThat(error.code()).isEqualTo("PROVIDER_VIDEO_DURATION_UNSUPPORTED"));
+            assertThat(count(OPERATIONS, request)).isZero();
+            verify(http, never()).send(any());
+            return;
+        }
+        var quote = supplier.quote();
+        var maximum = BigDecimal.valueOf(seconds * 5);
+        assertThat(quote.maximumAmount()).isEqualByComparingTo(maximum);
+        assertThat(realEffects.executeReal(new MediaEffectPort.Item(owner, item), quote, supplier).disposition())
+                .isEqualTo(ProductionCostPort.Disposition.WAITING);
+        assertThat(jdbc.queryForObject("""
+                SELECT b.estimate_original FROM budget_reservation b JOIN provider_operation o ON o.reservation_id=b.id
+                JOIN production_media_item i ON i.operation_id=o.id WHERE i.id=?
+                """, BigDecimal.class, item)).isEqualByComparingTo(maximum);
+        var capture = org.mockito.ArgumentCaptor.forClass(ProviderHttp.Call.class);
+        verify(http).send(capture.capture());
+        var payload = json.readTree(capture.getValue().body());
+        assertThat(payload.path("duration").asString()).isEqualTo(Integer.toString(seconds));
+        assertThat(payload.path("generate_audio").asBoolean(true)).isFalse();
+    }
+
+    private void verifyRealSupplierLifecycle(long request, int scenario) throws IOException {
+        long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'IMAGE'",
+                Long.class, request);
+        jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = 1 WHERE id = ?", step);
+        var owner = new ProductionCostPort.StepOwner(request, step, "manual", 1);
+        var encoded = PlanningJson.encode(Map.of("sku", "fixture-image", "providerNamespace", "fixture-account",
+                "priceVersion", "approved-fixture"));
+        long first = insertRealMediaItem(request, step, "image:first", encoded);
+        long second = insertRealMediaItem(request, step, "image:second", encoded);
+        var supplier = org.mockito.Mockito.mock(ProductionMediaSupplier.class);
+        org.mockito.Mockito.when(supplier.capability()).thenReturn(new ProductionMediaSupplier.Capability(
+                "fixture-account", "fixture-image", ProductionMediaSupplier.Output.IMAGE, true, false, 0, 1280, 1280));
+        var binding = new ProductionMediaSupplier.Binding(scenario == -2 ? SupplierMode.FAKE : SupplierMode.REAL,
+                "isolated-test-route");
+        org.mockito.Mockito.when(supplier.binding()).thenReturn(binding);
+        var job = new ProductionMediaSupplier.JobId("fixture-account", "fixture-job-" + request);
+        org.mockito.Mockito.when(supplier.submit(any(), any())).thenReturn(
+                new ProductionMediaSupplier.Accepted(job), new ProductionMediaSupplier.Unknown());
+        org.mockito.Mockito.when(supplier.poll(job)).thenReturn(new ProductionMediaSupplier.Observation(
+                ProductionMediaSupplier.JobState.SUCCEEDED, null));
+        org.mockito.Mockito.when(supplier.retrieve(org.mockito.ArgumentMatchers.eq(job), any(), anyBoolean())).thenReturn(new MediaEffectPort.ProviderResult(
+                new MediaEffectPort.ExecutionProof("fixture-request", "fixture-result", BigDecimal.ONE, "KRW",
+                        "isolated receipt"), Ports.payloads(ProductionStage.IMAGE)));
+        var quote = new ProductionMediaSupplier.Quote("fixture-image", "approved-fixture", "KRW",
+                BigDecimal.ONE, java.time.Instant.now().plusSeconds(120));
+        var item = new MediaEffectPort.Item(owner, first);
+        assertThat(realEffects.executeReal(item, quote, supplier).disposition())
+                .isEqualTo(ProductionCostPort.Disposition.WAITING);
+        if (scenario == -2) {
+            verifyModeChangeDoesNotCallSupplier(owner, second, item, quote, supplier);
+            doReturn(SupplierMode.REAL).when(fixtureMediaSuppliers).mode();
+            assertThat(executionMapper.release(request, "manual", 1)).isEqualTo(1);
+            executor.runOnce("restart-with-real-settings");
+            assertThat(jdbc.queryForObject("SELECT last_error_code FROM production_step WHERE id = ?",
+                    String.class, step)).isEqualTo("MEDIA_SUPPLIER_MODE_MISMATCH");
+            verify(supplier, never()).poll(any());
+            return;
+        }
+        if (scenario == -1) {
+            // An unsupported current prompt snapshot or an unusable sound library must not block settlement of an
+            // already accepted job.
+            replaceProfile(request, unsupportedPrompts(profileOf(request)));
+            try {
+                writeAudioLibrary(AUDIO_ROOT, false, false);
+                verifyCancelledJobSettles(request, step, encoded, job, supplier);
+            } finally {
+                writeAudioLibrary(AUDIO_ROOT, true, true);
+            }
+            return;
+        }
+        var result = realEffects.recoverReal(item, supplier);
+        assertThat(result.disposition()).isEqualTo(ProductionCostPort.Disposition.RECEIPT);
+        assertThat(result.receipt().outcome()).isEqualTo(ProductionCostPort.Outcome.RESULT_ADOPTED);
+        assertThat(realEffects.recoverReal(item, supplier).receipt()).isEqualTo(result.receipt());
+        mediaEffects.apply(item, result.receipt().operationId());
+        var row = executionMapper.read(request);
+        var context = new MediaStageWork.Context(owner, row.channelId(), row.contentId(), row.runId(),
+                port.scenesInput(request).snapshot().revisionId(), 1, ProductionStage.IMAGE,
+                "{}", "", List.of(), () -> false, false);
+        assertThat(storedAssets.inputs(context, ProductionStage.IMAGE, Role.NORMALIZED_IMAGE))
+                .extracting(MediaAssets.Stored::targetKey).containsExactly("image:first");
+
+        var unknownItem = new MediaEffectPort.Item(owner, second);
+        assertThat(realEffects.executeReal(unknownItem, quote, supplier).disposition())
+                .isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
+        assertThat(realEffects.executeReal(unknownItem, quote, supplier).disposition())
+                .isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
+        assertThat(realEffects.recoverReal(unknownItem, supplier).disposition())
+                .isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
+        verify(supplier, times(2)).submit(any(), any());
+        verify(supplier, times(1)).poll(job);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM provider_operation
+                WHERE production_request_id = ? AND status = 'UNKNOWN'
+                """, Integer.class, request)).isEqualTo(1);
+        long unknown = jdbc.queryForObject("""
+                SELECT id FROM provider_operation WHERE production_request_id = ? AND status = 'UNKNOWN'
+                """, Long.class, request);
+        var recoveredJob = new ProductionMediaSupplier.JobId("fixture-account", "confirmed-" + unknown);
+        var evidence = com.aistudio.content.command.CanonicalJson.sha256Hex("independently confirmed fixture job");
+        assertThatThrownBy(() -> realEffects.attachKnownJob(unknown, recoveredJob, evidence, Actor.system()))
+                .isInstanceOf(com.aistudio.shared.api.ApiException.class);
+        realEffects.attachKnownJob(unknown, recoveredJob, evidence, Actor.admin(admin.id()));
+        realEffects.attachKnownJob(unknown, recoveredJob, evidence, Actor.admin(admin.id()));
+        org.mockito.Mockito.when(supplier.poll(recoveredJob)).thenReturn(new ProductionMediaSupplier.Observation(
+                ProductionMediaSupplier.JobState.SUCCEEDED, null));
+        org.mockito.Mockito.when(supplier.retrieve(org.mockito.ArgumentMatchers.eq(recoveredJob), any(), anyBoolean())).thenReturn(new MediaEffectPort.ProviderResult(
+                new MediaEffectPort.ExecutionProof("confirmed-request", "confirmed-result", BigDecimal.ONE, "KRW",
+                        "confirmed receipt"), Ports.payloads(ProductionStage.IMAGE)));
+        var recovered = realEffects.recoverReal(unknownItem, supplier);
+        assertThat(recovered.receipt().operationId()).isEqualTo(unknown);
+        assertThat(recovered.receipt().outcome()).isEqualTo(ProductionCostPort.Outcome.RESULT_ADOPTED);
+        verify(supplier, times(2)).submit(any(), any());
+        verify(supplier, times(1)).poll(recoveredJob);
+    }
+
+    private void verifyModeChangeDoesNotCallSupplier(ProductionCostPort.StepOwner owner, long unsentId,
+            MediaEffectPort.Item accepted, ProductionMediaSupplier.Quote quote, ProductionMediaSupplier fake) {
+        // A new adapter instance represents the configuration loaded by a restarted process.
+        var network = org.mockito.Mockito.mock(ProductionMediaSupplier.class);
+        var capability = fake.capability();
+        var route = fake.binding().route();
+        org.mockito.Mockito.when(network.capability()).thenReturn(capability);
+        org.mockito.Mockito.when(network.binding()).thenReturn(
+                new ProductionMediaSupplier.Binding(SupplierMode.REAL, route));
+        var unsent = new MediaEffectPort.Item(owner, unsentId);
+        assertThat(realEffects.executeReal(unsent, quote, network).disposition())
+                .isEqualTo(ProductionCostPort.Disposition.REJECTED);
+        assertThat(realEffects.recoverReal(accepted, network).disposition())
+                .isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
+        verify(network, never()).submit(any(), any());
+        verify(network, never()).poll(any());
+        verify(network, never()).retrieve(any(), any(), anyBoolean());
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?
+                """, Integer.class, owner.requestId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT b.supplier_mode FROM production_provider_binding b
+                JOIN provider_operation o ON o.id = b.operation_id WHERE o.production_request_id = ?
+                """, String.class, owner.requestId())).isEqualTo("FAKE");
+    }
+
+    private void verifyCancelledJobSettles(long request, long step, PlanningJson.Encoded encoded,
+            ProductionMediaSupplier.JobId job, ProductionMediaSupplier supplier) {
+        org.mockito.Mockito.when(supplier.retrieve(org.mockito.ArgumentMatchers.eq(job), any(),
+                org.mockito.ArgumentMatchers.eq(true))).thenReturn(new MediaEffectPort.ProviderResult(
+                new MediaEffectPort.ExecutionProof("fixture-request", "fixture-result", BigDecimal.ONE, "KRW",
+                        "isolated settlement"), List.of()));
+        jdbc.update("UPDATE production_request SET cancel_requested_at = UTC_TIMESTAMP(6) WHERE id = ?", request);
+        doReturn(supplier).when(fixtureMediaSuppliers).bind(encoded.json(), null);
+        assertThat(executionMapper.release(request, "manual", 1)).isEqualTo(1);
+        assertThat(executor.runOnce("cancel-known-job")).isTrue();
+        assertThat(executionMapper.read(request).status().name()).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("""
+                SELECT receipt_outcome FROM provider_operation WHERE production_request_id = ? AND applied_at IS NOT NULL
+                """, String.class, request)).isEqualTo("EXECUTED_FAILED");
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM production_media_asset WHERE item_id IN
+                    (SELECT id FROM production_media_item WHERE production_step_id = ?)
+                """, Integer.class, step)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT r.reserved_remaining_krw FROM budget_reservation r
+                JOIN provider_operation o ON r.id = o.reservation_id WHERE o.production_request_id = ?
+                """, BigDecimal.class, request)).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(jdbc.queryForObject("""
+                SELECT r.recognized_cost_krw FROM budget_reservation r
+                JOIN provider_operation o ON r.id = o.reservation_id WHERE o.production_request_id = ?
+                """, BigDecimal.class, request)).isEqualByComparingTo(BigDecimal.ONE);
+        verify(supplier, times(1)).submit(any(), any());
+        verify(supplier, times(1)).poll(job);
+        verify(supplier, times(1)).retrieve(org.mockito.ArgumentMatchers.eq(job),
+                org.mockito.ArgumentMatchers.argThat(q -> q.maximumAmount().compareTo(BigDecimal.ONE) == 0
+                        && "approved-fixture".equals(q.priceVersion()) && "KRW".equals(q.currency())),
+                org.mockito.ArgumentMatchers.eq(true));
+    }
+
+    private long insertRealMediaItem(long request, long step, String target, PlanningJson.Encoded encoded) {
+        jdbc.update("""
+                INSERT INTO production_media_item (production_request_id, production_step_id, target_key,
+                    generation, ordinal, kind, input_json, input_sha256, state, lease_epoch, created_at, updated_at)
+                VALUES (?, ?, ?, 1, 1, 'IMAGE', ?, ?, 'PENDING', 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                """, request, step, target, encoded.json(), encoded.hash());
+        return jdbc.queryForObject("SELECT id FROM production_media_item WHERE production_step_id = ? AND target_key = ?",
+                Long.class, step, target);
+    }
+
     @TestConfiguration
     static class Ports {
+        private static final ThreadLocal<Integer> narrationDuration = new ThreadLocal<>();
+        /** Billed output tokens the fixture narration reports in its usage; unset means no usage block. */
+        private static final ThreadLocal<Long> narrationOutputTokens = new ThreadLocal<>();
+
+        @Bean
+        @Primary
+        MediaSuppliers fixtureMediaSuppliers(JsonMapper json) {
+            var clock = java.time.Clock.systemUTC();
+            var sku = new ApprovedSku(true, "gemini", "gemini-3.8-flash-tts",
+                    ProductionMediaSupplier.Output.NARRATION, "gemini-3.8-flash-tts", "test-price", "KRW",
+                    Map.of(ApprovedSku.Unit.INPUT_TOKEN_PER_MILLION, BigDecimal.TEN,
+                            ApprovedSku.Unit.OUTPUT_TOKEN_PER_MILLION, BigDecimal.TEN),
+                    clock.instant().plus(java.time.Duration.ofDays(1)), true, true,
+                    new ApprovedSku.Rights("test only", "fixture", "test", clock.instant(), ""), null);
+            var image = new ApprovedSku(true, "fal", "fal-ai/flux/schnell",
+                    ProductionMediaSupplier.Output.IMAGE, "fal-ai/flux/schnell", "test-price", "KRW",
+                    Map.of(ApprovedSku.Unit.MEGAPIXEL, new BigDecimal("3001")), sku.validUntil(),
+                    true, true, sku.rights(), "fal-ai/flux/schnell");
+            ProviderHttp transport = call -> {
+                if (!"POST".equals(call.method()) || !"generativelanguage.googleapis.com".equals(call.uri().getHost())) {
+                    throw new AssertionError("Unexpected fixture media call");
+                }
+                onNarrationSend.get().run();
+                int sampleRate = 24_000;
+                int dataBytes = narrationDuration.get() * sampleRate * 2;
+                var wav = java.nio.ByteBuffer.allocate(44 + dataBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                wav.putInt(0x46464952).putInt(36 + dataBytes).putInt(0x45564157);
+                wav.putInt(0x20746d66).putInt(16).putShort((short) 1).putShort((short) 1);
+                wav.putInt(sampleRate).putInt(sampleRate * 2).putShort((short) 2).putShort((short) 16);
+                wav.putInt(0x61746164).putInt(dataBytes);
+                var audio = Map.of("type", "audio", "mime_type", "audio/wav",
+                        "data", java.util.Base64.getEncoder().encodeToString(wav.array()));
+                var reply = new java.util.LinkedHashMap<String, Object>();
+                reply.put("status", "completed");
+                reply.put("steps", List.of(Map.of("content", List.of(audio))));
+                Long billedOutput = narrationOutputTokens.get();
+                if (billedOutput != null) {
+                    reply.put("usage", Map.of("total_input_tokens", 100, "total_output_tokens", billedOutput,
+                            "total_thought_tokens", 0));
+                }
+                return new ProviderHttp.Reply(200, "application/json", json.writeValueAsBytes(reply));
+            };
+            return new MediaSuppliers(List.of(sku, image), transport, () -> "x".repeat(24),
+                    () -> "xxxx:xxxx", json, clock);
+        }
+
         @Bean
         @Primary
         MediaProcessRunner testMediaRunner() {
@@ -295,6 +1779,7 @@ class PlanningExecutionIT {
     @Autowired ProductionExecutor executor;
     @MockitoSpyBean PlanningExecutionPort port;
     @MockitoSpyBean PlanningProvider provider;
+    @MockitoSpyBean TrustedDocuments trustedDocuments;
     @Autowired ScriptedDiscoveryProvider discovery;
     @Autowired JsonMapper json;
     @Autowired ExecutionMapper executionMapper;

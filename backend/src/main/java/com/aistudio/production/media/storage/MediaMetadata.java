@@ -17,7 +17,9 @@ public final class MediaMetadata {
     private MediaMetadata() {}
 
     public static void require(Payload payload, JsonMapper json) {
-        long limit = payload.role() == Role.MP4 ? 100L * 1024 * 1024 : 16L * 1024 * 1024;
+        // 180 seconds of 48 kHz mono PCM (v2-media-3) are a little over 16 MiB
+        long limit = payload.role() == Role.MP4 ? 100L * 1024 * 1024
+                : payload.role() == Role.PCM_AUDIO ? 18L * 1024 * 1024 : 16L * 1024 * 1024;
         if (!MediaMime.accepts(payload.role(), payload.mimeType()) || payload.byteLimit() < 1
                 || payload.byteLimit() > limit || payload.lineageJson() == null || payload.rightsJson() == null
                 || payload.lineageJson().length() > 32768 || payload.rightsJson().length() > 32768

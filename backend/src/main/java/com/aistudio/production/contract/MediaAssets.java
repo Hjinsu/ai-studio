@@ -11,7 +11,11 @@ import com.aistudio.production.contract.MediaStore.Role;
 
 /** Fenced local output and verified input access for the media product worker. */
 public interface MediaAssets {
-    record Stored(long id, Role role, String mimeType, FileIdentity identity) {}
+    record Stored(long id, Role role, String mimeType, FileIdentity identity, String targetKey) {
+        public Stored(long id, Role role, String mimeType, FileIdentity identity) {
+            this(id, role, mimeType, identity, null);
+        }
+    }
 
     void publish(Context context, List<Payload> payloads) throws IOException;
 

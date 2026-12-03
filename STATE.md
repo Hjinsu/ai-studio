@@ -14,7 +14,550 @@
 | T09 | TODO | 성과 분석, 단일 채널 실험 |
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
+
+### V2-05B-FINAL · APPROVED · DONE (2026-12-03 KST)
+
+- **승인**: 사용자가 V2-05B 구현과 독립 검증 결과, 구형 개발 요청을 자동 변환하지 않는 방침, V21 처리 방침을 승인했다. main·`v2/integration` 병합은 별도 승인 범위다.
+- **최종 SHA**: 제품 `a97f465`(FIX3). 문서 `70ce6c2`(캐릭터 가이드). 브랜치 `feat/v2-05b-fake-core`.
+- **CI**: [PR #8](https://github.com/Hjinsu/ai-studio/pull/8)(`feat/v2-05b-fake-core` → `v2/integration`, 미병합) HEAD `70ce6c2`, [run 47039049309](https://github.com/Hjinsu/ai-studio/actions/runs/47039049309) 7/7 성공(Linux 단위·통합, Windows 단위, 프론트 2종, Edge E2E, OpenAPI, gitleaks).
+- **독립 검증**: Codex `48f87f3`(II-RV-01~05 해결), Claude `90d69b7`(III-RV-01 해결, 별도 JVM 잠금 검증, 단위 17/17, 통합 58/58, V20→V21 업그레이드).
+- **캐릭터 가이드**(`70ce6c2`): §0의 원본 경로 제어문자(개행, U+0001) 제거, 회사·집 PC 경로와 `%USERPROFILE%` 경로 표기, 1.0·1.1 공통 해시 기반 등록 절차(이름이 달라도 manifest 해시로 찾고, 다른 내용의 등록 파일은 덮어쓰지 않으며, `references.json`은 1.1일 때만 설치). 회사 PC에서 실제 실행으로 1.0 재확인·1.1 원본 없음 중단·충돌 중단·빈 폴더 등록을 확인했다.
+- **NOVA**: 회사 PC는 1.0만 등록(`%USERPROFILE%\AI-Studio-UI-Test\characters
+ova.0`, 6개 해시 일치, `references.json` 없음). 신규 제작 기본은 NOVA 1.1 유지(집 PC).
+- **V21 개발 DB 인수인계**: 집 PC의 UI 시험 DB(3318)는 옛 V21을 적용한 뒤 **체크섬만 갱신**됐다. `repair`는 backfill을 실행하지 않으므로 이 DB의 V20 revision(`exchange_ref`·`reviewer`·`policy_version`)이 채워졌다고 보지 않는다. 계속 쓰기 전에 백업 → 복제본에서 Flyway 이력·체크섬·V21 DDL·revision 데이터·승인·receipt·원장을 확인한다. 폐기 가능하면 새 격리 DB를 우선한다. 사용자 승인 없이 삭제·초기화하지 않는다. 운영 DB는 V19~V21 미적용이며 변경하지 않는다.
+- **남은 별도 작업**: LEGACY 비용 안전성 수정(실제 공급자 시험 전 필수), 통합 브랜치 병합 승인.
+
+### V2-05B-IMPL-FIX3 · IMPLEMENTED · 독립 검증 전 (2026-12-03 KST)
+
+- **담당과 범위**: Codex, `feat/v2-05b-fake-core`, 기준 `67ab807`, 3차 리뷰 `48f87f3`. 변경은 `AttemptFiles`, `MediaCostMapper`, `WorkspaceMediaStore`, 관련 테스트 네 파일 및 이 상태·배정 기록이다.
+- **III-RV-01**: 파일을 쓰다 중단되거나 파일 쓰기 후 DB 등록이 롤백되면 고정 `.partial`이 남아 같은 시도의 `CREATE_NEW`를 막았다. 동일 시도의 저장소 잠금으로 검사·정리·쓰기·DB 등록을 직렬화한다. 요청 행을 잠근 상태에서 현재 lease, PROVEN 상태, 미취소·기한 내, DB에 등록된 자산 부재를 확인한 뒤 해당 role의 partial만 정리한다. 다운로드 동안 요청 행 잠금을 해제하고 등록 직전에 조건을 재검사한다. FINAL·receipt·비용·원래 기한을 보존한다.
+- **기존 진행 요청**: 구형 참조 JSON의 버전·방향·해시는 읽히지만 `file`은 null이라 참조 사용이 거절된다. 참조 없는 샷도 새 영상 입력 해시와 기존 값이 달라 이미 발급된 operation의 재개는 충돌한다. 원래 해시의 receipt 재사용과 중복 발송 차단을 검증했다. 운영 V19~V21 미적용 기록과 알려진 v2-media-3 시험이 가짜 공급자 격리 DB였다는 기록에 근거해 구형 개발 요청 변환은 추가하지 않았다. 보존할 활성 요청이 발견되면 DB·파일·receipt를 보존하고 해당 버전과의 재개 호환성을 격리 복제본에서 먼저 확인한다.
+- **옛 V21 적용 DB**: 운영 미적용 근거는 이 문서의 구현 이력과 `origin/main`의 V21 이력 부재다. 운영 DB와 기존 격리 DB에는 접속하지 않았다. 옛 V21 성공 체크섬은 `1362780466`, 수정본은 `286377727`이다. 양쪽은 같은 최종 DDL을 목표로 하나 수정본만 V20 revision의 `exchange_ref`, `reviewer`, `policy_version`을 backfill한다.
+  - **폐기 가능한 격리 DB**: 옛 인스턴스를 건드리지 않고 새 격리 DB에서 V1~V21을 적용한다. 구형 데이터 회귀에는 V20 복제본 또는 검증된 fixture를 쓴다.
+  - **보존이 필요한 DB**: DB와 파일을 먼저 백업하고 격리 복제본에서 Flyway 이력의 성공·체크섬, V21 DDL·제약·트리거, 빈 `exchange_ref` 등 V20 revision 데이터, 승인·receipt·원장을 확인한다. 옛 V21 성공 및 스키마 일치가 확인돼도 체크섬 정합과 데이터 보정을 별도 검증한다. 데이터 보정이 필요하면 기존 적용 이력을 유지하고 승인된 후속 migration 경로를 검토한다. 실패 이력 또는 일부 DDL만 적용됐다면 승인된 V20 백업 복원 경로를 우선 검토한다. `repair`는 backfill을 실행하지 않으며, 기록 정합 조치도 복제본 검증과 별도 승인 뒤에만 적용한다.
+- **실행 결과**: 기준 코드에서 `aOneBytePartialDoesNotPreventRedeliveryOfTheSameAttempt`가 재전달 뒤 미정산 상태(KRW 0)로 실패했다. 별도 Windows JVM 두 개는 동일 시도 쓰기 중 두 번째 JVM의 잠금 획득과 삭제가 차단되고 첫 JVM이 원래 2바이트를 쓰는 것을 확인했다.
+  - JDK 21에서 `gradlew.bat :backend:test --tests '*WorkspaceMediaStoreTest' --tests '*CharacterReferencesTest' --tests '*ProductionSpecTest' --tests '*MigrationConventionTest'`로 17건 통과. 기존 FINAL, 쓰는 중인 partial, 다른 요청·시도 파일과 구형 참조 JSON을 검증했다.
+  - `gradlew.bat :backend:integrationTest --tests '*AttemptPipelineExecutionIT' --tests '*EffectAttemptIT' --tests '*AttemptProductionE2eIT' --tests '*DatabaseUpgradeIT' --tests '*ScriptApprovalIT' --no-build-cache`를 새 임시 MariaDB 11.8(loopback 3348)·FFmpeg 환경에서 실행했다. 58건 통과. 1바이트 중단과 DB 등록 전 롤백의 재전달, 만료 lease·만료 기한 차단, 원래 receipt 및 정산 재사용, 가짜 공급자 1회 dispatch, 기존 대본 승인과 V20 업그레이드를 포함한다. bootJar 빌드도 통과했다.
+  - 임시 DB에서 옛 V21을 적용한 뒤 수정본 Flyway 검증으로 `CHECKSUM_MISMATCH`를 재현했다. 양쪽 DB의 revision·spending hold·media item·media asset 테이블 DDL도 일치했다. 기존 DB의 repair·clean·체크섬 변경은 실행하지 않았다.
+- **다음**: FIX3 HEAD 독립 검증과 사용자 승인. 운영 기본값, 유료 공급자, 구독 Worker, NOVA 원본·UI 및 V2-05C 제품 통합에 변경 없음.
+
+### V2-05B-IMPL-FIX2 · IMPLEMENTED · 재검토 전 (2026-12-02 KST)
+
+- **브랜치**: `feat/v2-05b-fake-core`(기준 `7dde3f8`). Codex 2차 구현 리뷰(`9c3f991`) II-RV-01~05 수정, NOVA 1.1 등록, 실제 브라우저 시험.
+- **결함**
+  - II-RV-01 `728f1a5`: 움직임 판정과 효과음 위치를 편집에 실제로 쓰는 샷 자신의 프레임(`before`부터 `frames`개)으로만 계산한다. 이웃 샷과 겹치는 전환 여분은 근거로 쓰지 않는다. 회귀: `RealComposerFfmpegTest`, `AttemptProductionE2eIT.motionThatTheEditRemovesIsNotTheRequiredMotion`(수정 전 코드에서 실패 확인).
+  - II-RV-02 `939f3de`: 정산 뒤 파일 유실. 내용이 다르거나 시도 폴더는 있는데 파일이 없으면 확정 유실, 저장소에 닿지 않으면 최초 24시간 기한까지 대기한다. 확정 유실은 receipt·비용을 유지하고 item만 FAILED, `MEDIA_RESULT_UNRECOVERABLE` 보류로 사람이 결정한다(승인하면 새 예약으로 재생성). 취소는 파일 검증 없이 종료한다.
+  - II-RV-03 `939f3de`: 기한이 지난 뒤 도착하거나 기한을 넘겨 끝난 다운로드는 채택하지 않는다(기한 시각 자체 포함). 기한 안에 staging한 파일과 발급된 receipt는 계속 쓴다.
+  - II-RV-04 `939f3de`: `subtitlesEnabled=true` 채널의 `v2-media-3` 접수를 `POLICY_VIOLATION`으로 거부한다. 다른 파이프라인은 바꾸지 않았다.
+  - II-RV-05 `e0cf9c4`: V21이 기존 revision에 `v20:<id>`를 채운 뒤 고유 키를 만든다. V21은 운영 미적용이라 직접 고치고 해시를 재등록했다. UI 시험 DB(3318)의 checksum 한 행을 갱신했다. 기존 격리 DB 처리 기준은 위 FIX3 기록을 따른다.
+- **NOVA 1.1**(`9f4c2c1`): manifest `docs/guides/nova-1.1-references.json`. 원본 `%USERPROFILE%\AI-Studio-Assets\characters\nova\1.1`(무수정), 등록 `C:\Users\rlead\AI-Studio-UI-Test\characters\nova\1.1`. 신규 요청의 기본이며 1.0 기록은 유지한다. 다른 PC 등록은 `CHARACTER_LIBRARY_GUIDE.md` §0. 원본 특이점: 226×433 저해상도·회색 배경, `back_three_quarter.png` 왼쪽 끝에 이웃 그림 조각, 통합 시트는 JPG.
+- **실제 앱**: 요청 4(격리 DB 3318, 보호 실행기 `S:`, Edge, 가짜 공급자)가 대본 보류·화면 승인·제작·재생·다운로드까지 통과. H.264 1080×1920 30fps 38.77초, AAC 48kHz 2ch, 디코딩 오류 0, 다운로드 해시=저장 해시, 확정 ₩1,680=원장 합계, 남은 예약 0. 6개 샷 모두 NOVA 1.1 파일·해시가 이미지·클립 계보에 남았다. 이전 요청 1~3은 STANDIN 1.0 그대로다. 증거 `C:\Users\rlead\AI-Studio-UI-Test\evidence\nova-1.1-1`. 가짜 제작의 성공은 실제 AI 품질 검증이 아니다.
+- **테스트**: 단위 479(실패 0, skip 2: Linux 전용 1, 수동 도구 1), 보호 렌더 `RealComposerFfmpegTest` 7/7, 통합 378(실패 0, skip 1: Live Edge; `ProductMediaIT` 20/20 포함). 첫 전체 실행은 fixture 경로를 잘못 줘 단위 2·통합 20건이 `MEDIA_FIXTURE_UNAVAILABLE`로 실패했고 경로를 고쳐 전체를 재실행했다. 프론트 lint·typecheck·test 113·build, OpenAPI lint(오류 0, 경고 2)·생성 타입, gitleaks 0건.
+- **미실행**: CI(이 브랜치는 push 대상이 아니고 PR이 없다), 실제 공급자·구독 Worker, §25-5 이전 앱 롤백 리허설, 효과음이 배치된 `v2-media-3` 브라우저 제작(이번 요청의 효과음 0개).
+- **남은 관찰**: `WorkspaceMediaStore.stage`는 쓰기가 중간에 끊기면 `.partial`을 남기고 다음 시도가 `CREATE_NEW`에서 막힌다(24시간 뒤 실패 정산으로 끝남). 이번 5건 밖이라 고치지 않았다.
+- **다음**: 사용자 화면 확인, Codex 재검토(`eb335d4..HEAD`). V2-05C와 LEGACY 비용 안전성은 별도 작업이다.
+
+### V2-05B-UI-TEST · IMPLEMENTED · NOVA 파일 대기 (2026-12-02 KST)
+
+- **브랜치**: `feat/v2-05b-fake-core`. 기준 `eb335d4`(Codex 리뷰 대상, 변경 없음) 위의 후속 커밋. 작업은 별도 worktree `ai-studio-v2-05b-ui-test`에서 했다.
+- **캐릭터 참조**: 요청에 파일 경로·해시·버전·방향을 고정하고, SCENES 지시문에 목록을 넣고, 같은 파일을 이미지·영상 공급자에 전달한다. 로컬 가짜 공급자는 그 파일의 픽셀을 그대로 그린다. 프롬프트에만 등장하는 캐릭터는 `SPEC_REFERENCE_MISSING`으로 차단한다. 등록 방법은 `docs/guides/CHARACTER_LIBRARY_GUIDE.md` §0.
+- **화면**: 제작 시작의 `v2-media-3` 선택(서버 스위치는 기본 OFF), 제작 명세·캐릭터 참조 카드, 채택 결과 우선 표시와 미채택 이력.
+- **실제 앱**: 격리 MariaDB(3318), bootJar, 보호 미디어 실행기(`S:` 16 GiB, 전용 하위 폴더), Vite, Edge로 요청 → Worker 파일 교환 → 대본 보류·화면 승인 → 생성 → 재생·seek·다운로드 해시 → 비용 원장까지 통과. 다크·모바일 가로 넘침 0, 페이지 오류 0.
+- **정정**: IMPL2 기록의 "전용 scratch 볼륨이 이 PC에는 없다"는 확인하지 않은 잘못된 기록이었다. `S:`(AISCRATCH, 16 GiB)가 있고 그대로 쓸 수 있다. 시스템 설정은 바꾸지 않았다.
+- **테스트**: 단위 477(실패 0, skip 11), 통합 356(실패 0, skip 9, 격리 MariaDB 3317, FFmpeg 변수 없이). FFmpeg 변수를 주고 `AttemptProductionE2eIT`·`AttemptPipelineExecutionIT` 17건 통과. 프론트 lint·typecheck·test 113·build, OpenAPI lint·생성 타입 일치. 단위 첫 실행에서 `WindowsJobProcessTest` 1건이 JUnit 임시 폴더 삭제 실패로 떨어졌고 재실행에서 통과했다. 통합 첫 실행은 DB를 `--max-connections=300` 없이 띄운 실행 실수로 실패해 가이드 옵션으로 다시 실행했다.
+- **미검증**
+  - **NOVA 외형**: NOVA 원본 6개가 이 PC에 없고 작업 지시에도 첨부되지 않았다. 위 시험은 NOVA가 아닌 대역 그림(STANDIN)으로 했다. NOVA 파일을 등록한 뒤 `LIVE_CHARACTER=NOVA`로 다시 실행해야 한다.
+  - 미채택 결과의 브라우저 표시: 가짜 검수는 모두 통과하므로 실제 앱에서 생기지 않는다. 통합 테스트(조회)와 컴포넌트 테스트(화면)로 확인했다.
+  - 실제 공급자·구독 Worker, CI.
+- **DB**: migration 변경 없음.
+- **다음**: 사용자의 NOVA 파일 등록과 화면 확인, Codex 독립 리뷰.
+
+### V2-05B-IMPL2 · IMPLEMENTED · 독립 리뷰 전 (2026-12-02 KST)
+
+- **브랜치**: `feat/v2-05b-fake-core`(푸시됨). `bca8a14`(I-RV-01~04), `797ec05`(로컬 제작·복구·E2E), `77f4f60`(보류 API·화면), 롤백 도구와 이 기록 커밋.
+- **구현**
+  - Codex 1차 구현 리뷰(`0370dc2`) I-RV-01~04 수정과 회귀 테스트.
+  - Worker 교환의 대본 검수·승인, 제작 명세 채택, TTS·IMAGE·SUBTITLE·RENDER·METADATA·QC, 증거 → 파일 → 채택, 24시간 고정 기한 복구, receipt 재사용.
+  - 사용자 보류·재개: `GET/POST /api/v1/production-requests/{id}/hold`, 제작 상세 화면, OpenAPI와 생성 타입.
+  - §25-5 롤백 도구: `java -jar backend.jar rollback status | block --id <id> --max-request <id> | release --id <id>`. 4·6·7·8단계와 해제만 맡는다. 1~3·5·9·10단계(접수 중단, 프로세스 확인 등)는 운영자 절차다. 전역 지출 차단과 lease 0을 DB에서 확인하지 못하면 거부한다.
+  - fake 공급자는 `ai-studio.production.media.attempt-fake-suppliers=true`일 때만 배선한다(기본 OFF). 접수 스위치도 기본 OFF다.
+- **E2E**: `AttemptProductionE2eIT`가 파일 교환(DISCOVER→SCENES, 대본 REVISE 후 PASS)부터 MP4까지 실행한다. 생성된 MP4는 H.264 1080×1920, 38.77초, 1163프레임, 전체 디코딩 오류 0. API 다운로드 해시와 확정 비용(원장 합계)이 일치한다.
+- **테스트**(격리 MariaDB 3317): 단위 475(실패 0, skip 11), 통합 356(실패 0, skip 9, FFmpeg 변수 없이). `AttemptProductionE2eIT` 2건은 FFmpeg 변수를 주고 따로 통과했다. 프론트 lint·typecheck·test 110·build 통과, OpenAPI lint·생성 타입 일치. 빌드된 jar의 `rollback`을 빈 임시 DB에서 실행해 종료 코드를 확인했다.
+- **미검증**
+  - 실제 앱 기동으로 만드는 제작과 브라우저 화면(라이트·다크·모바일). (정정: 전용 scratch 볼륨 `S:`는 있다. V2-05B-UI-TEST 참고.) E2E는 보호 장치 없이 FFmpeg를 직접 실행하는 테스트 실행기를 썼다.
+  - §25-5 이전 앱 실제 빌드 회귀와 롤백 리허설, CI, `ProductMediaIT`(fixture·폰트 환경 없음), 실제 공급자·구독 Worker.
+  - 제작 시작 화면에는 `v2-media-3` 선택이 없다(API `pipelineVersion`으로만 생성).
+  - 검수 탈락으로 다시 만든 이미지·클립도 미디어 목록에 함께 보인다.
+- **DB**: V19~V21은 운영 DB에 적용하지 않았다. V21은 이 브랜치에만 있으며 적용 전이면 바꿀 수 있다(바꾸면 `MigrationConventionTest` 해시 재등록).
+- **다른 PC에서 재개**: 격리 MariaDB를 띄우고 `AI_STUDIO_IT_DB_HOST/PORT/USER/PASSWORD`를 설정한 뒤 `./gradlew :backend:integrationTest`. MP4 E2E는 `AI_STUDIO_TEST_FFMPEG_DIR`(ffmpeg·ffprobe 폴더)을, 파일을 남기려면 `AI_STUDIO_TEST_MEDIA_OUT`을 추가하고 `--tests '*AttemptProductionE2eIT'`로 실행한다. 이 변수만 준 채 전체를 돌리면 `ProductMediaIT`가 fixture·폰트 환경이 없어 실패한다.
+- **다음**: Codex 독립 리뷰. LEGACY 비용 안전성 수정은 별도 작업이다.
+
+### V2-05B-FAKE-CORE · IMPLEMENTED(부분) (2026-12-02 KST)
+
+- **브랜치**: `feat/v2-05b-fake-core`(기준 `c7a37af`, 미푸시). `fd6820b`, `f1adc4a`, `603533b`, `0b77165`, `16969e0`, `5457650`과 이 기록 커밋.
+- **구현**: 시도 승인·실행 증거(V19), 대본 승인(V20), 실측 정렬·`shot-plan-1`, 제작 명세·참조 이미지 계약, `v2-media-3` 접수(U15), TTS·IMAGE 실행기 연결. 공급자는 fake뿐이며 기본 배선이 없어 운영에서 실행되지 않는다.
+- **테스트**(격리 MariaDB 3317): 단위 474(실패 0, skip 11), 통합 345(실패 0, skip 8).
+- **미실행**: 프론트 검사(이 worktree에 node_modules 없음), CI, FFmpeg 조건부 시험(skip), 실제 공급자·구독 Worker. 운영 DB에 V19·V20 미적용.
+- **남은 구현**: 기획 단계 Worker 교환의 `v2-media-3` 연결(SCRIPT·SCENES 결과를 승인·명세로 채택), 검수 공급자 연결, 결과 파일 staging→FINAL과 24시간 복구, SUBTITLE~QC, 사람 보류 해제 화면·API, 프로필 동결, §25-5 롤백 도구, V2-05C 시험.
+- **다음**: 독립 리뷰 → 위 남은 구현.
+
+### V2-05B-DESIGN · PROPOSED · Codex 4차 리뷰 대응 (2026-12-02 KST)
+
+- **기준·리뷰**: 설계 `2121983`, Codex `7d82c57`(CHANGES REQUIRED). R4-01·02만 수정했다.
+- **변경 파일**: [설계](docs/v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md) §24-1·§24-2(관련 §20~§22 행), DECISIONS.md, TASKS.md, STATE.md, [4차 대응 보고서](docs/reviews/V2-05B_CLAUDE_REVIEW_RESPONSE_4.md)
+- **미실행**: 제품 테스트·CI·MariaDB 시험·유료 호출·migration·운영 DB
+- **다음**: Codex 재검토(`2121983..HEAD`) → ADR-093·U7 사용자 결정 → fake 구현 배정. LEGACY 수정은 별도 배정.
+
+### V2-05B-DESIGN · PROPOSED · Codex 3차 리뷰 대응 (2026-12-02 KST)
+
+- **기준·리뷰**: 설계 `62cb388`, Codex 3차 리뷰 `3ffa97d`(CHANGES REQUIRED, R3-01~05). 리뷰 브랜치 미병합, 원문 미수정.
+- **변경 파일**: [설계](docs/v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md) §24-1·§24-2·§25-5·§26-0·§27-4와 참조 절, DECISIONS.md, TASKS.md, STATE.md, [3차 대응 보고서](docs/reviews/V2-05B_CLAUDE_REVIEW_RESPONSE_3.md)(신규)
+- **실행한 검증**: 제품과 연결되지 않은 일회성 fixture(프레임 산술, 시도 승인·UNKNOWN 상태 탐색, 잠금 모델, 롤백 모델, 각각 음성 대조군 포함), 문서 링크·ADR·비밀정보 검사
+- **미실행**: 제품 테스트·CI·MariaDB 동시성 시험·이전 앱 빌드 회귀·유료 호출·migration·운영 DB·Drive·NOVA
+- **확인한 기존 제품 동작(미변경)**: fal·Gemini 어댑터의 비 2xx 응답 최대액 정산, `reconcile`의 자유 텍스트 미실행 근거 허용
+- **다음**: Codex 4차 재검토(`62cb388..HEAD`) → 사용자 결정 → 단계 A. 승인 전 구현하지 않는다.
+
+### V2-05B-DESIGN · PROPOSED · Codex 2차 리뷰 대응 (2026-12-02 KST)
+
+- **기준·리뷰**: 설계 `46adef1`, Codex 2차 리뷰 `72a88db`(CHANGES REQUIRED, R2-01~06). 리뷰 브랜치는 병합하지 않았고 원문도 수정하지 않았다.
+- **수정**:
+  - 기준 절을 직접 고쳤다: §21(단계별 차단 조건 A~F), §23-4(청구 사건 정체성·차액 정정, B 비활성), §24, §25-4, §26, §27, §28
+  - ADR-092·093·095·097 행 갱신, R2 절 추가
+  - [2차 대응 보고서](docs/reviews/V2-05B_CLAUDE_REVIEW_RESPONSE_2.md)
+- **폐기한 1차 대응 내용**:
+  - 약한 operation 키 → 기존 effect 키·세대·요청 fence 재사용
+  - 해시 등식
+  - 100ms 확정 여유
+  - "기한 뒤 최대액 정산"
+- **미실행**: 제품 코드·테스트·CI·유료 호출·migration·원장 데이터·Drive·NOVA, 승인 상태 변경
+- **다음**: Codex 3차 재검토(비교 `46adef1..HEAD`) → 사용자 결정 → 단계 A 승인 → 단계 B(fake 구현).
+
+### V2-05B-DESIGN · PROPOSED · Codex 독립 리뷰 대응 (2026-12-02 KST)
+
+- **기준·리뷰**: 설계 `ca27f5a`, Codex 리뷰 `8b8c7ee`(CHANGES REQUIRED, H6/M4/L1). 리뷰 브랜치는 병합하지 않았고 원문도 수정하지 않았다.
+- **대응**: 11건 모두 설계를 수정했다. 근거 위치는 [대응 보고서](docs/reviews/V2-05B_CLAUDE_REVIEW_RESPONSE.md)에 있다.
+  - 신규 §23~§31
+  - 교체: §12, §13-4, §13-5, §20~§22
+  - ADR-092~097, 보완 7건
+- **철회**: 3차의 "3,000원으로 정가 약 25초 / 무음 약 45초 가능" 판단(ADR-088 보완). 가능 길이는 확정하지 않는다.
+- **Wan 증거 조사**: Spike 요청 2건 ID와 파라미터를 확인했다. 콘솔은 일 단위 집계(request_id 없음, 수량 2.5, $0.125)이고 응답에 비용이 없다. **요청별 귀속 불가, U16 OPEN.**
+- **원장 판단**: T02 원장 계약은 변경하지 않는다(CONFIRM·REFUND·ADJUSTMENT 재사용). 제작 경로에 증거 기반 정정을 추가한다(ADR-092).
+- **미실행**: 제품 코드·테스트·CI·유료 호출·migration·Drive·OAuth·NOVA 등록, 승인 상태 변경
+- **다음**: Codex 재검토(비교 `ca27f5a..HEAD`) → 사용자 결정 → 구현 분할(설계 §21).
+
+### V2-05B-DESIGN · PROPOSED · 3차 최종 통합 설계 (2026-12-02 KST)
+
+- **범위**: 설계·문서만 변경했다.
+  - 다음은 하지 않았다: 제품 코드·Worker 리소스 변경, Skill 설치·실행, 유료 호출, Drive 연동·OAuth, migration, NOVA 수정·등록, 승인 상태 변경
+- **브랜치**: `docs/v2-06-reference-image-pipeline`(기준 `ab5019d`, 1차 `0e8649a`, 2차 `a41b199`).
+- **반영**:
+  - Script-First Pipeline과 27단계(기존 단계에 매핑, 단계 enum 추가 없음)
+  - 제작 명세 = SCENES `worker-output-2` 확장
+  - 대본 기반 가변 길이(기존 40~60초 규칙과 충돌 C9)
+  - 저비용 운영 후보(편당 3,000원, 일 1편, 월 90,000원)와 길이별 비용표
+  - U2 안테나 해결(둥근 발광 구)
+  - C1 해석(ADR-091)
+  - 관리자 화면·Drive for Desktop 전달
+  - 수동 게시와 게시 기록
+  - YouTube 공식 정책 체크리스트
+  - ADR-086~091
+- **핵심 수치**: 3,000원 한도 안에서 가능한 길이
+  - 정가 정산 기준: 재시도 없이 약 25초, 예비비를 포함하면 약 15초
+  - 무음 단가가 검증되면: 약 45초, 예비비를 포함하면 약 35초
+- **다음**: Codex 독립 검수(비교 `ab5019d..HEAD`, 3차만 `a41b199..HEAD`) → 사용자 결정·승인 → 구현 분할(설계 §21).
+
+### V2-05B-DESIGN · PROPOSED · 2차 통합 설계 (2026-12-02 KST)
+
+- **범위**: 설계·문서만 변경했다.
+  - 제품 코드·Worker 리소스 변경, 외부 Skill 설치·실행, 유료 호출, migration, 운영 캐릭터 등록·복사, 승인 상태 변경은 없다.
+- **브랜치**: `docs/v2-06-reference-image-pipeline`(기준 `ab5019d`, 1차 `0e8649a`).
+- **조사**:
+  - YouTube Agent Skill: 커밋 `a2feb21`, v1.0.0, MIT, 스킬 11개·도구 6개, 외부 의존 없음. 읽기 전용으로만 확인했다.
+  - NOVA 리소스 6종: 해상도·크기·무결성·SHA-256·외형 확인. 로고·글자 없음.
+  - **안테나 모양이 명세(별)와 다르다(둥근 구).**
+- **문서**:
+  - [V2-05B 설계 2차 통합본](docs/v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md)
+  - ADR-082~085와 077~081 보완
+  - [캐릭터 라이브러리 가이드](docs/guides/CHARACTER_LIBRARY_GUIDE.md)
+  - 로드맵·공급자·출처·미결·품질 정책·V2-06·색인 주석
+- **결정 필요**:
+  - C1: 자동 운영 모드와 사람 검토 원칙
+  - C2: AI 클립 전용 경로와 3,000원 예산 충돌(50초 예시 예약 약 6,100원+)
+  - U2: 안테나
+  - U3: 권리 증빙
+  - U5: 세부 모델
+  - U13: IFNOVA 적용 순서
+- **다음**: Codex 독립 검수(비교 `ab5019d..HEAD`) → 사용자 결정·승인 → 구현 작업 분할(설계 §19).
+
+### V2-05B-DESIGN · PROPOSED · 참조 이미지 기반 영상 제작 설계 (2026-12-02 KST)
+
+- **범위**: 설계·문서 변경만 했다. 제품 코드, migration, 유료 호출, 공급자 연동, 승인 상태 변경은 없다.
+- **브랜치**: `docs/v2-06-reference-image-pipeline`, 기준 `ab5019d`(운영 제품 `254977c`).
+- **문서**:
+  - 핵심 설계: [V2-05B 설계](docs/v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md)
+  - ADR-077~081: 참조 이미지 모델, 캐릭터 라이브러리와 NOVA v1.0, 시작 이미지 검증 게이트, 절차적 애니메이션·립싱크 제외와 길이 정책, Pollo 비교 전용
+  - 기존 문서 주석: V2-05 최종 설계, IFNOVA 요구사항, 06 공급자, 로드맵, 미결 사항, 운영 계획, 출처, 색인, 프로젝트 스킬
+- **공식 출처 확인(2026-12-02)**: fal Nano Banana 2 Edit·2.1 Edit, Wan 2.6 Flash I2V. Pollo API 요금은 미확정이다.
+- **사용자 결정 필요**: 설계 §11 U1~U12. YouTube Agent Skill의 실체, NOVA 로고 제거본·권리 증빙, 우선 이미지 모델, 재생성 상한, Pollo 비교 예산 등이다.
+- **다음**: Codex 독립 검수 → 사용자 승인 → 구현 작업 배정. 구현은 승인 전 착수하지 않는다.
+
+### V2-05-WORKER-OUTPUT-CONTRACT · APPROVED · DONE · 최종 승인 (2026-12-01 KST)
+
+- **사용자 최종 승인**: 제품 수정 `254977c4fb154a6ec6c2e97fffc13597ce07bbd3`(`fix/v2-05-worker-output-review`)의 구현. Claude 최종 독립 검수 `6f4aa73f3e1da048406ba3f3be4d8e36d50ad2ad`의 결과를 수용했다. [검수 보고서](docs/reviews/V2-05_WORKER_OUTPUT_CONTRACT_FIX_FINAL_CLAUDE_REVIEW.md)
+- **이력**: Claude 구현 `54cd9e1` → Codex 독립 검수 WO-R01~R03 → Codex 수정 `254977c` → Claude 최종 검수(신규 실질 결함 0, 비차단 N1~N3).
+- **테스트**:
+  - Codex 표적 166건 중 165 통과, 실패·오류 0, 건너뜀 1
+  - Claude 표적 재실행(worker·discovery·stage·`WorkerStageAdoptionContractTest`) 실패 0, 건너뜀 1
+  - 봉투 도구 테스트 통과
+- **CI**: `254977c` 7/7 성공.
+- **변경 없음**: migration·프런트엔드·빌드 설정 변경 0건(`e53ca9c` 대비).
+- **비차단 의견 처리**:
+  - N1은 [운영 절차서](docs/guides/V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md) 머리말과 §8에 반영했다(운영 JAR 기준 명시).
+  - N2·N3은 향후 개선으로 `DECISIONS.md`에 기록했다. 제품 코드는 수정하지 않았다.
+- **요청 #1 운영 결정**:
+  - #1과 저장된 평가 8건을 유지하고 DISCOVER는 재실행하지 않는다. SELECT부터 재개한다.
+  - 동결 지시문 `worker-instructions-6+ifnova-strategy-1`과 해시를 유지한다.
+  - 출력 스키마에 한정한 [#1 전용 보충 안내](docs/guides/worker-supplements/ifnova-request-1/README.md)를 쓴다. SHA-256은 다음과 같다.
+    - RESEARCH `41cbf1a5…ab8cc`
+    - SCRIPT `cfbb6e94…bd607c`
+    - SCENES `3db478a5…790bba`
+  - SCENES의 `subtitleText = narration`. IFNOVA 자체 자막 OFF를 유지한다.
+- **배포 상태**: **미배포**. 집 PC 운영은 아직 `e53ca9c`(백엔드 18085, 관리자 화면 5174)다. Codex가 집 PC 운영 환경과 ACL을 설정 중이므로, 배포·서버 재시작·외부 봉투 도구 교체는 [배포 인계](docs/handoffs/V2-05_WORKER_OUTPUT_CONTRACT_DEPLOY_HANDOFF.md)로 Codex에 넘겼다.
+- **다음 작업**:
+  1. Codex 배포와 배포 후 확인
+  2. 봉투 도구 교체
+  3. 사용자의 #1 소재 선택
+  4. SELECT
+  5. RESEARCH 검증 원문·권한 준비 후 RESEARCH
+- **별도 승인 유지**: 유료 발송, 공급자 활성화, 운영 DB 변경, 업로드, main/integration 병합.
+- 이번 기록에서 한 것: 문서와 보충 안내 추가만. 하지 않은 것: 제품 코드 수정, 전체 회귀, 운영 DB 변경, 유료 호출, 병합.
+
+### V2-05-WORKER-OUTPUT-CONTRACT · IMPLEMENTED · Worker 출력 스키마 계약 결함 수정 (2026-12-01 KST)
+
+- **배경**: IFNOVA 요청 #1의 DISCOVER 결과가 서버 스키마 오류로 거부됐다(`version`·`coreTopic`·`assertions` 누락, `evidencePlan` 문자열 배열).
+- **원인**: 지시문에 스키마 이름만 있고 필드 구조가 없었다. "키 순서 자유" 문구는 서버의 정규 JSON 요구와 모순됐고, `subtitleText` "요약" 문구는 서버 검수와 모순됐다.
+- **브랜치**: `v2/05-worker-output-contract`, 기준 `e53ca9c`(운영 배포 기준).
+- **수정**:
+  - `WorkerOutputContract`: 서버 결과 레코드에서 계약 문서를 생성하고, 채택 전에 경로별 구조 검사(`WORKER_OUTPUT_SCHEMA <경로>`)를 한다.
+  - 새 요청의 지시문 끝에 계약을 첨부한다(`worker-instructions-8+ifnova-strategy-1`). 단계 지시문의 모순 문구를 고쳤다.
+  - 봉투 도구가 정규 JSON을 만든다(절차서 §6·§7).
+- **유지**:
+  - 서버 검증(정규 문자열 일치, 기존 검수기, 입력·계보 해시), 결과 DTO, `worker-output-1`, IFNOVA 전략·마스터 프롬프트
+  - 기존 요청의 동결 지시문
+  - migration·OpenAPI 변경 없음
+- **테스트**: worker·discovery·stage 패키지와 `WorkerStageAdoptionContractTest`의 표적 실행에서 163건 성공, 실패 0, 건너뜀 1. PowerShell 5.1 봉투 도구와 서버 `CanonicalJson`의 바이트 일치를 로컬 1회 확인했다.
+- **CI**: 제품 커밋 `54cd9e1`, run 46611355689 7/7 성공. 집 PC 재개 절차는 [인수인계](docs/handoffs/V2-05_WORKER_SCHEMA_HOME_RESUME.md)에 있다.
+- **미배포**: 운영 앱과 요청 #1은 바꾸지 않았다. 설치된 봉투 도구 교체, 배포, 요청 #1 계속 여부는 사용자가 결정한다.
+- **다음**: Codex 독립 검수 → 사용자 승인 → 배포. 첫 제작 전에 RESEARCH용 서버 보유 검증 문서를 준비한다([보고서 §4](docs/reports/V2-05_WORKER_OUTPUT_CONTRACT_FIX_REPORT.md)).
+- 유료 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker 실행, 병합은 하지 않았다.
+
+### V2-05-PAID-POLICY · APPROVED · 제품 구현 최종 승인 (2026-12-01 KST)
+
+- **사용자 최종 승인**: PP-R01~R03 및 Wan 길이 계약 제품 구현. PP-R01~R03는 CLOSED를 유지하고, Wan 길이 계약 충족을 기록한다.
+- **운영 기준 브랜치**: `review/v2-05-paid-policy-final`. 승인 기준 SHA `a5110247065881689c275ed95e84fa7b7802c889`(제품 코드 = `cb2837b`), CI 46583455926 7/7.
+- 기존 V2-05·V2-05A·음원 사전 검증 APPROVED를 유지한다. 운영 음원은 `ifnova-audio-2026-12-ops-r2`, 155개다.
+- **운영 DB 리허설**: Codex `1c619d5`의 문서 2건을 이 브랜치에 병합해 보존했다.
+  - [리허설 보고서](docs/reports/V2-05_COMPANY_DB_MIGRATION_REHEARSAL.md): 백업, 격리 복원, V6·V9~V18 적용, prod 기동
+  - [회사 PC 운영 준비](docs/guides/V2-05_COMPANY_OPERATIONS_PREPARATION.md)
+  - 리허설 제품 `cb2837b`과 최종 기준 사이의 차이는 CI 대상·STATE·문서뿐이다. migration·`backend/src/main`·빌드·`infra`·프런트 변경은 0건이다.
+- **유지**: Gemini `maximumChargeVerified=false`.
+- **별도 승인**: 공급자 권리, 유료 발송, 운영 DB 변경, FLUX·Wan `maximumChargeVerified`, 업로드, main/integration 병합.
+- **BACKLOG 3건**: 레거시 Wan 길이 접수 건 복구 회귀, 슬로모션 10초 버킷 비용, JVM 재시작 감사 시험의 저장소 내 회귀화(`DECISIONS.md`).
+- 이번 기록은 문서만 변경했다. 제품 코드, 테스트 재실행, 운영 DB, 유료 호출, 공급자 활성화, 업로드, 병합은 없다.
+
+### V2-05-PAID-POLICY · Claude 최종 독립 검수 · PP-R01~R03 CLOSED · 최종 승인 가능(사용자 승인 대기) (2026-12-01 KST)
+
+- 대상 `v2/05-paid-policy-fix` `cb2837b`(CI 46562969240, 7/7). [독립 검수](docs/reviews/V2-05_PAID_POLICY_FINAL_CLAUDE_REVIEW.md)
+- PP-R01·R02·R03 CLOSED, Wan 길이 계약 충족(5초 이하 → 5초, 5초 초과 10초 이하 → 10초, 정지는 명시 연출만). 출시 차단 결함은 없다.
+- 표적 재실행(격리 MariaDB 3431, 보호 FFmpeg):
+  - 단위 56: `PaidOperationPolicyTest` 18, `SupplierContractTest` 19, `MediaPlannerTest` 7, `RealComposerFfmpegTest` 6, `RealPaidItemsTest` 6
+  - `PlanningExecutionIT` 표적 16
+- migration 변경 0건(`827dfac`·`c58585f`·`v2/05-final` 대비). 기존 APPROVED 기록과 운영 준비 문서를 보존했다.
+- 통합 후보: `review/v2-05-paid-policy-final`. `cb2837b` 위에 검수 문서·STATE·CI 대상만 추가했다. APPROVED 전환은 사용자 최종 승인 후다.
+- 하지 않은 것: 제품 코드 수정, 운영 DB, 유료 호출, 공급자 활성화, 무인 Worker, 업로드, main/integration 병합.
+
+### V2-05-PAID-POLICY-FIX · IMPLEMENTED · Claude 독립 검수 대기 (2026-12-01 KST)
+
+- PP-R01~03 및 Wan 5.1초 정책을 별도 브랜치 `v2/05-paid-policy-fix`에서 구현했다. 제품 기반 `827dfac`, 검수 `787af3d`. 실제 모델·가격 계약에 결합된 TTS 수용, 신규 발송 전 불변 감사 기록, 실제 편집 구간 움직임 검사 및 5/10초 생성 버킷을 반영했다.
+- 관련 단위·보호 FFmpeg 66/66 및 격리 통합 16/16, bootJar 성공. 실제 별도 JVM의 UNKNOWN 복구에서도 같은 감사 근거가 남고 공급자 재호출이 없음을 확인했다. 운영 DB·migration 적용 변경 없음.
+- [수정 보고서](docs/reports/V2-05_PAID_POLICY_PP_FIX_REPORT.md). 다음은 최신 SHA CI 및 Claude의 독립 변경 검수다. 기존 승인 상태를 유지한다.
+
+### V2-05-PAID-POLICY · TTS 제한적 위험 수용·Wan 5/10초 · IMPLEMENTED · 검수 대기 (2026-12-01 KST, 회사 PC)
+
+- Claude Code. 브랜치 `v2/05-paid-policy`, 기준 `review/v2-05-audio-final` `c58585f`에 운영 준비 문서 `5b9e528`을 병합했다(`c937678`). [수정 보고서](docs/reports/V2-05_PAID_POLICY_FIX_REPORT.md), 결정은 `DECISIONS.md`.
+- **Gemini TTS**: `maximumChargeVerified=false`를 유지한다. 사용자 위험 수용 기록(`maximumChargeRisk*`)이 있고 가격 기간 안일 때만 발송한다.
+  - 대상은 `gemini-3.8-flash-tts`로 코드에서 고정했다. 다른 SKU는 `OUT_OF_SCOPE`다.
+  - 원장 증빙과 자산 계보에 결정 참조를 남긴다.
+  - 예약 초과 정산 시 그 요청의 후속 유료 발송을 차단하는 기존 동작을 IT로 확인했다.
+  - 3,000원은 운영 예산이며 절대 상한이 아니라고 명시했다.
+- **Wan**: 생성 요청 길이를 5·10초로 제한했다(견적·예약·동결·payload 일치, 그 밖의 길이는 예약 전 차단). 생성 길이와 편집 길이를 분리했다.
+  - 잘린 부분에만 움직임이 있으면 기존 움직임·큐 검수로 보낸다.
+  - 5.1초 장면은 기존 정지 정책으로 5초 생성 + 0.1초 정지가 된다(사용자 확인 필요).
+- **테스트**: 격리 MariaDB 11.8.2, 보호 FFmpeg, `--rerun-tasks` 전체 회귀:
+  - 단위 418(건너뜀 2), 통합 314(건너뜀 1), 실패 0, bootJar 성공
+  - `PaidOperationPolicyTest` 13, `PlanningExecutionIT` 67, `ProductMediaIT` 20/20
+- 하지 않은 것: 유료 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker, 업로드, main/integration 병합, migration·OpenAPI 변경, Chirp 3: HD.
+- **다음**: CI 확인 → 독립 검수 → 사용자 승인.
+
+### V2-05-AUDIO-PRECHECK · APPROVED · 사용자 최종 승인 (2026-12-01 KST)
+
+- 승인 기준 `review/v2-05-audio-final` `5f00151592347e4a859f5c1f772847ac4d16f8b0`. AP-R01~03 CLOSED, 실제 JVM 재시작 복구, 운영 카탈로그 Fake E2E 11단계, 미해결 예약 0건, 기준 CI 7/7을 수용했다. I2V 발송과 브라우저 재검수는 범위 밖이었다.
+- 기존 V2-05·V2-05A APPROVED를 유지한다. 운영 카탈로그 r2에서 두 음원을 격리해 155개를 검증했다. 기존 카탈로그, 원본 및 증빙을 보존했다.
+- 운영 DB와 Flyway 변경 없음. Scratch 6개는 보존했다. 실제 운영 DB 준비 시 lease와 비용 예약을 재확인한다. 부족한 태그는 확정 SCENES에서 필요할 때 보완한다. [최종 승인 및 카탈로그 검증](docs/reports/V2-05_AUDIO_PRECHECK_APPROVAL_AND_CATALOG_R2.md)
+
+### V2-05-PAID-READINESS · 결정 반영·Worker 도구 계약 검증·문의 채널 확인 (2026-12-01 KST, 회사 PC)
+
+- **음원 사전 검증**: AP-R01~R03 CLOSED(Codex 최종 재검수), 사용자 구현 승인. 최종 통합 검수 SHA `5f00151592347e4a859f5c1f772847ac4d16f8b0`(`review/v2-05-audio-final`). `v2/05-final`·integration 병합은 별도 승인.
+- **음원**: `oga-run-cloth`·`oga-room-fridge` 격리를 결정했다. 운영 예상 155개, 실제 카탈로그 확정은 Codex가 맡는다.
+- **비용**: Gemini `maximumChargeVerified=false`를 유지한다. FLUX·Wan 최대 청구 근거는 [미해결 조건 §6](docs/v2/V2-05_PAID_OPERATION_OPEN_ITEMS.md)에 정리했다.
+  - **발견**: Wan 공식 스키마의 `duration`은 5·10·15초만 허용한다. 그런데 앱은 2~10초 임의 길이를 견적·요청할 수 있다. 수정 승인과 공급자 답변 전에는 Wan 승인을 보류하도록 권고했다. 제품 코드는 바꾸지 않았다.
+- **Worker 도구**([Runbook §6](docs/guides/V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md)): 도구가 다음을 강제한다.
+  - 요청 ID·attempt·job·epoch 일치, 동결 입력 해시, 스키마 1, 초안 무결성, 덮어쓰기 금지, 원자적 생성, API 키 환경변수 거부
+  - 채택 권한은 서버에 그대로 남는다.
+  - 시험: 정상 2건(앱 코드로 해석·계보 검증 통과), 거부 8건(종료 1, 파일 생성 0), 임시 파일 잔존 0
+- **공급자 문의**: 미발송을 유지한다. 공식 채널을 확인했다: Google은 Cloud Billing Support(결제 계정 관리자 권한), fal은 이용약관 §18의 `support@fal.ai`. [문안](docs/v2/V2-05_PROVIDER_INQUIRIES.md)
+- 하지 않은 것: 제품 코드, 전체 회귀, 유료 호출, 외부 문의 발송, DB, 공급자 활성화, 무인 Worker, 업로드.
+
+### V2-05-PAID-READINESS · 신규 음원·문의 문안·미해결 조건·Worker 절차 (2026-12-01 KST, 회사 PC)
+
+- Claude Code. 문서만 작성했다. 제품 코드, 유료 호출, 외부 문의 발송, DB, 공급자 활성화, 무인 Worker, 업로드는 0건이다.
+- **[권리 검토 §8](docs/reports/V2-05_AUDIO_RIGHTS_REVIEW.md)**: `ifnova-audio-2026-12-ops` 157개(150개 유지, 10개 격리, 7개 추가)
+  - 신규 7개의 원본 해시·현재 배포본·파형 대응은 7/7 일치한다.
+  - **`oga-run-cloth`는 OGA-BY 3.0인데 CC0로 오기록됐다** → 격리하고 정정한다(`running` 태그는 이것 하나뿐).
+  - `oga-room-fridge`는 실제 매장 환경 녹음이라 청취 전까지 보류한다.
+  - 나머지 5개는 CC0를 확인했다.
+- **[공급자 문의 문안](docs/v2/V2-05_PROVIDER_INQUIRIES.md)**: Google(Gemini TTS 최대 청구), fal(산출물 상업 이용·YouTube 수익화·과금). 사용자가 직접 발송한다.
+- **[미해결 조건](docs/v2/V2-05_PAID_OPERATION_OPEN_ITEMS.md)**: 차단 조건 B1~B10, 세션 확인 S1~S5. 핵심은 Gemini TTS `maximumChargeVerified=false`(유지).
+- **[첫 IFNOVA Worker 절차](docs/guides/V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md)**: 봉투 작성 PowerShell 도구를 포함한다. 앱의 실제 `WorkerEnvelopes`·`verifyLineage`로 형식 검증을 통과했다.
+- **다음**: 문의 발송과 답변(사용자), 라이브러리 정정·음원 사전 검증 수정 통합(Codex), 이후 B1·B2·B4 결정.
+
+### V2-05-AUDIO-PRECHECK · 최종 독립 재검수 및 검증 브랜치 통합 (2026-12-01 KST)
+
+- Codex. AP-R01~03 CLOSED. 사용자 지시로 별도 검증 브랜치에만 통합했다. V2-05와 V2-05A APPROVED 상태를 유지한다.
+- 카탈로그 157개를 사용한 격리 Fake 시험에서 신규 IMAGE 직전 차단과 보완 후 렌더·QC 성공을 확인했다. 실제 두 JVM의 동결 TTS 회복에서 신규 예약 0과 복원 후 한 번만 발송됨을 확인했다.
+- 운영 DB 스키마·migration 변경 없음. scratch 6개 삭제 없음. 읽기 전용으로 현재 lease·예약을 확정하지 못했다. 제품 승인 판단과 증거는 [최종 독립 재검수](docs/reviews/V2-05_AUDIO_PRECHECK_FINAL_CODEX_REVIEW.md)에 남겼다.
+
+### V2-05-AUDIO-PRECHECK-FIX · IMPLEMENTED · 재검수 대기 (2026-12-01 KST, 회사 PC)
+
+- Claude Code. 브랜치 `v2/05-audio-precheck`, 기준 제품 `20b7ca7`, Codex 독립 검수 `7b125c7`(fast-forward로 포함).
+- **[수정 보고서](docs/reports/V2-05_AUDIO_PRECHECK_FIX_REPORT.md)**
+  - AP-R01: 사전 검증이 RENDER의 `CueSheet.resolve`와 채널 분위기 결합(`CueSheet.withChannelMood`)을 그대로 재사용한다. Codex boing 재현 회귀를 추가했다.
+  - AP-R02: operation이 없는 첫 item을 예약하기 직전에 검사한다. 동결 후 재시작한 단계도 신규 비용·발송 0건으로 대기하고, 접수된 item은 계속 조회·정산한다.
+  - AP-R03: IMAGE 발송 직전 검사는 TTS 정렬 실측(장면 길이·구간 범위)으로 RENDER와 같은 타임라인을 쓴다. 현재 계약에서 후보 자격은 길이와 무관하다는 점을 보고서에 함께 적었다.
+- **테스트**: 격리 MariaDB 11.8.2(127.0.0.1:3431), 보호 FFmpeg, `S:\s\apr-20261201-1`. `--rerun-tasks :backend:test :backend:integrationTest :backend:bootJar` 결과:
+  - 단위 403(건너뜀 2), 통합 313(건너뜀 1), 실패 0, bootJar 성공
+  - `PlanningExecutionIT` 66, `ProductMediaIT` 20/20, 보호 FFmpeg 7/7
+  - 발송 직전 검사를 비활성화하자 새 IT 3건이 실패함을 확인한 뒤 원복했다.
+  - 프런트는 변경하지 않았다.
+- **결정 기록**(`DECISIONS.md`):
+  - 집계 단위 청구 대조를 수용하고 `billingReconciled`를 승인 가능으로 기록했다(운영 설정은 미변경).
+  - TTS `maximumChargeVerified=false` 유지, Chirp 3: HD 보류.
+  - Wan 무음 25% 근거를 기록하되 최대 예약은 유지한다. `generate_audio=false`를 확인했다.
+  - 공급자 권리는 별도 확인 항목으로 유지한다. 2027 TTS 단가 변경은 `validUntil`에 반영한다.
+  - 근거 보고서는 `v2/05-paid-readiness-review` `aec4255`에 보존돼 있다.
+- **CI**: 코드 커밋 `6b7a7d3`에서 run [46553886893](https://github.com/Hjinsu/ai-studio/actions/runs/46553886893) 7/7 성공.
+- **다음**: Codex 재검수(`7b125c7..`6b7a7d3``) → 사용자 승인 → `v2/05-final` 병합 여부 결정.
+- 하지 않은 것: 유료 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker, 업로드, 병합, migration·OpenAPI 변경.
+
+### V2-05-AUDIO-PRECHECK · IMPLEMENTED · 독립 검수 대기 (2026-12-01 KST)
+
+- Claude Code. 브랜치 `v2/05-audio-precheck`(별도 worktree), 기준 `v2/05-final` `f1e33f1`.
+- 문서: [구현 보고서](docs/reports/V2-05_AUDIO_PRECHECK_REPORT.md), **[재개 인수인계](docs/handoffs/V2-05_CLAUDE_RESUME.md)**
+- **변경 내용**: 승인된 최소 수정안. 첫 유료 TTS와 IMAGE 발송 전에 다음을 RENDER와 같은 선택 계약으로 검사한다.
+  - 음원 라이브러리 스키마
+  - 상업 이용·게시·편집 권리
+  - CRITICAL 음원의 존재와 태그 일치
+  - 파일 해시
+- **실패 시**: `deferStep`으로 대기한다. 시도·예약·발송은 0이다. 라이브러리를 보완하면 같은 요청이 재개된다.
+- **유지한 것**: 기존 접수 작업의 조회·정산, RENDER 검증, TTS 프롬프트 사전 검증
+- **추가하지 않은 것**: 새 테이블, migration, OpenAPI. 라이브러리 스키마도 바꾸지 않았다.
+- **CI**: run 46468844931 7/7 성공(`85aab92`). **다음**: Codex 독립 검수 → 사용자 승인 후 `v2/05-final` 병합 여부 결정. 테스트 결과는 보고서 §4에 있다.
+
+### V2-05-PAID-READINESS · 운영 준비 최종 자료 검증 (2026-12-01 KST, 회사 PC)
+
+- Claude Code. 브랜치 `v2/05-paid-readiness-review`(기준 `v2/05-final` `f1e33f1`)에서 문서만 바꿨다.
+- 음원 사전 검증 브랜치 `v2/05-audio-precheck`는 Codex 독립 검수 중이므로 건드리지 않았다.
+- **[청구 대조 보고서](docs/reports/V2-05_BILLING_RECONCILIATION.md) 2차 갱신**
+  - fal 실효 1,371.6원/USD(카드 13,716원 ÷ 유상 $10). Wan I2V 2.5초 청구는 무음 25% 과금으로 원인을 확인했다.
+  - Gemini 46.8원(Gemini 3.8 Flash TTS, Default Gemini Project)이 사용량과 일치한다(실효 약 1,342원/USD). 추가 2회 요청은 비용 영향이 없다.
+  - 세금·수수료는 미확인이다. 등록 환율 1,851.3원/USD 이상을 유지한다.
+- **Gemini TTS 최대 청구**
+  - "청구 ≤ max_output_tokens"를 보장하는 공식 문구는 없다. `maximumChargeVerified=false`를 유지한다.
+  - 모델 출력 한도 16,384 기준 참고 상한은 약 281원/요청(보장 아님)이다.
+  - 2027-01-01부터 단가가 2배가 된다.
+  - 글자 단위로 청구되는 대체 SKU는 Cloud TTS Chirp 3: HD다(조사만 함).
+- **[음원 독립 권리 검토](docs/reports/V2-05_AUDIO_RIGHTS_REVIEW.md)**
+  - 대상: `audio-2026-12-company` 160개
+  - 원본 해시 160/160, 변환 대응 160/160, 게시물 15/15 CC0를 다시 확인했다.
+  - 격리 후보 4개: Dark Sci-Fi 3개, JRPG 1개.
+  - 제3자 권리와 Content ID는 미확인이다. 환경 녹음 6개는 청취가 필요하다.
+- **[공급자 권리 검토](docs/reports/V2-05_PROVIDER_RIGHTS_REVIEW.md)**: FLUX는 근거 있음. Wan I2V는 배지만 있음. Gemini는 소유권 비주장이고 명시적 허용 문구가 없다.
+- 하지 않은 것: 제품 코드 변경, 유료 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker, 업로드, 병합. 라이브러리 파일(Codex 산출물)은 수정하지 않았다.
+- **다음**: 사용자 결정. 근거는 각 보고서의 "남은 사용자 결정"에 있다.
+  - `billingReconciled` 전환
+  - TTS 위험 처리
+  - 격리 후보 적용
+  - fal 서면 확인
+
+### V2-05-PAID-READINESS · Spike 청구 대조(부분)·음원 사전 검증 제안 (2026-12-01 KST)
+
+- [청구 대조 보고서](docs/reports/V2-05_BILLING_RECONCILIATION.md)
+  - fal: 사용자 CSV를 모델별 일자 합계로 대조했다. FLUX와 T2V는 일치, Wan I2V는 2.5초·$0.125로 원장보다 낮다. 합계 $0.634 ≤ 원장 $1.009이고 초과 청구는 없다. 선불 크레딧 $20이며 원화 실효 환율은 미확인이다.
+  - Gemini: 토큰 670/3,837이 원장과 일치한다. 청구액, 귀속, 요청 2회 추가분은 미확인이다.
+- 최대 예약 기준은 완화하지 않았다. TTS `maximumChargeVerified=false`와 세금·수수료 포함 환율 규칙을 유지한다.
+- [음원 사전 검증 제안](docs/v2/V2-05_AUDIO_PRECHECK_PROPOSAL.md)은 PROPOSED이며 제품 코드는 바꾸지 않았다. TTS·IMAGE 발송 전에 라이브러리, 필수 음원, 태그, 무결성, 권리를 검사하고 실패하면 `deferStep`으로 대기하게 하는 안이다. 코드 반영 전에는 SCENES 검수 시 수동으로 대조한다.
+- 하지 않은 것: 유료 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker, 업로드, V2-06 착수. 원본 청구 자료(키 식별자, 계정 이메일 포함)는 Git 밖에 둔다.
+
+### V2-05-PAID-READINESS · 준비 자료 PREPARED (2026-12-01 KST)
+
+- Claude Code. 문서와 Git 밖 대조 도구만 만들었다.
+- **하지 않은 것**: 제품 코드 변경, 유료 API 호출, 운영 DB 변경, 공급자 활성화, 무인 Worker, 업로드, V2-06 착수
+- **문서**:
+  - [준비 자료](docs/v2/V2-05_PAID_READINESS_PREP.md): Spike 14회 호출별 대조표, 청구 자료 입력 형식, 환율 규칙 검토, 첫 영상 사용자 작업 12단계
+  - [음원 라이브러리 가이드](docs/guides/AUDIO_LIBRARY_GUIDE.md)
+  - [사전 검증 계획](docs/v2/V2-05_PAID_OPERATION_READINESS_PLAN.md): TTS 위험 미승인 반영
+- **대조 도구**: `C:\Users\rlead\AI-Studio-V2-05-Spike\reconcile\` 폴더(Git 밖)
+  - `reconcile.mjs`, `ledger-calls.csv`, 입력 템플릿 2종
+  - 원장 합계 14회, $1.043869, 1,937원을 재현했다.
+  - 가상 입력으로 초과 청구, 누락, 카드 실효 환율 판정을 확인했다.
+- **사용자 결정**: 공식 최대 청구 근거가 없는 Gemini TTS의 위험은 미승인이다. TTS SKU의 `maximumChargeVerified=false`를 유지하므로 실제 영상 제작은 시작되지 않는다.
+- **환율 검토**: 예약과 정산이 같은 등록 환율을 쓰므로, 등록 환율 ≥ 실효 환율(부가세·수수료·결제 시점 변동 포함)이면 3,000원 상한이 보호된다. 코드가 하한을 강제하지 않으므로 운영 규칙(산식 + 2인 대조)으로 보완한다. 코드 보강은 BACKLOG다.
+- **다음**: 사용자의 청구 자료(fal Usage, Gemini Billing, 카드 명세) 제공 → `node reconcile/reconcile.mjs console.csv card.csv` → `docs/reports/V2-05_BILLING_RECONCILIATION.md` 작성. 자료 제공 전에는 추가 유료 실험이 없다.
+
+### V2-05 / V2-05A · APPROVED · 개발 종료 (2026-12-01 KST)
+
+- **승인 범위**: Fake 기반 구현을 사용자가 최종 승인했다.
+  - 제품 승인 SHA `b85e58e3015632ca26d0db98a9069cb5766221e8`(`v2/05-final`, 통합 코드 `ccb0bfa`)
+  - 기록: [DECISIONS](DECISIONS.md#v2-05--v2-05a-구현-최종-승인-2026-12-01-kst)
+- **실제 유료 운영은 별도 승인 대기다.**
+- **결함 판정**: 다음이 모두 CLOSED다. 필수 수정은 없다.
+  - B01, H01, H02, H03, M01
+  - A-H01, A-H02, A-H03, A-M01, A-M02, A-L01
+- **승인 근거**:
+  - [독립 최종 확인](docs/reviews/V2-05_FINAL_CLAUDE_REVIEW.md)(원본 `review/v2-05-final` `87d5879`, 이 브랜치에 문서 그대로 반영)
+  - [최종 통합 보고서](docs/reports/V2-05_FINAL_INTEGRATION_REPORT.md)
+- **테스트 증빙**(Codex 최종 회귀, 독립 확인에서 재확인):
+  - CI run 46457123417 7/7 성공
+  - Windows 단위 391건, 실패 0
+  - 격리 MariaDB 통합 307건, 실패 0, 건너뜀 1
+  - V2-04 `ProductMediaIT` 20/20
+  - 보호 FFmpeg 5/5
+  - 프런트 Vitest 108/108
+  - 실제 bootJar 영어 IFNOVA Fake 요청 1 SUCCEEDED
+- **E2E 증거 영구 보관**: `%USERPROFILE%\AI-Studio-V2-05-Acceptance`, 29개 파일, `SHA256SUMS.txt` 전수 일치, Gitleaks 유출 없음.
+  - 최종 MP4: SHA-256 `499b8312…f9417f`, 52.4초, 1080×1920 CFR30, −16.0 LUFS
+  - 원장·감사·operation 스냅샷 3종, 동결 지시문
+  - 독립 확인 시 ffprobe·EBU R128 출력을 추가했다.
+  - 인증 파일, 설정, DB 덤프, 원시 로그는 보관하지 않았다.
+- **이번 기록 작업**: 승인 문서만 변경했다(독립 확인 보고서 반영, STATE·TASKS·DECISIONS, 사전 검증 계획). 제품 코드 변경과 전체 테스트 재실행은 없다. 문서 diff 검사와 Gitleaks만 수행했다.
+- **BACKLOG**(비차단, 보고서 §5):
+  - 공급자 모드 대기 사유 라벨
+  - RENDER 복구 재진입 직후 HOLD 시 로컬 재시도 1회 증가
+  - 견적 만료 후 결과 채택 회귀
+  - 움직임 검수 빈도 관측
+  - V2-05 M02·L01
+  - `ProductionMediaBudget.maximumKrw`의 세금·수수료 인자 미사용. 현재는 환율 등록값에 세금·수수료를 포함하는 운영 규칙으로 대체한다([사전 검증 계획](docs/v2/V2-05_PAID_OPERATION_READINESS_PLAN.md) §3).
+- **다음**: [실제 유료 운영 사전 검증 계획](docs/v2/V2-05_PAID_OPERATION_READINESS_PLAN.md)의 사용자 확인 항목(R0)과 승인.
+  - 실제 발송 스위치는 기본 false를 유지한다.
+  - 신규 유료 호출, 운영 DB 변경, 무인 Worker, 업로드, main/integration 병합, V2-06 착수는 하지 않는다.
+
+### V2-05-FINAL · IMPLEMENTED (2026-12-01 KST)
+
+- 별도 `v2/05-final` worktree에서 승인된 두 수정본을 통합했다. 제품 코드 기준 `ccb0bfa152665cf322376674b18875a7ebf10d54`. 공급자 모드·동결 프롬프트·취소 정산·움직임 검수 경계를 함께 유지한다.
+- 실앱 격리 Fake 요청 1의 Worker 사용자 실행, TTS·동적 미디어, 효과음·움직임 승인, JVM 재기동, 렌더·QC, 52.4초 MP4 다운로드와 재생을 확인했다. 진행 위치는 동일 SHA의 독립 최종 확인 및 사용자 승인이다. 운영 DB 및 유료 공급자 사용 없음. [최종 통합 보고서](docs/reports/V2-05_FINAL_INTEGRATION_REPORT.md)
+
 작업 ID / 상태 / 변경 파일 / 테스트 명령 및 실제 결과 / 미해결 문제 / 다음 작업 / 필요 환경변수. 커밋 해시는 생성된 경우만 기록.
+
+### V2-05A-FIX — 독립 검수 결함 수정 · IMPLEMENTED (2026-11-30 KST)
+
+- Claude Code. 브랜치 `v2/05a-fix`(별도 worktree), 기준 `8d0083d`(제품 `bc08106`). [수정 보고서](docs/reports/V2-05A_FIX_REPORT.md), [검수](docs/reviews/V2-05A_CODEX_REVIEW.md)
+- A-H01 IFNOVA en-US·SHORTS 서버 강제(채널 저장·언어 변경·요청 생성). A-H02 단계별 최종 지시문·출력 스키마 버전·TTS 스타일을 요청 프로필에 동결. A-H03 세션 열기 전 검증·롤백으로 시도 미소진, TTS 시작 전 대기(`RETRY_WAIT`), 대기 사유 `INSTRUCTIONS_UNAVAILABLE`. A-M01 DISCOVER 언어 기준. A-M02 서버 정책·운영 범위 문서화. A-L01 스킬 재검증 예외(별도 커밋).
+- 공통 실행기 추가 지점(`ProductionExecutor.open`·`runMediaStage`, `ExecutionMapper.deferStep`, `MediaFlow`)은 Codex `v2/05-fix`와 충돌 가능. 보고서 §4. migration 없음, OpenAPI 대기 사유 1개 추가.
+- 테스트: 단위 388(실패 0, 건너뜀 2), 통합 300(실패 0, 건너뜀 1, 신규 3 포함), V2-04 `ProductMediaIT` 20/20, 프런트 108, 실제 앱 영어 IFNOVA Fake E2E 요청 11 SUCCEEDED(발행 해시 = 동결 해시). 다음: 독립 재검수, V2-05 수정 승인 후 별도 통합 브랜치에서 결합.
+
+### V2-05A — IFNOVA 고정 콘텐츠 전략 · IMPLEMENTED (2026-11-30 KST)
+
+- Claude Code. 브랜치 `v2/05-content-strategy`(별도 worktree), 분기 `1f9ea08`. `v2/05-product`는 변경하지 않았다. [구현 보고서](docs/reports/V2-05A_CONTENT_STRATEGY_REPORT.md), [단계별 최종 프롬프트](docs/reports/V2-05A_PROMPTS.md)
+- IFNOVA MASTER PROMPT v1.0 원문과 단계별 전략을 `content-intelligence/` 리소스로 추가했다. 채널 `realMedia.contentStrategy=ifnova`를 요청 프로필에 묶음 SHA-256과 함께 동결하고, Worker 지시문은 단계별로 공통 규칙·MASTER·해당 전략·창작 프로필·기존 스키마·검수(+IFNOVA 검수 전략)를 조합한다. 동결 해시가 다르면 발행·TTS 입력을 거부한다.
+- IFNOVA를 en-US로 전환. 영어 내레이션 프롬프트를 TTS 스타일로 적용. 기본 SCRIPT 지시문의 ko-KR 고정과 TTS 기본 스타일의 한국어 고정을 채널 언어 기준으로 수정. 전략 없는 채널의 프로필 JSON·지시문은 유지.
+- 테스트: 단위 382(실패 0, 건너뜀 2), 통합 297(실패 0, 건너뜀 1), V2-04 `ProductMediaIT` 20/20, 프런트 108, 실제 앱 영어 IFNOVA Fake E2E SUCCEEDED(요청 10). migration·OpenAPI 변경 없음.
+- 별도 커밋으로 `ai-studio` 스킬의 시작 시 읽기 범위와 테스트 실행 범위를 좁혔다(모델·검증 수준 변경 없음).
+- 미검증: 실제 영어 TTS 품질·비용, 실제 Worker 대본의 전략 효과, 별도 세션 독립 검수. 다음: Codex 독립 검수(`1f9ea08..v2/05-content-strategy`).
+
+### V2-05-INTEGRATION — Claude 인계 · IMPLEMENTED (2026-11-30 KST)
+
+- Codex 사용량 제한으로 사용자가 잔여 통합을 Claude에 인계(이번 인계에 한해 공통 코드 수정 권한). 착수 기준 `72304349`, 미커밋 변경 없음, Codex 커밋 보존. [통합 보고서 Claude 인계 절](docs/reports/V2-05_INTEGRATION_REPORT.md#claude-인계-통합-2026-11-30-kst)
+- 사용자가 V2-04 절차로 16 GiB VHDX `S:`를 준비. 보호 실행기 혼합 렌더 4/4 통과. 보호 조건 변경 없음.
+- 실제 앱 Fake 공급자 E2E 통과: 제작 요청 → Worker CLI 5단계 → TTS → 이미지·I2V → 효과음 HOLD → UI 승인 → 렌더 재개 → QC → SUCCEEDED. MP4 1080×1920 CFR30 H.264/AAC 52.4초, −16.0 LUFS, 자막 OFF, 비용 733원 ≤ 3,000원, 중복 발송·UNKNOWN 0. 접수 job 직후 JVM 강제 종료 시 재발송 없이 UNKNOWN 격리.
+- 수정 결함: Worker RESEARCH 검증 문서 저장소 부재, 공급자 큐 대기 5분 정지, v2-media-2 QC 화면 크래시. 추가: Fake 전송(기본 OFF), 거부 사유 코드, E2E 스크립트·작성 도구.
+- 테스트: 단위 376(실패 0, 건너뜀 4), 통합 297(실패 0, 건너뜀 1), V2-04 렌더 회귀 2/2·`ProductMediaIT` 20/20, 프런트 107, Gitleaks·diff 통과. 신규 migration 없음.
+- 미검증: 실제 유료 공급자·청구 대조, 한국어 실제 낭독, 사용자 영상 인수, 별도 세션 독립 검수, Linux 보호 경로. 다음: Codex 독립 검수(`72304349..HEAD`).
+
+### V2-05-INTEGRATION / REVIEW — IN_PROGRESS (2026-11-30 KST)
+
+- 수용 기준 `996d7dc`의 CI는 Linux·프런트·OpenAPI·Gitleaks 통과, Windows 백엔드 단계 실패다. 로컬 단위 산출물 374건 중 373건 통과, 조건부 1건 건너뜀을 확인했다. 이전 전체 통합 산출물은 선택 실행 보고서로 대체되어 총계 확인 불가다.
+- 실측 동적 계획·IMAGE/I2V 실행, 자막 OFF와 혼합 렌더/QC, 효과음 검수/승인 및 채널 창작 프로필 사용을 연결했다. V16을 격리 MariaDB에서 적용했다. 상태는 IN_PROGRESS. 다음 검증은 Fake FLUX·Wan·음원 fixture를 앱의 보호 실행기까지 연결해 최종 MP4를 생성하는 것이다.
+- 격리 IT 58건 중 57건 통과(조건부 1건 건너뜀). 효과음 UI Edge 대역 검증 라이트·다크 데스크톱과 다크 모바일 3건 통과. 보호 렌더 준비 검사는 전용 scratch 볼륨 조건에서 중단됐다. 관리자 권한으로 별도 32 GiB 이하 테스트 볼륨을 준비한 뒤 보호 렌더와 앱 Fake 전체 경로를 검증한다.
+
+- 사용자 수용 기준 `3878310`에서 잔여 통합을 재개했다. 명시적 `v2-media-2` API 생성·프로필 동결·선행 단계 claim 제한과 비용 경계 안의 TTS 실행을 연결했다. 설정 `ai-studio.production.media.real-pipeline-enabled`는 기본 false다. 다음 구현은 PCM과 원장 잔액 기반 장면 선택의 동결 및 I2V 앞 프레임·효과음 검수·렌더 연결이다. 신규 migration 없음.
+- 격리 MariaDB에서 Worker 계획 인계 및 Gemini 모의 42초 TTS 비용·자산 채택을 확인했다. 프런트 제작 시작 UI의 변경 후 lint·107개 테스트·빌드가 통과했다. 보호 혼합 렌더와 최종 MP4를 포함하는 앱 전체 E2E는 미실행이다.
+
+- Codex. 작업 브랜치 `v2/05-product`, 제품 인계 `e6e4465`, 공통 `5f859a8`, 스파이크 `d4d42e1`. 체크포인트 `5cb5d20`으로 제품 브랜치 CI를 켰다. [CR별 통합 보고서](docs/reports/V2-05_INTEGRATION_REPORT.md)
+- 요청별 Worker lease, 파일 교환, CLI 실행 경계, Worker 상태 및 계획 계보 API/OpenAPI/화면을 연결했다. 채널 창작 설정을 스냅샷에 넣는 형식을 마련했다.
+- V2-04 외부 자산 SHA-256 39/39. FFmpeg·fixture·font를 지정한 기준선 단위 374건 중 373건 통과, Linux 1건 건너뜀. 격리 MariaDB 전체 통합 293건 중 292건 통과, 조건부 live edge 1건 건너뜀. V2-04 `ProductMediaIT` 20건 및 렌더 회귀 2건 통과. 코드 `c2633ca`에서 Worker 관련 격리 IT 47건 중 46건 통과, 조건부 1건 건너뜀. FFmpeg 혼합 렌더 포함 관련 단위 12건 통과. 프런트 107건, lint·타입 검사·빌드, OpenAPI 검사, bootJar, diff·Gitleaks 통과. 신규 migration 없음.
+- 다음 작업은 CR-01~03의 명시적 요청 생성·실행기 및 TTS→실측 계획→이미지→클립·렌더/QC를 기존 원장에 연결하는 것이다. CR-07의 PTS 큐 검수·HOLD, Fake 앱 전체 경로, CI, 별도 세션 독립 검수 및 실제 영상 사용자 인수는 남았다.
+
+### V2-05-DESIGN — 상세 설계 (2026-11-27 KST, PROPOSED)
+
+- 담당 Codex. 브랜치 `v2/05-design`, 설계 착수 기준 `9ca44233b402c6a26e5708c4182453b97d3f2045`. `origin/v2/integration` `e51e64971a9e16251b38f86e23f7c778e7eb11eb`과 V2-04 DONE, 최종 B01·B02 수정의 조상 포함 관계를 확인했다.
+- 변경: [상세 계획](docs/v2/V2-05_IMPLEMENTATION_PLAN.md), [저장소 대조](docs/v2/V2-05_REPOSITORY_DESIGN.md), [공급자·스파이크](docs/v2/V2-05_PROVIDER_SPIKE.md), IFNOVA 요구사항·기존 공급자 조사·v2 색인, TASKS·DECISIONS·STATE. 문서 범위.
+- 검증: Git 원격 SHA·조상 확인, staged diff check 및 Gitleaks. 제품 테스트 미실행, Migration 생성·적용 없음. 실제 청구·공급자 장애 복구·Linux 제품 경로는 미검증이다.
+- 다음: 사용자 설계 승인과 구현 배정 후 공통 브랜치에서 모의 공급자와 격리 MariaDB 검증을 착수한다. 실제 호출은 공급자·SKU·권리·최대 지출을 별도 승인받은 스파이크로 한정한다.
+
+- 동적 연출 후속 설계는 `v2/05-design`의 `9e94a28ed0b4441f67954bc6e222700f8bb16b38`에서 시작했다. 상세 계획·저장소 대조·공급자 스파이크·IFNOVA·기존 공급자 조사·DECISIONS·STATE를 갱신했다. 문서 검증은 변경 범위·로컬 링크·staged diff check·Gitleaks로 수행하며 제품 테스트 및 Migration 실행은 범위 밖이다. 다음은 설계 검토와 구현 및 유료 실험의 별도 승인이다.
+
+- 최종 검토 R01~R06은 설계 SHA `e327f20317d2335aa342eae001818ccf6cf7a12d`에서 보완했다. 변경은 상세 계획·저장소 대조·공급자 스파이크와 이 인수 기록이다. 문서 범위·링크·staged diff·Gitleaks를 검증한다. 제품 테스트 미실행, Migration 미생성·미적용. 다음은 무과금 S0 준비, 별도 승인 후 유료 S1~S4다. 제품 구현과 최초 실제 영상은 별도 승인 대기다.
+
+- 사용자 수용 설계 `5d6fa55ffafa09dc29b33950bdffe7c6ac64700d`의 [Claude S0~S4 인수인계](docs/v2/V2-05_SPIKE_CLAUDE_HANDOFF.md)를 문서로 작성했다. 다음 작업은 Claude의 무과금 S0다. 유료 S1~S4는 별도 승인 대기이며 공통 계약·제품은 결과와 최종 설계 승인 이후 착수한다. 제품 테스트 및 Migration 실행 없음.
+
+- 구독 기반 외부 AI Worker를 별도 검증 작업으로 검토했다. 기준 `45398488236427d84c49397a4ba235c1babe045b`. [검토 보고](docs/v2/V2-05_EXTERNAL_AI_WORKER_REVIEW.md)에 공식 조건, 기존 단계 통합, 운영 복구와 S1 대체 범위를 기록했다. 설계는 PROPOSED. 다음은 허용 범위 확인과 별도 작업 승인이다. 제품 테스트·CLI 모델 호출·DB 변경 없음. 기존 상세 설계 파일의 로컬 삭제 상태는 보존했다.
+
+- 외부 Worker의 별도 검증 방향 수용을 [검증 계획서](docs/v2/V2-05_EXTERNAL_AI_WORKER_VALIDATION_PLAN.md)에 기록했다. 로컬·원격 설계 SHA와 Claude 스파이크 SHA가 각각 일치하며, 기존 설계 파일은 양쪽 커밋에 있고 로컬 미스테이지 삭제만 확인했다. 다음은 별도 작업 배정과 W01 공식 조건 확인이다. 제품·DB·스케줄러 변경, CLI 호출, 무인 실행 및 파일 복구 없음.
+
+- 외부 Worker 1차 검증. 문서 푸시 기준 `3979d624f2cfb3162d8c6f68d62cda401a52a3d5`. 별도 임시 폴더에서 `codex login status`는 ChatGPT(72ms), `claude auth status`는 claude.ai Pro/firstParty(637ms)로 확인. 계정별 추가 크레딧 소비·자동 충전 차단은 미입증이며 무인 운영의 이용 조건도 미확정이다. 실제 모델 실행을 보류해 초안·검수 품질/시간/구독 사용량은 미측정, 이번 검증의 유료 API·모델 호출은 0건이다.
+- 기존 S1 TOPIC-A/B 원문으로 임시 PowerShell 파일 왕복을 모의 검증했다(126ms). 요청·모의 초안·모의 검수본 JSON의 같은 폴더 내 임시 쓰기·flush·이동, ID/버전 및 SHA-256 계보 일치, 표본 원문 해시 보존을 확인했다. 실제 CLI 파일 작업, 장애 복구와 제품 테스트는 미검증이다. 다음은 계정별 추가 과금 차단을 증명한 뒤 승인 범위의 일회성 생성/검수를 진행하는 것이다. 기존 미스테이지 삭제, DB·Migration·제품 코드 및 스케줄러 상태를 유지했다.
+
+- [외부 Worker 2차 검증](docs/reports/V2-05_EXTERNAL_AI_WORKER_ROUND2.md)은 계정별 추가 과금 차단 미확인으로 실제 실행 보류. 모델 호출·유료 API·제품 테스트·Migration 실행 없음. 다음은 동일 CLI 계정의 크레딧 차단 근거 확인 뒤 S1 표본 2개 일회성 검증이다.
+
+- 외부 Worker 2차 재개에서 사용자 제공 과금 설정을 기록하고 Claude S1 초안 2건 및 요청-초안 해시 검증을 완료했다. Codex 기본 구독 연결의 내부 재시도 차단 방법 미확인으로 독립 검수는 보류했다. [재개 결과 및 증거](docs/reports/V2-05_EXTERNAL_AI_WORKER_ROUND2.md). 제품 테스트·DB·Migration 실행 없음. 다음은 Codex 재시도 차단 방법 확인과 검수 완료다.
+
+- 사용자 승인으로 구독 CLI 내부 재시도를 허용한 뒤 기존 Claude 초안 2건의 Codex 일회성 검수를 완료했다. 스크립트 재호출 0, resultScript 스키마·해시 및 원본 보존 확인. [결과](docs/reports/V2-05_EXTERNAL_AI_WORKER_ROUND2.md). 제품 테스트·DB·Migration 없음. 무인 반복 및 제품 통합은 별도 승인 대기다.
+
+- 사용자가 [외부 Worker 소재 발굴 확장 방향](docs/v2/V2-05_EXTERNAL_AI_WORKER_DISCOVERY_REVIEW.md)을 승인했다. 상태는 PROPOSED. 기존 DISCOVER·SELECT, 파일 Worker, MariaDB 상태·fencing을 재사용한다. 독립 검수 2건은 결과 파일 해시를 재확인했다. 다음은 Claude S2~S4 완료 후 전체 결과의 V2-05 최종 설계 반영이다. 무인 반복 실행 보류, 제품 테스트·모델/API 호출·DB·Migration 없음. 기존 상세 설계 파일의 미스테이지 삭제를 보존했다.
+
+- 2026-11-28 V2-05 오디오 연출 개선을 PROPOSED 설계에 반영했다. 설계 기준 8e945e6c2952dc73ee0d5aa0b38434714bf4e117, S2~S4 근거 d4d42e154e119ba0e732a6b3947edd6d1636b76c. 변경은 저장소 설계·IFNOVA 요구사항·STATE. 기존 상세 계획 파일의 미스테이지 삭제를 보존했다. 문서 diff와 비밀정보를 검사했다. 제품 테스트·DB·Migration·유료 API 미실행. 다음은 최종 설계 검토와 구현 승인이다.
+
+- 2026-11-28 V2-05 최종 통합 설계와 착수 준비를 PROPOSED로 정리했다. 설계 브랜치 기준 8e945e6, 원격 V2-04 통합 e51e649, Claude S2~S4 d4d42e1. 변경 문서는 [최종 설계](docs/v2/V2-05_FINAL_DESIGN.md), 공통 계획, Claude 인수인계, 오디오/IFNOVA 계약, v2 색인, STATE·TASKS·DECISIONS다. 기존 상세 계획은 양쪽 커밋에 같은 blob으로 남고 로컬 미스테이지 삭제를 보존했다. 이번 구현 기준은 새 최종 설계 문서다.
+- 정적 Git 범위·링크·diff 및 Gitleaks 검증. 제품 테스트, DB 변경·Migration 실행, 추가 스파이크 및 API 호출 없음. 실제 청구 대조 및 보호 렌더 인수 미완료. 다음은 사용자 최종 설계·착수 승인 후 Codex 공통 계약 구현, 공통 SHA 동결 후 Claude 제품 작업이다.
+
+### V2-05-COMMON · IN_PROGRESS (2026-11-28 KST)
+
+- 사용자 승인 기준 ac193284d127d78154777879c5e77da5266dafd2에서 별도 v2/05-common worktree로 착수했다. 설계 단계 종료 및 승인 기록을 갱신했다. 기존 v2/05-design worktree의 상세 계획 미스테이지 삭제를 보존했다.
+- 1차 공통 변경은 v2-media-2 순서·채널 오디오/자막 옵션, 미디어 어댑터·동적 장면/오디오 타입, 수동 Worker 입력/초안/검수 lineage와 원자 파일 발행, 현재 lease에서 DB 중복 적용 방지, V14의 요청 상한·영상 자산·작업 ID 저장 및 제한된 앱 권한이다.
+- 제품 공통 기준 SHA는 아직 확정하지 않았다. 다음은 기존 discovery/planning 결과 채택 경로에 수동 교환을 연결하고 신규 프로필의 발행·수집 API 및 유료 어댑터 permit/receipt·조회/UNKNOWN 복구를 통합하는 일이다. 신규 프로필의 공개 활성화, 외부 Worker 무인 반복, 실제 유료 API, 운영 DB 적용은 하지 않았다.
+- Java 21과 별도 loopback MariaDB에서 Worker reclaim/stale/rollback/중복 적용 집중 통합 테스트 PASS. 로컬 전체 FFmpeg 실행은 집중 테스트와 출력 폴더가 겹쳐 결과 집계 실패. CI Windows 초기 fixture 경로 실패를 실제 경로 사용으로 수정했으며 제품의 경로 가드는 유지했다. 사용자 운영 DB, main 및 integration 병합은 범위 밖이다.
+- 코드 검증 기준 dc8fb3b574d7399ed6889f14a07d71af6ecd4988. 로컬 FFmpeg fixture를 사용한 B01 기간 만료 미발송 종료와 B02 마지막 QC 재시작 복구 2/2 통과. [GitHub CI](https://github.com/Hjinsu/ai-studio/actions/runs/46031716233)의 Linux 단위·격리 통합과 Windows 단위, OpenAPI·Gitleaks 및 프런트 검증 통과를 확인했다. 전체 워크플로 상태는 실행 기록을 참조한다.
+- V10 DISCOVER 및 V12 계획 결과의 유료 receipt 필수 귀속과 무과금 Worker의 연결에는 핵심 소유권 변경이 필요하다. DECISIONS의 상호 배타적 소유 근거 제안에 대한 승인 전 SELECT/계획 채택 연결은 보류한다. 아직 공통 완료 및 Claude 착수 기준 SHA를 발급하지 않았다.
+
+- 잔여 공통 구현 승인 기준 73095da387f42707a21cd0f5127e8010d2a4b65a. V15 유료/Worker 배타 소유권, DISCOVER/SELECT·계획 결과 채택, 3,000원 상한, 공급자 permit/receipt와 기존 job의 UNKNOWN 증거 연결을 추가했다. 초기 단위와 격리 MariaDB 집중 테스트에서 V15 업그레이드, DISCOVER→SELECT, 지문 변경, 부분 롤백, mock 발송 및 동일 ID 복구를 확인했다. 전체 V2-04/FFmpeg 독립 회귀 및 최종 CI 확인 후 공통 SHA를 확정한다. 제품 구현·운영 DB·유료 호출·무인 실행 없음.
+
+### V2-05-COMMON · IMPLEMENTED (2026-11-29 KST)
+
+- `v2/05-common`의 재개 기준은 로컬·원격이 일치한 `7855c7241ee703b7bb3d4c526f193421e0b9f784`다. 이번 커밋은 `PlanningExecutionIT.java`의 DISCOVER → SELECT → RESEARCH → SCRIPT → SCENES 및 배타적 귀속·중복 적용 회귀와 STATE·TASKS·DECISIONS·공통 계획·Claude 인수인계 변경을 포함한다.
+- 자체 자막 OFF, Gemini TTS Puck, FLUX Schnell, Wan I2V Flash를 제품 기본값으로 인계한다. 캐릭터 중심 연출, 동적 미디어와 실제 동작 기준 음향 큐는 [Claude 인수인계](docs/v2/V2-05_FINAL_CLAUDE_HANDOFF.md)에 기록했다.
+- Java 21 `gradlew.bat :backend:test :backend:integrationTest :backend:bootJar --rerun-tasks --no-build-cache`의 Windows 단위 334건 통과, Linux 전용 1건 환경상 생략. 단위 결과에는 두 소재 FFmpeg 렌더가 포함된다. 초기 Worker 통합 실패는 실제 Worker에서 fixture 근거가 거부된 경우였고, 서버 보유 문서를 모의한 뒤 `:backend:integrationTest --tests '*PlanningExecutionIT.reviewedWorkerDiscoveryUsesExistingSelectWithoutCreatingCostEvidence'` 집중 검증이 통과했다.
+- 전체 통합 재실행 명령은 `gradlew.bat :backend:integrationTest :backend:bootJar --no-build-cache`다. 다른 실행과 분리된 DB·작업 트리·FFmpeg 결과 경로에서 수행했다. 결과 경로는 로컬 임시 디렉터리 `v205-final-2d510625ec5e4a40a5fdc00c43a2e76b`의 `final.log`와 `verified/backend/build/test-results/integrationTest`다. 최신 원격 CI 결과는 이 커밋의 [공통 브랜치 CI](https://github.com/Hjinsu/ai-studio/actions?query=branch%3Av2%2F05-common)에서 확인한다. 로컬 staged diff와 Gitleaks 검사 통과.
+- V14·V15는 격리 테스트 DB에서 검증했다. 운영 DB 접속·유료 호출·무인 Worker 실행·main/integration 병합 없이 진행했으며 설계 worktree의 미스테이지 삭제를 보존했다. 다음은 공통 SHA 인계와 사용자 승인 후 별도 worktree에서 Claude 제품·어댑터 구현이다. 독립 리뷰와 사용자 최종 승인은 후속 단계다.
 
 ### V2-04-BLOCKING-FIXES — 독립 리뷰 B01·B02 수정 (2026-11-27 KST, DONE)
 

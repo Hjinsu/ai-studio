@@ -91,6 +91,10 @@ public class ExchangeRateService {
                 ErrorCode.PREREQUISITE_NOT_MET, "No valid exchange rate for " + baseCurrency + "."));
     }
 
+    public BigDecimal productionMaximumKrw(String currency, BigDecimal original) {
+        return Money.reserveKrw(original, Money.KRW.equals(currency) ? BigDecimal.ONE : current(currency).rate());
+    }
+
     @Transactional(readOnly = true)
     public BudgetMapper.Rate get(long id) {
         BudgetMapper.Rate rate = mapper.rate(id);

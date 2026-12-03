@@ -850,6 +850,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/production-requests/{id}/cue-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Read motion cue review */
+        get: operations["getProductionCueReview"];
+        put?: never;
+        /** Approve motion cue positions */
+        post: operations["approveProductionCueReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/production-requests/{id}/motion-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Read the scene clips awaiting subject motion review */
+        get: operations["getProductionMotionReview"];
+        put?: never;
+        /** Approve subject motion for one scene in the current review */
+        post: operations["approveProductionMotionReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/production-requests/{id}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Read what a held v2-media-3 request waits for */
+        get: operations["getProductionHold"];
+        put?: never;
+        /** Continue or end a held request for exactly the shown subject */
+        post: operations["decideProductionHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/production-requests/{id}/planning": {
         parameters: {
             query?: never;
@@ -894,7 +954,7 @@ export interface components {
     schemas: {
         ProductionMedia: {
             /** @enum {string} */
-            mode: "FAKE";
+            mode: "FAKE" | "V2_MEDIA_2";
             qc: {
                 status: string;
             };
@@ -903,19 +963,108 @@ export interface components {
                 /** @enum {string} */
                 stage: "IMAGE" | "TTS" | "SUBTITLE" | "RENDER" | "QC";
                 /** @enum {string} */
-                role: "NORMALIZED_IMAGE" | "PCM_AUDIO" | "SRT" | "MP4" | "QC_REPORT" | "MANIFEST";
+                role: "NORMALIZED_IMAGE" | "NORMALIZED_VIDEO" | "PCM_AUDIO" | "SRT" | "MP4" | "QC_REPORT" | "MANIFEST";
                 contentType: string;
                 byteLength: string;
                 sha256: string;
+                /** @description Media item the file belongs to */
+                target?: string;
+                /**
+                 * @description NOT_ADOPTED results were replaced or rejected and are kept as history.
+                 * @enum {string}
+                 */
+                adoption?: "ADOPTED" | "PENDING" | "NOT_ADOPTED";
             }[];
+        };
+        ProductionHold: {
+            stage: string;
+            code: string;
+            subject: string;
+            subjectSha256: string;
+            /** @description False when the only decision is to end the request */
+            approvable: boolean;
+            /** @description The held script, when the hold is about one */
+            script: ({
+                segments: components["schemas"]["PlanningSegment"][];
+            } & {
+                [key: string]: unknown;
+            }) | null;
+            /** @description The review verdict that held the script */
+            verdict: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Stored files of the held operation */
+            assetIds: components["schemas"]["Id"][];
+        };
+        MediaMotionReview: {
+            sourceSha256: string;
+            scenes: {
+                sceneId: string;
+                assetId: components["schemas"]["Id"];
+                assetSha256: string;
+                direction: string;
+                visualDescription: string;
+                failureCode: string;
+            }[];
+            approvals: {
+                [key: string]: string;
+            };
+        };
+        MediaCuePositions: {
+            [key: string]: number;
+        };
+        MediaCueReview: {
+            sourceSha256: string;
+            cues: {
+                key: string;
+                sceneId: string;
+                category: string;
+                fromMs: number;
+                toMs: number;
+                previewAssetId?: string | null;
+            }[];
+            positions: components["schemas"]["MediaCuePositions"] | null;
         };
         ProductionPlanning: {
             /** @enum {string} */
-            executionMode: "FAKE";
+            executionMode: "FAKE" | "USER_FILE_WORKER";
             results: components["schemas"]["PlanningResult"][];
+            /** @description Character reference files frozen into the request (v2-media-3) */
+            references?: components["schemas"]["CharacterReference"][];
+            /** @description Shots of the adopted production specification (v2-media-3) */
+            shots?: components["schemas"]["PlannedShot"][];
+        };
+        CharacterReference: {
+            characterId: string;
+            version: string;
+            /** @enum {string} */
+            view: "MULTI_VIEW" | "FRONT" | "FRONT_THREE_QUARTER" | "SIDE" | "BACK_THREE_QUARTER" | "BACK";
+            /** @description Path relative to the character reference library */
+            file: string | null;
+            sha256: string;
+            approved: boolean;
+        };
+        PlannedShot: {
+            id: string;
+            sceneId: string;
+            segmentIds: string[];
+            imagePrompt: string;
+            videoPrompt: string;
+            mustNot: string[];
+            characters: {
+                characterId: string;
+                version: string;
+                /** @enum {string} */
+                view: "MULTI_VIEW" | "FRONT" | "FRONT_THREE_QUARTER" | "SIDE" | "BACK_THREE_QUARTER" | "BACK";
+                pose: string | null;
+                action: string | null;
+            }[];
         };
         PlanningResult: {
-            operationId: string;
+            /** @description Provider Operation ID for provider-backed results. */
+            operationId: string | null;
+            /** @description Worker Exchange ID for adopted file results. */
+            workerExchangeId?: string | null;
             /** @enum {string} */
             stage: "RESEARCH" | "SCRIPT" | "SCENES";
             bodyHash: string;
@@ -991,6 +1140,44 @@ export interface components {
         PlanningScenes: {
             visualStyle: string;
             scenes: components["schemas"]["PlanningScene"][];
+            dynamicPlan?: components["schemas"]["DynamicScenePlan"];
+        };
+        DynamicScenePlan: {
+            /** @constant */
+            schemaVersion: 1;
+            scenes: {
+                id: string;
+                segmentIds: string[];
+                estimatedDurationMs: number;
+                media: components["schemas"]["SceneMediaType"];
+                alternatives: components["schemas"]["SceneMediaType"][];
+                subjectMotionRequired: boolean;
+                priority: components["schemas"]["ScenePriority"];
+                soundEvents: components["schemas"]["SceneSoundEvent"][];
+            }[];
+        };
+        /** @enum {string} */
+        SceneMediaType: "IMAGE" | "IMAGE_TO_VIDEO" | "TEXT_TO_VIDEO" | "PROCEDURAL_ANIMATION";
+        /** @enum {string} */
+        ScenePriority: "OPTIONAL" | "NORMAL" | "CRITICAL";
+        SceneSoundEvent: {
+            id: string;
+            /** @enum {string} */
+            category: "BGM" | "FOLEY" | "SFX" | "AMBIENCE" | "COMEDY_SFX" | "TRANSITION_SFX" | "SILENCE";
+            subjectAction: string;
+            mood?: string | null;
+            searchTags: string[];
+            anchor: {
+                /** @enum {string} */
+                type: "SCENE_START" | "SCENE_END" | "SEGMENT" | "TRANSITION" | "SCREEN_EVENT";
+                reference?: string | null;
+            };
+            estimatedOffsetMs: number;
+            durationMs?: number | null;
+            suggestedGainDb?: number | null;
+            priority: components["schemas"]["ScenePriority"];
+            /** @enum {string} */
+            portrayal: "REALISTIC" | "STYLISTIC";
         };
         PlanningScene: {
             id: string;
@@ -1097,6 +1284,12 @@ export interface components {
             reservedKrw: string;
             /** @description 인식 비용 합계 KRW */
             recognizedKrw: string;
+            worker?: {
+                /** @enum {string} */
+                stage: "DISCOVER" | "SELECT" | "RESEARCH" | "SCRIPT" | "SCENES";
+                /** @enum {string} */
+                reason: "WAITING_FOR_USER" | "WAITING_FOR_SELECTION" | "LEASE_ACTIVE" | "RETRY_WAIT" | "ATTEMPTS_EXHAUSTED" | "INSTRUCTIONS_UNAVAILABLE" | "WAITING_FOR_REVIEW";
+            } | null;
             steps: {
                 /** @enum {string} */
                 stage: "DISCOVER" | "SELECT" | "RESEARCH" | "SCRIPT" | "SCENES" | "IMAGE" | "TTS" | "SUBTITLE" | "RENDER" | "METADATA" | "QC";
@@ -3231,6 +3424,11 @@ export interface operations {
                      * @default false
                      */
                     mediaEnabled?: boolean;
+                    /**
+                     * @description Explicit SHORTS pipeline (v2-media-3 is off by default and limited per channel day)
+                     * @enum {string}
+                     */
+                    pipelineVersion?: "v2-media-2" | "v2-media-3";
                 };
             };
         };
@@ -3409,6 +3607,177 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getProductionCueReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cue positions and their source hash */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaCueReview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    approveProductionCueReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sourceSha256: string;
+                    positions: components["schemas"]["MediaCuePositions"];
+                };
+            };
+        };
+        responses: {
+            /** @description Approved positions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaCueReview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getProductionMotionReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current scene review and approvals */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaMotionReview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    approveProductionMotionReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sourceSha256: string;
+                    sceneId: string;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Current review after approval */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaMotionReview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getProductionHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current hold and its exact subject */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionHold"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    decideProductionHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                    subjectSha256: string;
+                    /** @description Continue with exactly this subject or end the request */
+                    approve: boolean;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["ProductionRequestDetail"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
         };
     };
     getProductionPlanning: {

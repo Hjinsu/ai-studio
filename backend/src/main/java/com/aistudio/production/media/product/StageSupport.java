@@ -158,7 +158,7 @@ class StageSupport {
     }
 
     byte[] read(Context context, Stored stored) {
-        if (stored.identity().bytes() > FixtureCatalog.MAX_FILE) {
+        if (stored.identity().bytes() > (stored.role() == Role.PCM_AUDIO ? 18L * 1024 * 1024 : FixtureCatalog.MAX_FILE)) {
             throw MediaFailure.blocked("MEDIA_INPUT_INTEGRITY", "Stored media is too large to read in memory");
         }
         try (FileChannel channel = open(context, stored)) {

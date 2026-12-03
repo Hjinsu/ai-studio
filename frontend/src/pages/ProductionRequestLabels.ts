@@ -71,8 +71,40 @@ export const SOURCE_TYPE: Record<string, string> = {
 }
 
 
+/** v2-media-3에서 사람의 결정을 기다리는 단계 코드. */
+export const HOLD_CODES: ReadonlySet<string> = new Set(['SCRIPT_HUMAN_REVIEW_REQUIRED', 'MEDIA_SPEC_REVIEW_REQUIRED',
+  'MEDIA_REVIEW_UNCERTAIN', 'MEDIA_EXECUTED_FAILED', 'MEDIA_RESULT_UNRECOVERABLE', 'EFFECT_REJECTED', 'MEDIA_BUDGET_EXCEEDED',
+  'MEDIA_SCRIPT_NOT_APPROVED', 'MEDIA_SPEC_BLOCKED', 'MEDIA_CLIP_SHORT', 'MEDIA_QUALITY_LIMIT',
+  'MEDIA_UNEXECUTED_LIMIT', 'MEDIA_RETRY_SUPERSEDED'])
+
 /** 단계 마지막 오류 코드(`lastErrorCode`). 모르는 코드는 원문을 보여준다. */
 export const STEP_ERROR: Record<string, string> = {
+  SCRIPT_HUMAN_REVIEW_REQUIRED: '대본 검수 판정이 확실하지 않습니다. 대본을 읽고 결정해 주세요.',
+  SCRIPT_REJECTED: '사용자가 대본을 승인하지 않아 종료했습니다.',
+  MEDIA_SPEC_REVIEW_REQUIRED: '제작 명세에 사람의 확인이 필요한 항목이 있습니다.',
+  MEDIA_SPEC_BLOCKED: '제작 명세가 검사를 통과하지 못했습니다.',
+  MEDIA_REFERENCE_INTEGRITY: '요청에 고정된 캐릭터 참조 파일이 없거나 바뀌어 중단했습니다.',
+  MEDIA_SCRIPT_NOT_APPROVED: '승인된 대본과 현재 제작 입력이 다릅니다.',
+  MEDIA_REVIEW_UNCERTAIN: '결과물 검수 판정이 확실하지 않습니다. 결과물을 확인하고 결정해 주세요.',
+  MEDIA_EXECUTED_FAILED: '비용이 발생했을 수 있는 실행이 실패했습니다. 다시 실행하면 비용이 추가됩니다.',
+  MEDIA_RESULT_UNRECOVERABLE: '비용이 확정된 결과 파일이 유실되어 복구할 수 없습니다. 다시 생성하면 비용이 추가됩니다.',
+  MEDIA_BUDGET_EXCEEDED: '남은 한도로 필요한 작업을 예약할 수 없습니다.',
+  MEDIA_QUALITY_LIMIT: '검수 탈락 재생성 한도에 도달했습니다.',
+  MEDIA_UNEXECUTED_LIMIT: '미실행 재시도 한도에 도달했습니다.',
+  MEDIA_RETRY_SUPERSEDED: '재시도 승인이 현재 상태와 맞지 않습니다.',
+  MEDIA_CLIP_SHORT: '생성된 클립이 계획한 길이보다 짧습니다.',
+  MEDIA_CANCELLED: '취소 요청으로 새 작업을 시작하지 않았습니다.',
+  MEDIA_PLAN_HOLD: '현재 내레이션 길이와 남은 예산에 맞는 미디어 구성을 찾지 못했습니다.',
+  MEDIA_CUE_REVIEW_REQUIRED: '핵심 효과음의 위치를 승인하면 렌더가 재개됩니다.',
+  MEDIA_SUBJECT_MOTION_REVIEW_REQUIRED: '피사체 움직임을 확인해야 합니다. 대상 장면을 검수해 주세요.',
+  MEDIA_MOTION_REVIEW_STALE: '검수한 영상 또는 장면 계획이 변경되었습니다.',
+  MEDIA_STRATEGY_CHANGED: '요청 이후 채널 전략 묶음이 바뀌어 내레이션을 시작하지 않고 대기합니다(비용·시도 없음).',
+  MEDIA_PROMPTS_UNSUPPORTED: '이 앱이 지원하지 않는 동결 지시문 형식이라 내레이션을 시작하지 않고 대기합니다(비용·시도 없음).',
+  MEDIA_AUDIO_CRITICAL_MISSING: '필수 효과음에 맞는 음원이 라이브러리에 없어 유료 생성을 시작하지 않고 대기합니다(비용·시도 없음). 음원을 보완하면 재개됩니다.',
+  MEDIA_AUDIO_UNAVAILABLE: '음원 라이브러리를 읽을 수 없거나 형식이 맞지 않습니다. 유료 발송 전 대기 중이면 보완 후 재개됩니다.',
+  MEDIA_AUDIO_RIGHTS: '상업 이용·게시·편집 권리가 확인되지 않은 음원이 있습니다. 유료 발송 전 대기 중이면 보완 후 재개됩니다.',
+  MEDIA_AUDIO_INTEGRITY: '음원 파일이 라이브러리에 기록된 해시와 다릅니다. 유료 발송 전 대기 중이면 복구 후 재개됩니다.',
+  MEDIA_CUE_REVIEW_STALE: '효과음 검수 뒤 영상이나 음원 입력이 바뀌었습니다.',
   DISCOVERY_NO_ELIGIBLE_CANDIDATE: '선정 가능한 후보 없음',
   DISCOVERY_RESPONSE_INVALID: '저장된 발굴 응답 형식 오류',
   DISCOVERY_RESPONSE_UNAVAILABLE: '발굴 응답 확인 대기',

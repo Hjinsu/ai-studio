@@ -16,7 +16,8 @@ import com.aistudio.production.contract.StepStatus;
 @Mapper
 interface ProductionRequestMapper {
     record Request(long id, long channelId, long requestedBy, String contentType, String requestHash,
-            BigDecimal limitKrw, ProductionStatus status, Long contentId, Long runId, Instant cancelRequestedAt) {}
+            BigDecimal limitKrw, ProductionStatus status, Long contentId, Long runId, Instant cancelRequestedAt,
+            String pipelineVersion, boolean leaseValid) {}
 
     record Step(ProductionStage stage, String targetKey, int inputGeneration, StepStatus status, int attempts,
             String lastErrorCode) {}
@@ -27,7 +28,8 @@ interface ProductionRequestMapper {
     record Usage(BigDecimal reservedKrw, BigDecimal recognizedKrw) {}
 
     String COLUMNS = "id, channel_id, requested_by, content_type, request_hash, limit_krw, status, content_id, "
-            + "run_id, cancel_requested_at";
+            + "run_id, cancel_requested_at, pipeline_version, "
+            + "COALESCE(lease_until > UTC_TIMESTAMP(6), FALSE) AS lease_valid";
 
     @Select("""
             SELECT p.id, p.channel_id, ch.name AS channel_name, r.working_title AS selected_title, p.status,
@@ -77,10 +79,20 @@ interface ProductionRequestMapper {
     void insert(long channelId, long configId, long actorId, String contentType,
             String pipeline, String key, String hash, BigDecimal limit);
 
+    /** U15: requests of the pipeline the channel started inside its own calendar day, whatever became of them. */
+    @Select("""
+            SELECT COUNT(*) FROM production_request WHERE channel_id = #{channelId} AND pipeline_version = #{pipeline}
+                AND created_at >= #{from} AND created_at < #{until}
+            """)
+    int createdBetween(long channelId, String pipeline, java.time.LocalDateTime from, java.time.LocalDateTime until);
+
     @Insert("""
             INSERT INTO production_step (production_request_id, stage) VALUES (#{id}, #{stage})
             """)
     void addStep(long id, ProductionStage stage);
+
+    @Select("SELECT UTC_TIMESTAMP(6)")
+    java.time.LocalDateTime nowUtc();
 
     @Select("""
             SELECT stage, target_key, input_generation, status, attempts, last_error_code

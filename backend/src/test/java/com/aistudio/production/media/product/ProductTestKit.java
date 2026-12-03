@@ -91,9 +91,9 @@ final class ProductTestKit {
     static PlanningResultMapper planning(Planned planned) {
         PlanningResultMapper mapper = mock(PlanningResultMapper.class);
         String validation = PlanningJson.encode(new ProductionPlanning.Validation(List.of())).json();
-        when(mapper.accepted(anyLong(), eq(ProductionStage.SCRIPT))).thenReturn(new PlanningResultMapper.Applied(1,
+        when(mapper.accepted(anyLong(), eq(ProductionStage.SCRIPT))).thenReturn(new PlanningResultMapper.Applied(1L, null,
                 ProductionStage.SCRIPT, planned.scriptBody().hash(), planned.scriptBody().json(), validation));
-        when(mapper.accepted(anyLong(), eq(ProductionStage.SCENES))).thenReturn(new PlanningResultMapper.Applied(2,
+        when(mapper.accepted(anyLong(), eq(ProductionStage.SCENES))).thenReturn(new PlanningResultMapper.Applied(2L, null,
                 ProductionStage.SCENES, planned.scenesBody().hash(), planned.scenesBody().json(), validation));
         return mapper;
     }
@@ -240,6 +240,9 @@ final class ProductTestKit {
 
             @Override
             public Result run(Command command, BooleanSupplier cancelled) throws IOException, InterruptedException {
+                if ((command.purpose() == Purpose.PROBE) != (command.tool() == Tool.FFPROBE)) {
+                    throw new IOException("Tool does not match the media operation");
+                }
                 List<String> args = new ArrayList<>();
                 args.add(binaries.resolve(command.tool() == Tool.FFMPEG ? "ffmpeg.exe" : "ffprobe.exe").toString());
                 if (command.tool() == Tool.FFMPEG) {

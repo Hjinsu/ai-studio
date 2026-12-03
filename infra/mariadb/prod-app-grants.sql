@@ -33,3 +33,28 @@ GRANT UPDATE (state, lease_epoch, attempt_no, operation_id, execution_proof_json
     execution_proof_sha256, recovery_deadline_at, failure_code, updated_at) ON @DB@.production_media_item TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT, INSERT ON @DB@.production_media_asset TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (state, finalized_at) ON @DB@.production_media_asset TO '@APP_USER@'@'@APP_HOST@';
+
+GRANT SELECT, INSERT ON @DB@.production_worker_exchange TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (draft_sha256, result_sha256, applied_at) ON @DB@.production_worker_exchange TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_provider_binding TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_provider_job TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_media_motion_review TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (source_sha256, scenes_json, approvals_json) ON @DB@.production_media_motion_review TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_media_cue_review TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (positions_json) ON @DB@.production_media_cue_review TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (next_poll_at) ON @DB@.production_provider_job TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT ON @DB@.media_policy_generation TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (generation, updated_at) ON @DB@.media_policy_generation TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_effect_authorization TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_effect_verdict TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_effect_pointer TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (revision_sha256, reviewer, version) ON @DB@.production_effect_pointer TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_script_revision TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (state) ON @DB@.production_script_revision TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_script_verdict TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_script_approval TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_hold TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (production_step_id, hold_code, subject_sha256, subject_ref, created_at) ON @DB@.production_hold TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_hold_decision TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_spending_hold TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (released_at) ON @DB@.production_spending_hold TO '@APP_USER@'@'@APP_HOST@';

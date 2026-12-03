@@ -34,7 +34,8 @@ import com.aistudio.shared.api.ErrorCode;
 class ProductionMediaController {
     private static final Logger log = LoggerFactory.getLogger(ProductionMediaController.class);
 
-    record Asset(String id, ProductionStage stage, String role, String contentType, String byteLength, String sha256) {}
+    record Asset(String id, ProductionStage stage, String role, String contentType, String byteLength, String sha256,
+            String target, String adoption) {}
     record Qc(String status) {}
     record Media(String mode, Qc qc, List<Asset> assets) {}
 
@@ -52,11 +53,14 @@ class ProductionMediaController {
     @GetMapping
     Media list(@PathVariable @Pattern(regexp = ApiId.PATTERN) String id) {
         var request = owner(id);
-        return new Media("FAKE", new Qc(media.qcStatus(request.id())),
+        String mode = com.aistudio.production.contract.RealMediaProfile.PIPELINE.equals(request.pipelineVersion())
+                ? "V2_MEDIA_2" : "FAKE";
+        return new Media(mode, new Qc(media.qcStatus(request.id())),
                 request.runId() == null ? List.of() : media.list(request.id()).stream()
                         .filter(asset -> MediaMime.accepts(asset.role(), asset.mimeType()))
                         .map(asset -> new Asset(Long.toString(asset.id()), asset.stage(), asset.role().name(),
-                                asset.mimeType(), Long.toString(asset.byteLength()), asset.sha256()))
+                                asset.mimeType(), Long.toString(asset.byteLength()), asset.sha256(), asset.target(),
+                                asset.adoption()))
                         .toList());
     }
 

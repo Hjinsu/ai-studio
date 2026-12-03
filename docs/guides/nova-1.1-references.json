@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "references": [
+    {"characterId": "NOVA", "version": "1.1", "view": "MULTI_VIEW", "file": "nova/1.1/reference.jpg", "sha256": "1109e689b0bdc879a8984e3ef6e229b93b45d8dd7dd83c4ca2643fefb589278f", "approved": true},
+    {"characterId": "NOVA", "version": "1.1", "view": "FRONT", "file": "nova/1.1/front.png", "sha256": "7ce6659036c47019f23d3a38ca8dd92d86c4c260d5aa4bd4511d91101da0eb35", "approved": true},
+    {"characterId": "NOVA", "version": "1.1", "view": "FRONT_THREE_QUARTER", "file": "nova/1.1/front_three_quarter.png", "sha256": "d372b25bc60bc97d0defdd04189ca48e503429ae5f2d0a32e98a7c10e12810e2", "approved": true},
+    {"characterId": "NOVA", "version": "1.1", "view": "SIDE", "file": "nova/1.1/side.png", "sha256": "fb7146f8a7b7e7676c92127c0e14e4b8c7d4aab9703120bd9b68ca4100c62b64", "approved": true},
+    {"characterId": "NOVA", "version": "1.1", "view": "BACK_THREE_QUARTER", "file": "nova/1.1/back_three_quarter.png", "sha256": "5eed451d658bd4c8da848191c6e4b4be0aceac19009c3db019aaf75fc7951b81", "approved": true},
+    {"characterId": "NOVA", "version": "1.1", "view": "BACK", "file": "nova/1.1/back.png", "sha256": "e47cba1b8e12f708919d5fb6fd1874d33f79fb6630f364f1944f27665a7f64f5", "approved": true}
+  ]
+}

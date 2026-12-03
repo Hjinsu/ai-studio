@@ -55,6 +55,7 @@ public class ChannelService {
         validateTimezone(timezone);
         ChannelSettings settings = initialConfig == null ? ChannelSettings.defaults() : initialConfig;
         settings.validate();
+        requireStrategy(settings, language);
         Instant now = clock.instant();
         ChannelMapper.NewChannel row = new ChannelMapper.NewChannel(trimmedName, language, timezone, now);
         try {
@@ -103,6 +104,18 @@ public class ChannelService {
         String newTimezone = timezone == null ? channel.timezone() : timezone;
         validateLanguage(newLanguage);
         validateTimezone(newTimezone);
+        if (!newLanguage.equals(channel.language())) {
+            // A channel bound to a fixed strategy cannot move away from the strategy's language.
+            ChannelConfig latest = latestConfigInTransaction(id);
+            if (latest != null && latest.providerOptionsJson() != null) {
+                try {
+                    ChannelMediaOptions.requireCompatible(jsonMapper.readValue(latest.providerOptionsJson(),
+                            new tools.jackson.core.type.TypeReference<java.util.Map<String, Object>>() {}), newLanguage, null);
+                } catch (IllegalArgumentException e) {
+                    throw ApiException.validation("language", e.getMessage());
+                }
+            }
+        }
         try {
             mapper.updateInfo(id, version, newName, newLanguage, newTimezone, clock.instant());
         } catch (DuplicateKeyException e) {
@@ -204,6 +217,7 @@ public class ChannelService {
         Channel channel = mapper.lockById(channelId);
         requireMutable(channel);
         settings.validate();
+        requireStrategy(settings, channel.language());
         int current = mapper.maxConfigRevision(channelId);
         if (baseRevisionNo != current) {
             throw new ApiException(ErrorCode.RESOURCE_CONFLICT,
@@ -301,6 +315,14 @@ public class ChannelService {
             throw ApiException.validation("name", "must be 1 to 100 characters");
         }
         return trimmed;
+    }
+
+    private static void requireStrategy(ChannelSettings settings, String language) {
+        try {
+            ChannelMediaOptions.requireCompatible(settings.providerOptions(), language, settings.defaultContentType());
+        } catch (IllegalArgumentException e) {
+            throw ApiException.validation("providerOptions.realMedia.contentStrategy", e.getMessage());
+        }
     }
 
     private static void validateLanguage(String language) {

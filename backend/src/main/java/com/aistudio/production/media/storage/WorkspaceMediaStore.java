@@ -4,22 +4,27 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.FileAlreadyExistsException;
-import java.util.Objects;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.aistudio.production.contract.MediaStore;
 
 /** Files are kept below a deployment-owned root, with a unique directory per attempt. */
 public final class WorkspaceMediaStore implements MediaStore {
     private static final Object COMMIT_LOCK = new Object();
+    private static final Map<Path, Thread> STAGING_LOCKS = new ConcurrentHashMap<>();
     private final Path root;
 
     public WorkspaceMediaStore(Path root) throws IOException {
@@ -44,6 +49,46 @@ public final class WorkspaceMediaStore implements MediaStore {
             Files.deleteIfExists(source);
             Files.deleteIfExists(temporary);
         }
+    }
+
+    @FunctionalInterface
+    public interface StagingWork<T> {
+        T run() throws IOException;
+    }
+
+    /** Serializes cleanup, writing and DB registration for one attempt, including across JVMs. */
+    public <T> Optional<T> tryWithStagingLock(Attempt attempt, StagingWork<T> work) throws IOException {
+        Path path = assetPath(attempt, Role.MANIFEST, true).resolveSibling(".staging.lock");
+        // Avoid opening a second channel for the same OS lock in this JVM. Keep the lock file at a stable path.
+        if (STAGING_LOCKS.putIfAbsent(path, Thread.currentThread()) != null) {
+            return Optional.empty();
+        }
+        try (var channel = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                LinkOption.NOFOLLOW_LINKS); var lock = channel.tryLock()) {
+            return lock == null ? Optional.empty() : Optional.of(work.run());
+        } finally {
+            STAGING_LOCKS.remove(path);
+        }
+    }
+
+    /** Caller holds the staging lock and has verified the lease and absence of a registered bundle. */
+    public void discardUnregisteredPartial(Attempt attempt, Role role) throws IOException {
+        Path target = assetPath(attempt, role, true);
+        Path partial = sibling(target);
+        if (STAGING_LOCKS.get(target.resolveSibling(".staging.lock")) != Thread.currentThread()) {
+            throw new IllegalStateException("Staging lock is required");
+        }
+        if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Cannot confirm that the published media file is absent");
+        }
+        try {
+            if (!Files.readAttributes(partial, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).isRegularFile()) {
+                throw new IOException("Invalid staging file");
+            }
+        } catch (NoSuchFileException absent) {
+            return;
+        }
+        Files.delete(partial);
     }
 
     @Override
@@ -142,8 +187,11 @@ public final class WorkspaceMediaStore implements MediaStore {
     private static FileChannel verified(Path path, FileIdentity expected) throws IOException {
         BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class,
                 LinkOption.NOFOLLOW_LINKS);
-        if (!attributes.isRegularFile() || attributes.size() != expected.bytes() || !path.toRealPath().equals(path)) {
+        if (!attributes.isRegularFile() || !path.toRealPath().equals(path)) {
             throw new IOException("Invalid media file");
+        }
+        if (attributes.size() != expected.bytes()) {
+            throw new DamagedMediaException("Media length changed");
         }
         FileChannel channel = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
         boolean valid = false;
@@ -161,7 +209,7 @@ public final class WorkspaceMediaStore implements MediaStore {
                 bytes.clear();
             }
             if (size != expected.bytes() || !expected.sha256().equals(HexFormat.of().formatHex(hash.digest()))) {
-                throw new IOException("Media integrity check failed");
+                throw new DamagedMediaException("Media integrity check failed");
             }
             var after = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (!after.isRegularFile() || after.size() != expected.bytes()
@@ -177,6 +225,13 @@ public final class WorkspaceMediaStore implements MediaStore {
             if (!valid) {
                 channel.close();
             }
+        }
+    }
+
+    /** The file is readable and its content is not the stored one. */
+    public static final class DamagedMediaException extends IOException {
+        private DamagedMediaException(String message) {
+            super(message);
         }
     }
 

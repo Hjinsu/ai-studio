@@ -33,3 +33,9 @@
 
 - T03 확정 구현 명세(ChatGPT APPROVE, T03-B만 조건부 착수 승인): [t03-final](plans/t03-final/README.md), [A5 통합 리뷰](reviews/T03_INTEGRATED_DESIGN_REVIEW.md). 기존 초안과 A3/A4는 검토 이력.
 - T03-B (ChatGPT 최종 APPROVE 및 사용자 종료·병합 승인): [제품 OpenAPI](api/openapi.yaml), [통합 보고서](reports/T03_B_INTEGRATION_REPORT.md), [독립 리뷰](reviews/T03_B_CODEX_REVIEW.md), [표적 재리뷰](reviews/T03_B_FIX_CODEX_REVIEW.md), [PR #3 최종 검사 및 병합](https://github.com/Hjinsu/ai-studio/pull/3), [T03-C 착수 배정 준비](plans/t03-final/T03_IMPLEMENTATION_HANDOFF.md#t03-c-착수-배정-준비).
+
+- V2-05B(PROPOSED, 2026-12-02): [참조 이미지 기반 영상 제작 설계](v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md), 결정 ADR-077~081은 [DECISIONS.md](../DECISIONS.md)에 있다.
+
+- V2-05B 2차(PROPOSED): [캐릭터 라이브러리 등록·이전 가이드](guides/CHARACTER_LIBRARY_GUIDE.md), ADR-082~085
+
+- V2-05B 3차(PROPOSED): Script-First·가변 길이·저비용 운영·수동 게시·Drive 전달, ADR-086~091

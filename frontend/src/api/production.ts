@@ -1,4 +1,4 @@
-import type { components } from './generated/schema'
+import type { components, operations } from './generated/schema'
 import { readJson, toApiError } from './client'
 import { assertSession, currentSession, request } from './http'
 
@@ -18,6 +18,8 @@ export type ProductionRequestPage = Schemas['ProductionRequestPage']
 export type ProductionRequestListItem = Schemas['ProductionRequestListItem']
 export type ProductionPlanning = Schemas['ProductionPlanning']
 export type PlanningResult = Schemas['PlanningResult']
+export type CharacterReference = Schemas['CharacterReference']
+export type PlannedShot = Schemas['PlannedShot']
 export type PlanningFinding = Schemas['PlanningFinding']
 export type PlanningResearch = Schemas['PlanningResearch']
 export type PlanningClaim = Schemas['PlanningClaim']
@@ -26,12 +28,7 @@ export type PlanningScript = Schemas['PlanningScript']
 export type PlanningScenes = Schemas['PlanningScenes']
 export type PlanningScene = Schemas['PlanningScene']
 
-export interface CreateProductionRequest {
-  channelId: string
-  contentType: ContentType
-  selectionMode?: SelectionMode
-  candidateCount?: number
-}
+export type CreateProductionRequest = operations['createProductionRequest']['requestBody']['content']['application/json']
 
 const PATH = '/api/v1/production-requests'
 
@@ -43,6 +40,23 @@ export const DEFAULT_CANDIDATES = 8
 export const createProductionRequest = (idempotencyKey: string, body: CreateProductionRequest) =>
   request<ProductionRequestSummary>('POST', PATH, { body, headers: { 'Idempotency-Key': idempotencyKey } })
 export const getProductionRequest = (id: string) => request<ProductionRequestDetail>('GET', `${PATH}/${id}`)
+export type MediaCueReview = Schemas['MediaCueReview']
+type CueApproval = operations['approveProductionCueReview']['requestBody']['content']['application/json']
+export const getCueReview = (id: string) => request<MediaCueReview>('GET', `${PATH}/${id}/cue-review`)
+export const approveCueReview = (id: string, body: CueApproval) =>
+  request<MediaCueReview>('POST', `${PATH}/${id}/cue-review`, { body })
+export type MediaMotionReview = Schemas['MediaMotionReview']
+type MotionApproval = operations['approveProductionMotionReview']['requestBody']['content']['application/json']
+export const getMotionReview = (id: string) => request<MediaMotionReview>('GET', `${PATH}/${id}/motion-review`)
+export const approveMotionReview = (id: string, body: MotionApproval) =>
+  request<MediaMotionReview>('POST', `${PATH}/${id}/motion-review`, { body })
+export type ProductionHold = Schemas['ProductionHold']
+type HoldDecision = operations['decideProductionHold']['requestBody']['content']['application/json']
+export const holdKey = (id: string) => ['production-request', id, 'hold'] as const
+export const getProductionHold = (id: string) => request<ProductionHold>('GET', `${PATH}/${id}/hold`)
+/** 화면에 보인 대상(code·subjectSha256)을 함께 보낸다. 대상이 바뀌었으면 서버가 409로 거부한다. */
+export const decideProductionHold = (id: string, body: HoldDecision) =>
+  request<ProductionRequestDetail>('POST', `${PATH}/${id}/hold`, { body })
 export const cancelProductionRequest = (id: string) => request<ProductionRequestDetail>('POST', `${PATH}/${id}/cancel`)
 export const getProductionDiscovery = (id: string) => request<ProductionDiscovery>('GET', `${PATH}/${id}/discovery`)
 /** 적용된 조사·대본·장면 본문과 검수 지적(V2-03). 과거 요청과 미실행 단계는 결과가 비어 있다. */

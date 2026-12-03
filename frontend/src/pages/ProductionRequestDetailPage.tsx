@@ -33,12 +33,16 @@ import { EmptyState, ErrorState, InlineNotice, LoadingSkeleton, QueryView } from
 import { LabelBadge, StatusBadge } from '../ui/StatusBadge'
 import { useToast } from '../ui/toast-context'
 import { MediaSection } from './ProductionMediaSection'
+import { ProductionCueReview } from './ProductionCueReview'
+import { ProductionHoldReview } from './ProductionHoldReview'
+import { ProductionMotionReview } from './ProductionMotionReview'
 import { PlanningSection } from './ProductionPlanningSection'
 import { hasFinalVideo, useProductionMedia } from './useProductionMedia'
 import {
   BLOCK,
   CRITERIA,
   FAKE_RUN_NOTICE,
+  HOLD_CODES,
   SELECTION_MODE,
   SOURCE_TYPE,
   STAGE,
@@ -49,6 +53,16 @@ import {
 
 /** 진행 중인 요청은 주기적으로 다시 조회한다(완료·실패·취소 후 중지). */
 const POLL_MS = 5_000
+
+const WORKER_REASON = {
+  WAITING_FOR_USER: '사용자가 Worker 명령을 실행할 때까지 기다립니다.',
+  WAITING_FOR_SELECTION: '이 요청의 소재를 선택하면 다음 단계로 진행할 수 있습니다.',
+  LEASE_ACTIVE: 'Worker가 이 단계를 처리 중입니다.',
+  RETRY_WAIT: 'Worker 단계가 재시도 대기 중입니다.',
+  ATTEMPTS_EXHAUSTED: 'Worker 시도 횟수가 한도에 도달했습니다.',
+  WAITING_FOR_REVIEW: '사용자의 확인을 기다립니다. 아래에서 대상을 확인하고 결정해 주세요.',
+  INSTRUCTIONS_UNAVAILABLE: '이 요청에 고정된 작업 지시문을 사용할 수 없어 대기 중입니다. 시도 횟수는 차감되지 않았습니다. 새 제작 요청을 만들거나 관리자에게 문의하세요.',
+}
 
 /**
  * 제작 요청 상세(V2-02~04): 진행 단계·비용, 소재 후보와 평가 근거, 선정 결과, 조사·대본·장면(읽기 전용), 영상·미디어 미리보기. 직접 선택 모드에서 대기 중이면 적격 후보를
@@ -116,7 +130,18 @@ export function ProductionRequestDetailPage() {
               </section>
               <DiscoverySection request={request} onChanged={refresh} />
               <PlanningSection request={request} />
+              {request.worker && (
+                <InlineNotice tone="warning">
+                  {text(STAGE, request.worker.stage)} · {WORKER_REASON[request.worker.reason]}
+                </InlineNotice>
+              )}
+              {open && request.steps.some((step) => step.status === 'RETRY_WAIT' && HOLD_CODES.has(step.lastErrorCode ?? '')) &&
+                <ProductionHoldReview requestId={request.id} />}
               <MediaSection request={request} />
+              {request.steps.some((step) => step.lastErrorCode === 'MEDIA_CUE_REVIEW_REQUIRED') &&
+                <ProductionCueReview requestId={request.id} />}
+              {open && request.steps.some((step) => step.lastErrorCode === 'MEDIA_SUBJECT_MOTION_REVIEW_REQUIRED') &&
+                <ProductionMotionReview requestId={request.id} />}
               <Card title="진행 단계" description="고정된 11단계를 순서대로 실행합니다.">
                 <DataTable<ProductionStep>
                   caption="진행 단계"

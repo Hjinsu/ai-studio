@@ -22,6 +22,12 @@ public interface MediaWorkMapper {
             """)
     List<Item> items(long requestId, ProductionStage stage);
 
+    @Select("""
+            SELECT i.id FROM production_media_item i JOIN production_step s ON s.id = i.production_step_id
+            WHERE i.production_request_id = #{requestId} AND s.stage = #{stage} AND i.target_key = #{target}
+            """)
+    Long find(long requestId, ProductionStage stage, String target);
+
     @Insert("""
             INSERT INTO production_media_item (production_request_id, production_step_id, target_key, generation,
                 ordinal, kind, input_json, input_sha256, state, lease_epoch, created_at, updated_at)

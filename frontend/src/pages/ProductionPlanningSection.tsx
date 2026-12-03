@@ -5,6 +5,8 @@ import {
   getProductionPlanning,
   isTerminal,
   planningKey,
+  type CharacterReference,
+  type PlannedShot,
   type PlanningClaim,
   type PlanningFinding,
   type PlanningResearch,
@@ -25,6 +27,14 @@ const POLL_MS = 5_000
 const PLANNING_STAGES = ['RESEARCH', 'SCRIPT', 'SCENES'] as const
 const CLAIM_ORDER = ['FACT', 'HYPOTHESIS', 'SCENARIO', 'UNVERIFIED']
 type Stage = (typeof PLANNING_STAGES)[number]
+const VIEW: Record<CharacterReference['view'], string> = {
+  MULTI_VIEW: '통합 시트',
+  FRONT: '정면',
+  FRONT_THREE_QUARTER: '앞 3/4',
+  SIDE: '측면',
+  BACK_THREE_QUARTER: '뒤 3/4',
+  BACK: '후면',
+}
 
 /**
  * 제작 상세의 자료 조사·대본·장면 구성(V2-03, 읽기 전용). 적용된 본문과 검수 지적만 보여준다. FAKE 실행과 FIXTURE
@@ -65,11 +75,19 @@ export function PlanningSection({ request }: { request: ProductionRequestDetail 
   const blockedSteps = request.steps.filter(
     (step) => PLANNING_STAGES.includes(step.stage as Stage) && step.lastErrorCode === 'PLANNING_VALIDATION_BLOCKED',
   )
+  const references = planning.data.references ?? []
+  const shots = planning.data.shots ?? []
   if (results.length === 0) {
-    return (
+    const empty = (
       <Card title={title}>
         <EmptyState icon={<FileSearch className="size-6" />} {...emptyCopy(request)} />
       </Card>
+    )
+    return references.length === 0 ? empty : (
+      <section aria-label={title} className="grid grid-cols-1 gap-5">
+        {empty}
+        <SpecCard shots={shots} references={references} />
+      </section>
     )
   }
   const research = byStage('RESEARCH')
@@ -95,7 +113,66 @@ export function PlanningSection({ request }: { request: ProductionRequestDetail 
       {research && <ResearchCard result={research} />}
       {script && <ScriptCard result={script} />}
       {scenes && <ScenesCard result={scenes} />}
+      {(shots.length > 0 || references.length > 0) && <SpecCard shots={shots} references={references} />}
     </section>
+  )
+}
+
+/** 채택한 제작 명세의 샷과, 요청에 고정된 캐릭터 참조 파일(v2-media-3). */
+function SpecCard({ shots, references }: { shots: PlannedShot[]; references: CharacterReference[] }) {
+  const find = (c: PlannedShot['characters'][number]) =>
+    references.find((r) => r.approved && r.characterId === c.characterId && r.version === c.version && r.view === c.view)
+  return (
+    <Card title="제작 명세·캐릭터 참조" description={`샷 ${shots.length}개 · 고정된 참조 파일 ${references.length}개`}>
+      <div className="grid gap-5 text-sm">
+        <div className="grid gap-2">
+          <h3 className="font-semibold">캐릭터 참조 파일</h3>
+          {references.length === 0 ? (
+            <p className="text-muted">고정된 참조 파일이 없습니다. 이 요청의 영상에는 캐릭터가 등장할 수 없습니다.</p>
+          ) : (
+            <ul aria-label="캐릭터 참조 파일" className="grid gap-2 sm:grid-cols-2">
+              {references.map((r) => (
+                <li key={r.sha256} className="grid min-w-0 gap-1 rounded-md border border-line px-3 py-2">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{r.characterId} {r.version}</span>
+                    <span>{VIEW[r.view]}</span>
+                    {!r.approved && <StatusBadge tone="danger">미승인</StatusBadge>}
+                  </span>
+                  <span className="num break-all">{r.file ?? '—'}</span>
+                  <span className="num truncate text-xs text-muted" title={r.sha256}>SHA-256 {r.sha256}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        {shots.length > 0 && (
+          <ol aria-label="샷 목록" className="grid gap-3">
+            {shots.map((shot) => (
+              <li key={shot.id} className="grid gap-2 rounded-md border border-line p-3">
+                <p className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold">샷 {shot.id}</span>
+                  <span className="num text-xs text-muted">장면 {shot.sceneId} · 구간 {shot.segmentIds.join(', ')}</span>
+                </p>
+                <dl className="grid gap-1.5 sm:grid-cols-[8rem_1fr] sm:gap-x-3">
+                  <dt className="text-muted">캐릭터 참조</dt>
+                  <dd className="min-w-0 break-words">
+                    {shot.characters.length === 0
+                      ? '없음'
+                      : shot.characters.map((c) => `${c.characterId} ${c.version} ${VIEW[c.view]} → ${find(c)?.file ?? '승인된 파일 없음'}`).join(', ')}
+                  </dd>
+                  <dt className="text-muted">이미지 프롬프트</dt>
+                  <dd className="min-w-0 break-words">{shot.imagePrompt}</dd>
+                  <dt className="text-muted">영상 프롬프트</dt>
+                  <dd className="min-w-0 break-words">{shot.videoPrompt}</dd>
+                  <dt className="text-muted">금지 요소</dt>
+                  <dd className="min-w-0 break-words">{shot.mustNot.join(', ') || '—'}</dd>
+                </dl>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+    </Card>
   )
 }
 

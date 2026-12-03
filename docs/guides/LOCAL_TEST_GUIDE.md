@@ -50,6 +50,16 @@ rm -rf <TMP>/itdb                                                         # 필�
 ```
 bootRun·vite 프로세스도 종료하고 8080·5173 포트가 비었는지 확인한다(`Get-NetTCPConnection -State Listen -LocalPort 8080,5173`).
 
+## V2-05B 실제 앱 화면 시험 (v2-media-3, 가짜 공급자)
+
+- V2-04와 같은 격리 DB(`ai_studio`), 전용 scratch 볼륨의 하위 폴더, FFmpeg·글꼴 해시 설정을 쓴다. 추가 설정(모두 기본 OFF 또는 빈 값):
+  - `ai-studio.production.executor.enabled=true`, `ai-studio.production.planning-enabled=true`, `ai-studio.production.media.enabled=true`
+  - `ai-studio.production.media.attempt-pipeline-enabled=true`, `ai-studio.production.media.attempt-fake-suppliers=true`
+  - `ai-studio.production.media.character-reference-root=<캐릭터 폴더>`([등록 방법](CHARACTER_LIBRARY_GUIDE.md))
+  - `ai-studio.production.worker.exchange-root`, `ai-studio.production.research.verified-documents-root`
+- 조사 문서와 Worker 답안은 `E2eWorkerAuthorTool`이 쓴다(`AI_STUDIO_E2E_MODE=docs|answer`). `AI_STUDIO_E2E_VERDICT=UNCERTAIN`이면 대본이 사용자 확인을 기다린다.
+- 화면 전체 흐름: `frontend`에서 `node e2e/live-attempt.mjs`(환경변수는 파일 머리말).
+
 ## V2-04 실제 앱 검증
 
 - 위 절차로 loopback 격리 MariaDB에 `ai_studio`를 만들고 V13까지 적용한다. 업무 앱과 겹치지 않는 앱·Vite 포트를 선택한다. 실제 앱용 jar와 FFmpeg·ffprobe·글꼴·카탈로그의 실행 인수는 [제품 보고서 §6](../reports/V2-04_PRODUCT_REPORT.md)를 따른다. 기존 Workspace와 분리된 최대 32 GiB 전용 scratch 볼륨에서 검증용 하위 디렉터리를 사용한다.

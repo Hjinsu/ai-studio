@@ -24,6 +24,7 @@ const TITLE = '영상·미디어'
 
 const ROLE: Record<MediaRole, string> = {
   NORMALIZED_IMAGE: '장면 이미지',
+  NORMALIZED_VIDEO: '장면 클립',
   PCM_AUDIO: '장면 낭독',
   SRT: '자막(SRT)',
   MP4: '최종 영상',
@@ -105,8 +106,12 @@ export function MediaSection({ request }: { request: ProductionRequestDetail }) 
   const srt = of('SRT')[0]
   const report = of('QC_REPORT')[0]
   const manifest = of('MANIFEST')[0]
-  const images = of('NORMALIZED_IMAGE')
-  const narration = of('PCM_AUDIO')
+  const used = (asset: ProductionMediaAsset) => asset.adoption !== 'NOT_ADOPTED'
+  const images = of('NORMALIZED_IMAGE').filter(used)
+  const clips = of('NORMALIZED_VIDEO').filter(used)
+  const narration = of('PCM_AUDIO').filter(used)
+  const pending = [...images, ...clips].some((asset) => asset.adoption === 'PENDING')
+  const rejected = assets.filter((asset) => !used(asset))
   const qcStatus = media.data.qc.status
   if (assets.length === 0) {
     return (
@@ -118,8 +123,10 @@ export function MediaSection({ request }: { request: ProductionRequestDetail }) 
   return (
     <section aria-label={TITLE} className="grid grid-cols-1 gap-5">
       <InlineNotice tone="warning">
-        FAKE·로컬 제작: 외부 AI 공급자를 호출하지 않고 권리를 확인한 로컬 fixture로 만든 파일입니다. 기술 QC 통과는 재생 가능성과
-        기술 계약 충족만 뜻하며 콘텐츠 품질·사실성·게시 적합성 검토를 대신하지 않습니다.
+        {media.data.mode === 'FAKE'
+          ? 'FAKE·로컬 제작: 권리를 확인한 로컬 fixture의 기술 QC 통과는 재생 가능성과 기술 계약 충족만 뜻합니다.'
+          : '기술 QC는 파일이 재생 가능하고 기술 기준을 충족하는지 확인합니다.'}
+        {' 게시 전에는 콘텐츠 품질과 사실성을 검토하세요.'}
       </InlineNotice>
       <Card
         title="최종 영상"
@@ -167,7 +174,10 @@ export function MediaSection({ request }: { request: ProductionRequestDetail }) 
         )}
       </Card>
       {(images.length > 0 || narration.length > 0) && (
-        <Card title="장면 이미지·낭독" description={`장면 ${Math.max(images.length, narration.length)}개 · 정규화된 1080×1920 이미지와 48 kHz 낭독`}>
+        <Card
+          title="장면 이미지·낭독"
+          description={`장면 ${Math.max(images.length, narration.length)}개 · 정규화된 1080×1920 이미지와 48 kHz 낭독${pending ? ' · 영상에 쓸 결과를 아직 확정하지 않았습니다' : ''}`}
+        >
           <ol aria-label="장면 미디어" className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
             {Array.from({ length: Math.max(images.length, narration.length) }, (_, index) => (
               <li key={index} className="grid min-w-0 content-start gap-2">
@@ -185,6 +195,10 @@ export function MediaSection({ request }: { request: ProductionRequestDetail }) 
                     <span className="sr-only">이미지 없음</span>
                   </div>
                 )}
+                {clips[index] && (
+                  <video aria-label={`장면 ${index + 1} 클립`} className="aspect-[9/16] w-full rounded-md border border-line bg-black"
+                    controls playsInline preload="none" src={mediaUrl(request.id, clips[index].id)} />
+                )}
                 {narration[index] && (
                   <audio aria-label={`장면 ${index + 1} 낭독`} className="w-full" controls preload="none"
                     src={mediaUrl(request.id, narration[index].id)} />
@@ -195,6 +209,32 @@ export function MediaSection({ request }: { request: ProductionRequestDetail }) 
         </Card>
       )}
       {srt && <SubtitleCard requestId={request.id} srt={srt} />}
+      {rejected.length > 0 && (
+        <Card title="채택하지 않은 결과" description="품질 탈락이나 교체로 최종 영상에 쓰지 않았습니다. 이력으로만 보관합니다.">
+          <details className="text-sm">
+            <summary className="cursor-pointer font-medium">결과 {rejected.length}개 보기</summary>
+            <ul aria-label="채택하지 않은 결과" className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+              {rejected.map((asset) => (
+                <li key={asset.id} className="grid min-w-0 content-start gap-2">
+                  <p className="flex flex-wrap items-center gap-1.5">
+                    <StatusBadge tone="danger">미채택</StatusBadge>
+                    <span className="min-w-0 break-all">{ROLE[asset.role]} · {asset.target}</span>
+                  </p>
+                  {asset.role === 'NORMALIZED_IMAGE' ? (
+                    <img alt={`미채택 이미지 ${asset.target}`} loading="lazy" src={mediaUrl(request.id, asset.id)}
+                      className="aspect-[9/16] w-full rounded-md border border-line bg-subtle object-cover opacity-60" />
+                  ) : asset.role === 'NORMALIZED_VIDEO' ? (
+                    <video aria-label={`미채택 클립 ${asset.target}`} controls playsInline preload="none" src={mediaUrl(request.id, asset.id)}
+                      className="aspect-[9/16] w-full rounded-md border border-line bg-black opacity-60" />
+                  ) : (
+                    <audio aria-label={`미채택 낭독 ${asset.target}`} className="w-full" controls preload="none" src={mediaUrl(request.id, asset.id)} />
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        </Card>
+      )}
     </section>
   )
 }
@@ -247,6 +287,47 @@ function FileList({ requestId, assets }: { requestId: string; assets: Production
   )
 }
 
+/** Technical QC report of the real-media pipeline (v2-media-2): pass flag, failure codes and measurements. */
+interface RealMediaQcReport {
+  pass: boolean
+  failures: string[]
+  measurements: {
+    integratedLufs?: number | null
+    truePeakDbtp?: number | null
+    placedCues?: number
+    probe?: { durationMs?: number; video?: string; audio?: string }
+  }
+}
+
+function isRealMediaQc(data: unknown): data is RealMediaQcReport {
+  const value = data as Partial<RealMediaQcReport> | null
+  return !!value && typeof value.pass === 'boolean' && Array.isArray(value.failures) && typeof value.measurements === 'object'
+}
+
+function RealMediaQcSummary({ report }: { report: RealMediaQcReport }) {
+  const m = report.measurements
+  const seconds = m.probe?.durationMs != null ? (m.probe.durationMs / 1000).toFixed(2) : '—'
+  return (
+    <div className="grid min-w-0 grid-cols-1 gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusBadge tone={report.pass ? 'success' : 'danger'}>{report.pass ? '기술 QC 통과' : '기술 QC 실패'}</StatusBadge>
+        <span className="num text-sm text-muted">{seconds}초 · 자체 자막 없음</span>
+      </div>
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
+        <div><dt className="text-muted">통합 음량</dt><dd className="num">{m.integratedLufs != null ? `${m.integratedLufs.toFixed(1)} LUFS` : '—'}</dd></div>
+        <div><dt className="text-muted">True Peak</dt><dd className="num">{m.truePeakDbtp != null ? `${m.truePeakDbtp.toFixed(1)} dBTP` : '—'}</dd></div>
+        <div><dt className="text-muted">효과음</dt><dd className="num">{m.placedCues ?? 0}개 배치</dd></div>
+        <div className="col-span-2 sm:col-span-3"><dt className="text-muted">출력 규격</dt><dd className="break-all">{[m.probe?.video, m.probe?.audio].filter(Boolean).join(' · ') || '—'}</dd></div>
+      </dl>
+      {report.failures.length > 0 && (
+        <ul className="list-disc pl-5 text-sm text-danger" aria-label="기술 QC 실패 항목">
+          {report.failures.map((code) => <li key={code} className="break-all">{code}</li>)}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function QcSummary({ requestId, report }: { requestId: string; report: ProductionMediaAsset }) {
   const qc = useQuery({
     queryKey: mediaFileKey(requestId, report.id),
@@ -256,6 +337,7 @@ function QcSummary({ requestId, report }: { requestId: string; report: Productio
   if (qc.isPending) return <LoadingSkeleton rows={2} />
   if (qc.isError) return <ErrorState error={qc.error} compact onRetry={() => void qc.refetch()} />
   const data = qc.data
+  if (isRealMediaQc(data)) return <RealMediaQcSummary report={data} />
   const warnings = data.checks.filter((check) => check.result === 'WARN').length
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">

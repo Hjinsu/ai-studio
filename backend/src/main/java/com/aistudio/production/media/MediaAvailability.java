@@ -40,8 +40,12 @@ public class MediaAvailability {
     }
 
     public boolean ready() {
-        if (!enabled || root.isBlank() || catalog.isBlank() || voice.isBlank() || !planning.ready()
-                || stages.getIfAvailable() == null) {
+        return !catalog.isBlank() && !voice.isBlank() && stages.getIfAvailable() != null && protectedReady();
+    }
+
+    /** Shared storage and process boundary, independent of the V2-04 fixture and its voice. */
+    public boolean protectedReady() {
+        if (!enabled || root.isBlank() || !planning.ready()) {
             return false;
         }
         MediaProcessRunner process = runner.getIfAvailable();

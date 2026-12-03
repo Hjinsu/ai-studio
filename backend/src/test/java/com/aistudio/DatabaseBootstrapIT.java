@@ -50,7 +50,7 @@ class DatabaseBootstrapIT {
     void allMigrationsAreAppliedOnCleanDatabase() {
         List<String> versions = jdbcTemplate.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank", String.class);
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "9", "10", "11", "12", "13");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21");
         assertThat(flyway.info().pending()).isEmpty();
     }
 
@@ -68,19 +68,24 @@ class DatabaseBootstrapIT {
                 "budget_control", "exchange_rate", "budget_policy", "budget_policy_revision", "budget_bucket",
                 "budget_reservation", "budget_reservation_bucket", "cost_log");
         // T03-B(V6) 콘텐츠 도메인. 큐 실행·비용 테이블은 V7 이후(C/D) 범위라 아직 없다
-        assertThat(tables).contains("topic", "content", "content_revision", "content_run", "queue_command_log", "production_request", "production_step", "provider_operation", "production_media_item", "production_media_asset")
+        assertThat(tables).contains("topic", "content", "content_revision", "content_run", "queue_command_log", "production_request", "production_step", "provider_operation", "production_media_item", "production_media_asset", "production_worker_exchange", "production_provider_job", "production_media_cue_review", "production_provider_binding", "production_media_motion_review", "media_policy_generation", "production_effect_authorization", "production_effect_verdict", "production_effect_pointer", "production_script_revision", "production_script_verdict", "production_script_approval", "production_hold", "production_hold_decision", "production_spending_hold")
                 .doesNotContain("automation_job", "job_attempt", "queue_control", "job_operation");
         List<String> binaryColumns = jdbcTemplate.queryForList(
                 "SELECT CONCAT(table_name, '.', column_name) FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND collation_name = 'utf8mb4_bin' AND data_type <> 'longtext' "
                         + "ORDER BY 1", String.class);
         assertThat(binaryColumns).containsExactly("admin_user.password_hash", "budget_reservation.request_fingerprint",
-                "budget_reservation.request_key", "content_revision.revision_hash", "content_run.output_manifest_hash",
-                "cost_log.event_fingerprint", "cost_log.event_key", "cost_log.request_key",
-                "production_request.request_hash", "production_request.request_key", "production_request.selection_hash",
+                "budget_reservation.request_key", "content_revision.revision_hash",
+                "content_run.output_manifest_hash", "cost_log.event_fingerprint", "cost_log.event_key",
+                "cost_log.request_key", "production_effect_authorization.basis_id",
+                "production_effect_authorization.logical_target", "production_effect_pointer.reviewer",
+                "production_effect_verdict.reviewer", "production_request.request_hash",
+                "production_request.request_key", "production_request.selection_hash",
                 "production_stage_result.body_hash", "production_stage_result.input_hash",
-                "production_step.target_key", "provider_operation.effect_key", "provider_operation.evidence_hash",
-                "provider_operation.request_hash", "queue_command_log.request_fingerprint", "queue_command_log.request_key",
+                "production_step.target_key", "provider_operation.effect_key",
+                "provider_operation.evidence_hash", "provider_operation.logical_target",
+                "provider_operation.provider_request_id", "provider_operation.request_hash",
+                "queue_command_log.request_fingerprint", "queue_command_log.request_key",
                 "topic.normalized_hash");
         Integer otherCollations = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() "

@@ -26,19 +26,48 @@ public class LocalMediaAssets implements MediaAssets {
     private final LockRetryingTransactions transactions;
     private final JsonMapper json;
     private final String root;
+    private final MediaWorkMapper work;
 
     public LocalMediaAssets(LocalAssetMapper mapper, LockRetryingTransactions transactions, JsonMapper json,
-            @Value("${ai-studio.production.media.storage-root:}") String root) {
+            @Value("${ai-studio.production.media.storage-root:}") String root, MediaWorkMapper work) {
         this.mapper = mapper;
         this.transactions = transactions;
         this.json = json;
         this.root = root;
+        this.work = work;
+    }
+
+    public record Input(ProductionStage stage, String target, int ordinal,
+            com.aistudio.production.contract.PlanningJson.Encoded encoded) {}
+
+    /** Append immutable inputs while holding the current step's request lock. */
+    public void freezeInputs(Context context, java.util.List<Input> inputs) {
+        transactions.run(() -> {
+            requireLease(context);
+            for (var input : inputs) {
+                if (work.insert(context.owner().requestId(), input.stage(), input.target(),
+                        input.ordinal(), input.encoded()) != 1) {
+                    throw new IllegalStateException("Media input freeze failed");
+                }
+            }
+        });
+    }
+
+    public String lineage(Context context, Stored asset) {
+        return transactions.execute(() -> {
+            requireLease(context);
+            var found = mapper.find(context.owner().requestId(), asset.id(), context.stage() == ProductionStage.QC);
+            if (found == null || !stored(found).equals(asset)) {
+                throw new IllegalStateException("Media asset binding changed");
+            }
+            return found.lineageJson();
+        });
     }
 
     @Override
     public void publish(Context context, java.util.List<Payload> payloads) throws IOException {
         Set<Role> required = switch (context.stage()) {
-            case SUBTITLE -> Set.of(Role.ASS, Role.SRT);
+            case SUBTITLE -> subtitleOff(context) ? Set.of() : Set.of(Role.ASS, Role.SRT);
             case RENDER -> Set.of(Role.MP4);
             case METADATA -> Set.of(Role.MEDIA_METADATA);
             case QC -> Set.of(Role.QC_REPORT, Role.MANIFEST);
@@ -97,6 +126,12 @@ public class LocalMediaAssets implements MediaAssets {
                 throw new IllegalStateException("Local media attempt changed");
             }
         });
+    }
+
+    private boolean subtitleOff(Context context) {
+        var profile = json.readTree(context.profileJson());
+        return "USER_FILE_WORKER".equals(profile.path("executionMode").asString())
+                && profile.path("subtitlesEnabled").isBoolean() && !profile.path("subtitlesEnabled").asBoolean();
     }
 
     @Override
@@ -164,6 +199,7 @@ public class LocalMediaAssets implements MediaAssets {
     }
 
     private static Stored stored(LocalAssetMapper.Asset asset) {
-        return new Stored(asset.id(), asset.role(), asset.mimeType(), new FileIdentity(asset.byteLength(), asset.sha256()));
+        return new Stored(asset.id(), asset.role(), asset.mimeType(),
+                new FileIdentity(asset.byteLength(), asset.sha256()), asset.targetKey());
     }
 }

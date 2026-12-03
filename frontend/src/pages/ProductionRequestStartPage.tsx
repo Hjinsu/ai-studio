@@ -43,6 +43,7 @@ export function ProductionRequestStartPage() {
   const [contentType, setContentType] = useState<ContentType>('SHORTS')
   const [mode, setMode] = useState<SelectionMode>('AUTO')
   const [count, setCount] = useState(DEFAULT_CANDIDATES)
+  const [pipeline, setPipeline] = useState<'default' | 'v2-media-2' | 'v2-media-3'>('default')
   const [confirming, setConfirming] = useState(false)
   const [key, setKey] = useState(newIdempotencyKey)
   const [missingChannel, setMissingChannel] = useState(false)
@@ -53,14 +54,17 @@ export function ProductionRequestStartPage() {
       assertSession(generation)
       setConfirming(false)
       setKey(newIdempotencyKey())
-      toast.success('제작을 시작했습니다. 소재 발굴 결과를 이 화면에서 확인하세요.', generation)
+      toast.success(_variables.pipelineVersion
+        ? '제작 요청을 만들었습니다. Worker 실행 대기 상태는 요청 상세에 표시됩니다.'
+        : '제작을 시작했습니다. 소재 발굴 결과를 이 화면에서 확인하세요.', generation)
       void navigate(`/production/${summary.id}`)
     },
   })
 
   const shorts = contentType === 'SHORTS'
   const body: CreateProductionRequest = shorts
-    ? { channelId, contentType, selectionMode: mode, candidateCount: count }
+    ? { channelId, contentType, selectionMode: mode, candidateCount: count,
+        ...(pipeline === 'default' ? {} : { pipelineVersion: pipeline }) }
     : { channelId, contentType }
   const channelName = channels.data?.find((channel) => channel.id === channelId)?.name ?? ''
   const spending = control.data ? spendingView(control.data.spendingEnabled, control.data.consistency.status) : null
@@ -85,7 +89,7 @@ export function ProductionRequestStartPage() {
       <div className="grid max-w-3xl gap-5">
         {spending?.blocked && (
           <InlineNotice tone="warning">
-            현재 신규 지출이 차단되어 있습니다. 제작 요청은 만들 수 있지만 비용 보호 규칙에 따라 소재 발굴이 실행되지 않고 실패로 끝납니다.
+            현재 신규 지출이 차단되어 있습니다. 비용이 필요한 제작 단계는 실행할 수 없습니다.
           </InlineNotice>
         )}
         <Card>
@@ -113,6 +117,13 @@ export function ProductionRequestStartPage() {
             </FormSection>
             {shorts ? (
               <FormSection title="소재 발굴" description="후보를 만들고 중복·금지 소재·근거 없는 주장을 거른 뒤 6개 항목 100점 기준으로 평가합니다.">
+                <FormField label="제작 방식" error={errors.pipelineVersion}>
+                  <Select value={pipeline} onChange={(e) => setPipeline(e.target.value as typeof pipeline)}>
+                    <option value="default">기본 제작</option>
+                    <option value="v2-media-2">사용자 실행 Worker · 통합 검증용</option>
+                    <option value="v2-media-3">대본 승인 제작(v2-media-3) · 가짜 공급자 시험용</option>
+                  </Select>
+                </FormField>
                 <fieldset className="grid gap-2">
                   <legend className="mb-1 text-sm font-medium">선정 방식</legend>
                   {(['AUTO', 'MANUAL'] as const).map((value) => (
@@ -163,8 +174,12 @@ export function ProductionRequestStartPage() {
         onCancel={() => setConfirming(false)}
       >
         <p>
-          <strong>{channelName || '선택한 채널'}</strong>의 {text(CONTENT_TYPE, contentType)} 제작 요청을 만들고 소재 발굴부터 실행합니다.
+          <strong>{channelName || '선택한 채널'}</strong>의 {text(CONTENT_TYPE, contentType)} 제작 요청을 만듭니다.
         </p>
+        {shorts && pipeline !== 'default' && <p>소재 발굴은 사용자가 Worker를 실행하면 시작됩니다.</p>}
+        {shorts && pipeline === 'v2-media-3' && (
+          <p className="text-sm">서버에서 이 방식을 켠 경우에만 접수합니다. 등록된 캐릭터 참조 파일은 지금 이 요청에 고정됩니다.</p>
+        )}
         {shorts && (
           <p className="text-sm">
             {SELECTION_MODE[mode].text} · 후보 {count}개
