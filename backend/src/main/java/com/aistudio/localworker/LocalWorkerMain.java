@@ -33,7 +33,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * The local Worker process (V2-05C design 4-2): started by the backend with a one-time secret on its standard input,
  * it holds no data source, Flyway, provider bean or key. It asks the backend for one job at a time, runs the Claude
- * and Codex roles as CLI children (FAKE only in this build), publishes their envelopes into the exchange folder and
+ * and Codex roles as CLI children selected by the server session, publishes their envelopes into the exchange folder and
  * tells the backend, which reads the files itself and adopts them under its own rules. When standard input closes
  * (the backend ended) it stops its children and exits.
  *
@@ -45,16 +45,20 @@ public final class LocalWorkerMain {
     private final JsonMapper json = JsonMapper.builder().build();
     private final LocalWorkerClient client;
     private final Path exchange;
-    private final List<String> cli;
-    private final CliRunner runner;
+    @FunctionalInterface
+    interface RoleRunner {
+        CliRunner.Result run(String role, Map<String, ?> job, java.util.function.BooleanSupplier cancelled)
+                throws InterruptedException;
+    }
+
+    private final RoleRunner roles;
     private final long pollMillis;
     private final AtomicBoolean stopping = new AtomicBoolean();
 
-    LocalWorkerMain(LocalWorkerClient client, Path exchange, List<String> cli, CliRunner runner, long pollMillis) {
+    LocalWorkerMain(LocalWorkerClient client, Path exchange, RoleRunner roles, long pollMillis) {
         this.client = client;
         this.exchange = exchange;
-        this.cli = cli;
-        this.runner = runner;
+        this.roles = roles;
         this.pollMillis = pollMillis;
     }
 
@@ -71,14 +75,11 @@ public final class LocalWorkerMain {
         var client = new LocalWorkerClient(JsonMapper.builder().build(), Integer.parseInt(options.get("port")),
                 LocalWorkerProtocol.sessionKey(secret, instance), instance);
         Arrays.fill(secret, (byte) 0);
-        List<String> cli = new ArrayList<>("boot".equals(options.get("launcher"))
-                ? List.of(options.get("java"), "-Dloader.main=" + FakeCli.class.getName(),
-                        "@" + options.get("classpath-file"), "org.springframework.boot.loader.launch.PropertiesLauncher")
-                : List.of(options.get("java"), "@" + options.get("classpath-file"), FakeCli.class.getName()));
-        cli.addAll(List.of("--verdict", options.getOrDefault("fake-verdict", "PASS"), "--fault",
-                options.getOrDefault("fake-fault", "none")));
-        var worker = new LocalWorkerMain(client, Path.of(options.get("exchange-root")).toRealPath(), cli,
-                new CliRunner(Long.parseLong(options.getOrDefault("cli-timeout-ms", "120000"))),
+        String authorizedMode = client.call("session", Map.of()).path("roleMode").asString();
+        String requestedMode = options.getOrDefault("role-mode", "FAKE");
+        var runner = new CliRunner(Long.parseLong(options.getOrDefault("cli-timeout-ms", "120000")));
+        var worker = new LocalWorkerMain(client, Path.of(options.get("exchange-root")).toRealPath(),
+                roleRunner(requestedMode, authorizedMode, options, runner),
                 Long.parseLong(options.getOrDefault("poll-ms", "5000")));
         Thread watch = new Thread(() -> {
             try {
@@ -92,10 +93,36 @@ public final class LocalWorkerMain {
         }, "local-worker-parent");
         watch.setDaemon(true);
         watch.start();
-        client.call("session", Map.of());
         System.out.println("LOCAL_WORKER_READY " + instance);
         worker.loop();
         System.exit(0);
+    }
+
+    static RoleRunner roleRunner(String requestedMode, String authorizedMode, Map<String, String> options,
+            CliRunner runner) {
+        if (!requestedMode.equals(authorizedMode)) {
+            throw new IllegalStateException("Worker role mode was not authorized by the server");
+        }
+        var codec = JsonMapper.builder().build();
+        if ("REAL".equals(requestedMode) && CliRunner.WINDOWS) {
+            return new SubscriptionCli(codec, cliPin(options, "claude"), cliPin(options, "codex"),
+                    cliPin(options, "codex-node"), runner::run);
+        }
+        if (!"FAKE".equals(requestedMode)) {
+            throw new IllegalStateException("Unsupported Worker role mode");
+        }
+        List<String> cli = new ArrayList<>("boot".equals(options.get("launcher"))
+                ? List.of(options.get("java"), "-Dloader.main=" + FakeCli.class.getName(),
+                        "@" + options.get("classpath-file"), "org.springframework.boot.loader.launch.PropertiesLauncher")
+                : List.of(options.get("java"), "@" + options.get("classpath-file"), FakeCli.class.getName()));
+        cli.addAll(List.of("--verdict", options.getOrDefault("fake-verdict", "PASS"),
+                "--fault", options.getOrDefault("fake-fault", "none")));
+        return (role, job, cancelled) -> runner.run(cli, codec.writeValueAsBytes(job), cancelled);
+    }
+
+    private static SubscriptionCli.Pin cliPin(Map<String, String> options, String name) {
+        return new SubscriptionCli.Pin(Path.of(options.getOrDefault(name + "-path", "")),
+                options.get(name + "-sha256"));
     }
 
     void loop() throws InterruptedException {
@@ -225,7 +252,7 @@ public final class LocalWorkerMain {
             if (!client.call("begin", Map.of("token", token, "role", "CLAUDE")).path("allowed").asBoolean(false)) {
                 return true;
             }
-            CliRunner.Result result = runner.run(cli, json.writeValueAsBytes(job), cancelled::get);
+            CliRunner.Result result = roles.run("CLAUDE", job, cancelled::get);
             client.call("ended", Map.of("token", token, "role", "CLAUDE", "exit", result.exit().name(), "pid",
                     result.pid()));
             if (result.exit() != CliRunner.Exit.OK) {
@@ -251,7 +278,7 @@ public final class LocalWorkerMain {
         if (!client.call("begin", Map.of("token", token, "role", role)).path("allowed").asBoolean(false)) {
             return null;
         }
-        CliRunner.Result result = runner.run(cli, json.writeValueAsBytes(job), cancelled::get);
+        CliRunner.Result result = roles.run(role, job, cancelled::get);
         client.call("ended", Map.of("token", token, "role", role, "exit", result.exit().name(), "pid", result.pid()));
         return result.exit() == CliRunner.Exit.OK ? result.output() : null;
     }

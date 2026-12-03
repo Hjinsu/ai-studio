@@ -15,6 +15,14 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL5 · IN_PROGRESS (2026-12-03 KST)
+
+- 기준 `e1e61f2c7ae601f68479e58a9756979b3993e37a`, PR #9. `SubscriptionCli`를 Worker의 역할 실행 경계에 연결했다. Windows 네이티브 Claude/Codex와 Node 파일을 절대 경로·SHA-256으로 확인한다. 고정 옵션, 파일 기반 표준입력, 기존 Job Object와 환경 허용 목록을 사용한다. Claude의 결과 JSON 및 Codex의 완료 이벤트를 기존 Worker payload로 변환한다.
+- Worker가 지정한 REAL만으로 실행할 수 없다. 루프백 세션이 같은 모드를 승인해야 하며 서버는 현재 FAKE만 발급한다. 운영 PC 등록·시작/작업별 승인과 실제 구독 로그인 파일의 최소 권한 연결이 다음 작업이다. 이 PC에서 설치 메타데이터 Claude 2.1.335, Codex 0.172.0을 확인했다. 실제 제품 CLI 호출, 모델 호출, 운영 DB 사용 없음.
+- `SubscriptionCliTest`·`CliRunnerTest`·`RealCliGateTest`·`LocalWorkerServerTest` 18/18, Windows 격리 MariaDB `LocalWorker*IT` 6/6. 대역 프로세스·권한 불일치·해시 불일치·미완료 이벤트 및 Fake MP4를 검증했다. 실제 구독 응답, Codex의 EditPlan 별도 검수, 운영 권한과 결과 스키마 전용 CLI 플래그 결합은 미검증이다.
+- Nano Banana 제품 연결, 운영 Vision 및 누적 품질 교환, 재시작 후 미채택 파일 자동 복구는 남았다. LEGACY의 Billing Events 구현은 별도 브랜치에서 검증한다. 양쪽 커밋을 독립 검증하기 전 통합 또는 실제 운영 활성화를 하지 않는다.
+
+
 ### V2-05C-IMPL4 · IN_PROGRESS (2026-12-03 KST)
 
 - 기준 `30e9045e4b93c422444a88e35d46708f268943d0`, PR #9. 인수 worktree에서 EDIT claim 재전달, 채택 응답 멱등성, EditPlan과 실행 기록의 원자적 채택, 미확정 결과의 재시작 보류를 구현했다.
