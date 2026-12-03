@@ -89,6 +89,7 @@ public class LocalWorkerHub {
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Claimed> claimed = new LinkedHashMap<>();
+    private final Map<String, String> lastAdoptedEdit = new LinkedHashMap<>();
 
     LocalWorkerHub(LocalWorkerMapper mapper, WorkerPorts.Sessions sessions, WorkerPorts.Files files,
             UserWorkerFlow flow, UserWorkerFlow.Selection selection, EditTasks edits, Path exchange, JsonMapper json,
@@ -136,8 +137,19 @@ public class LocalWorkerHub {
     /** One exchange for this Worker instance, or null when nothing can run now. */
     synchronized Map<String, Object> claim(String instance) {
         expireQuiet();
-        if (claimed.values().stream().anyMatch(c -> c.instance().equals(instance))) {
-            return null; // one exchange at a time per Worker
+        for (Claimed existing : claimed.values()) {
+            if (existing.instance().equals(instance)) {
+                // A claim reply can be lost before the Worker receives its token. Only reoffer an EDIT
+                // whose child has never been authorized to start. begin() still consumes AUTHORIZED once.
+                if (EDIT.equals(existing.kind()) && "AUTHORIZED".equals(state(existing, "CLAUDE"))
+                        && runnable(existing)) {
+                    var renewed = existing.renew(clock.instant());
+                    claimed.put(renewed.token(), renewed);
+                    return editOffer(renewed, edits.read(renewed.jobId()).inputJson()
+                            .getBytes(StandardCharsets.UTF_8));
+                }
+                return null;
+            }
         }
         mapper.completeEnded();
         for (long taskId : edits.claimable()) {
@@ -192,14 +204,19 @@ public class LocalWorkerHub {
         mapper.authorize(task.requestId(), row.id(), EDIT, task.id(), task.revision(), epoch, "CLAUDE", instance);
         Instant now = clock.instant();
         String token = HexFormat.of().formatHex(bytes(24));
-        claimed.put(token, new Claimed(token, instance, EDIT, null, task.requestId(), EDIT, task.id(), task.revision(),
-                epoch, name, now, now));
+        var claim = new Claimed(token, instance, EDIT, null, task.requestId(), EDIT, task.id(), task.revision(),
+                epoch, name, now, now);
+        claimed.put(token, claim);
+        return editOffer(claim, request);
+    }
+
+    private static Map<String, Object> editOffer(Claimed claim, byte[] request) {
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("token", token);
+        out.put("token", claim.token());
         out.put("kind", EDIT);
-        out.put("requestId", task.requestId());
+        out.put("requestId", claim.requestId());
         out.put("stage", EDIT);
-        out.put("requestFile", name);
+        out.put("requestFile", claim.name());
         out.put("requestSha256", LocalWorkerProtocol.sha256(request));
         return out;
     }
@@ -327,7 +344,7 @@ public class LocalWorkerHub {
     synchronized String submitted(String instance, String token) {
         Claimed c = owned(instance, token);
         if (c == null) {
-            return "UNKNOWN";
+            return token.equals(lastAdoptedEdit.get(instance)) ? "ADOPTED" : "UNKNOWN";
         }
         for (String role : c.roles()) {
             if (!"EXITED_OK".equals(state(c, role))) {
@@ -378,14 +395,18 @@ public class LocalWorkerHub {
         if (!errors.isEmpty()) {
             return rejectEdit(c, task, String.join("; ", errors));
         }
-        mark(c, "EXITED", "PUBLISHED");
-        if (!edits.apply(task.id(), plan)) {
-            mark(c, "PUBLISHED", "SUPERSEDED");
+        if (!edits.apply(task.id(), plan, () -> {
+            if (move(c, "CLAUDE", "EXITED", "PUBLISHED", null) != 1
+                    || move(c, "CLAUDE", "PUBLISHED", "ADOPTED", null) != 1) {
+                throw new IllegalStateException("Edit run no longer eligible for adoption");
+            }
+        })) {
+            mark(c, "EXITED", "SUPERSEDED");
             release(c);
             return "SUPERSEDED";
         }
-        mark(c, "PUBLISHED", "ADOPTED");
         release(c);
+        lastAdoptedEdit.put(c.instance(), c.token());
         log.info("Edit plan revision {} of request {} applied", task.revision(), task.requestId());
         return "ADOPTED";
     }
@@ -459,6 +480,7 @@ public class LocalWorkerHub {
 
     /** Every exchange of an earlier Worker instance ends when a new instance starts. */
     synchronized void forgetInstance(String instance) {
+        lastAdoptedEdit.remove(instance);
         for (Claimed c : List.copyOf(claimed.values())) {
             if (!c.instance().equals(instance)) {
                 expire(c);
@@ -474,6 +496,11 @@ public class LocalWorkerHub {
             for (String role : c.roles()) {
                 uncertain |= move(c, role, "STARTING", "UNCONFIRMED", null) > 0;
             }
+            if (EDIT.equals(c.kind()) && runnable(c) && "EXITED_OK".equals(state(c, "CLAUDE"))) {
+                // A child ran and exited, but its result was not confirmed adopted.
+                // Retain the evidence and require a person before another execution.
+                uncertain = true;
+            }
             if (uncertain) {
                 mapper.pause(c.requestId(), "WORKER_UNCONFIRMED");
             }
@@ -481,7 +508,7 @@ public class LocalWorkerHub {
         });
         release(c);
         log.warn("Local Worker exchange of request {} {} expired{}", c.requestId(), c.task(),
-                started ? "; a run was not confirmed ended" : "");
+                started ? "; execution or result adoption could not be confirmed" : "");
     }
 
     private Claimed owned(String instance, String token) {

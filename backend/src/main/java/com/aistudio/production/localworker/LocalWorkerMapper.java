@@ -159,7 +159,14 @@ interface LocalWorkerMapper {
             """)
     List<Run> runs(long requestId);
 
-    @Select("SELECT DISTINCT production_request_id FROM worker_run WHERE state IN ('STARTING', 'RUNNING')")
+    @Select("""
+            SELECT DISTINCT w.production_request_id FROM worker_run w
+            WHERE w.state IN ('STARTING', 'RUNNING')
+               OR (w.exchange_kind = 'EDIT' AND w.exit_class = 'OK' AND w.state IN ('EXITED', 'PUBLISHED')
+                   AND EXISTS (SELECT 1 FROM production_edit_task t
+                               WHERE t.id = w.job_id AND t.production_request_id = w.production_request_id
+                                 AND t.state = 'ISSUED'))
+            """)
     List<Long> unconfirmedRequests();
 
     @Update("""

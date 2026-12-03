@@ -164,6 +164,32 @@ class LocalWorkerFailureIT {
     }
 
     @Test
+    void restartPausesAnExitedEditWhenAdoptionIsUnconfirmed() throws Exception {
+        synchronized (hub) {
+            long id = request();
+            jdbc.update("""
+                    INSERT INTO production_edit_task(production_request_id, edit_revision, input_json, input_sha256, state)
+                    VALUES (?, 1, '{}', SHA2('{}', 256), 'ISSUED')
+                    """, id);
+            jdbc.update("""
+                    INSERT INTO worker_run(production_request_id, worker_task_id, exchange_kind, job_id, exchange_attempt,
+                        lease_epoch, role, worker_instance, state, exit_class)
+                    SELECT w.production_request_id, w.id, 'EDIT', e.id, 1, 0, 'CLAUDE', ?, 'EXITED', 'OK'
+                    FROM worker_task w JOIN production_edit_task e ON e.production_request_id = w.production_request_id
+                    WHERE w.production_request_id = ? AND w.task = 'EDIT'
+                    """, java.util.UUID.randomUUID().toString(), id);
+            hub.recoverOnStart();
+            hub.recoverOnStart();
+            assertThat(grantState(id)).isEqualTo("PAUSED");
+            assertThat(runs(id)).contains("EXITED").doesNotContain("ADOPTED");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM worker_run WHERE production_request_id = ?",
+                    Integer.class, id)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
+                    Integer.class, id)).isZero();
+        }
+    }
+
+    @Test
     void requestsWaitingForRetryDoNotHideAnEligibleRequestAfterTheFirstPage() throws Exception {
         long eligible;
         synchronized (hub) {

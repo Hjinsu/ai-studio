@@ -232,7 +232,13 @@ public final class LocalWorkerMain {
                 return true;
             }
             publish(exchange.resolve("editResult").resolve(name), result.output());
-            client.call("submitted", Map.of("token", token));
+            var submission = Map.of("token", token);
+            try {
+                client.call("submitted", submission);
+            } catch (java.net.http.HttpTimeoutException unavailable) {
+                // Reannounce the same immutable result with a fresh signed sequence. Never run the child again here.
+                client.call("submitted", submission);
+            }
             return true;
         } finally {
             renewals.shutdownNow();

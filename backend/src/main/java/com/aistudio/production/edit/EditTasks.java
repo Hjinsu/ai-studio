@@ -107,7 +107,7 @@ public class EditTasks {
      *
      * @return false when the task is no longer the issued current revision
      */
-    public boolean apply(long taskId, EditPlan plan) {
+    public boolean apply(long taskId, EditPlan plan, Runnable recordAdoption) {
         var encoded = PlanningJson.encode(plan);
         return transactions.execute(() -> {
             Task task = read(taskId);
@@ -127,6 +127,7 @@ public class EditTasks {
                     """, encoded.json(), encoded.hash(), taskId) != 1) {
                 return false;
             }
+            recordAdoption.run();
             resume(task.requestId(), PENDING);
             return true;
         });

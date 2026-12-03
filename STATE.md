@@ -15,6 +15,14 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL4 · IN_PROGRESS (2026-12-03 KST)
+
+- 기준 `30e9045e4b93c422444a88e35d46708f268943d0`, PR #9. 인수 worktree에서 EDIT claim 재전달, 채택 응답 멱등성, EditPlan과 실행 기록의 원자적 채택, 미확정 결과의 재시작 보류를 구현했다.
+- JDK 21·FFmpeg·별도 MariaDB에서 단위 40건, Worker와 EffectAttempt 통합 27건 통과. Windows Fake MP4는 claim 응답 유실 모의 후 EDIT 실행 한 건, FINAL 해시 일치, 비용 대조를 검증했다. 추가 재시작 보류 fixture는 별도 실행으로 1/1 통과. 스키마·프런트·OpenAPI 변경 없음.
+- REAL CLI 어댑터·운영 PC 등록/시작/작업 승인, 누적 품질 교환, 운영 Vision은 잔여다. [IMPL4 인수인계](docs/reports/V2-05C_IMPL4_READINESS.md). 실제 구독 CLI·공급자 및 운영 DB 사용 없음.
+- LEGACY 변경과 검증은 별도 `feat/v2-05-legacy-cost-safety` 브랜치의 STATE/TASKS 참조. 독립 검증 및 사용자 승인 전 IN_PROGRESS.
+
+
 ### V2-05C-IMPL3 · IN_PROGRESS (2026-12-03 KST)
 
 - 기준은 PR #9의 ddca97cd787a5983ae4ec6dcc47c5d7adb4a88cb, 독립 리뷰는 cd42deb 및 3e1a995. 이전 리뷰 5건의 수정 커밋·코드·회귀 근거는 [실제 제작 준비 보고서](docs/reports/V2-05C_IMPL3_READINESS.md)에 기록했다. Codex 인수 worktree에서 구현했다.

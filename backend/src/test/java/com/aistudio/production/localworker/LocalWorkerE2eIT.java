@@ -330,7 +330,8 @@ class LocalWorkerE2eIT {
                 + "production_request_id = ?", String.class, id)).isEqualTo("FAKE:ACTIVE");
 
         // DISCOVER, SELECT, RESEARCH, SCRIPT (Codex verdict PASS) and SCENES are carried by the local Worker alone.
-        await(() -> "SUCCEEDED".equals(stepStatus(id, "SCENES")), Duration.ofMinutes(4), () -> describe(id));
+        await(() -> "SUCCEEDED".equals(stepStatus(id, "SCENES")) && hub.open() == 0,
+                Duration.ofMinutes(4), () -> describe(id));
         assertThat(jdbc.queryForList("SELECT DISTINCT CONCAT(role, ':', state, ':', exit_class) FROM worker_run WHERE "
                 + "production_request_id = ?", String.class, id)).containsExactlyInAnyOrder("CLAUDE:ADOPTED:OK",
                         "CODEX:ADOPTED:OK");
@@ -349,6 +350,9 @@ class LocalWorkerE2eIT {
         assumeTrue(FFMPEG != null, "real FFmpeg media environment not configured");
         // RENDER waits for Claude's edit plan from the local Worker, then renders it
         Instant end = Instant.now().plus(Duration.ofMinutes(4));
+        String instance = jdbc.queryForObject("SELECT DISTINCT worker_instance FROM worker_run WHERE "
+                + "production_request_id = ?", String.class, id);
+        String editToken;
         synchronized (hub) {
             while (!"RETRY_WAIT".equals(stepStatus(id, "RENDER")) && "RUNNING".equals(requestStatus(id))
                     && Instant.now().isBefore(end)) {
@@ -360,6 +364,12 @@ class LocalWorkerE2eIT {
             // Simulate a backend that stopped after issuing the edit and left an expired media lease.
             jdbc.update("UPDATE production_request SET lease_owner = 'stale-render', "
                     + "lease_until = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id = ?", id);
+            // Discard the first offer as if its loopback response was lost. The real Worker
+            // must receive the same token when it polls and execute exactly once.
+            var firstOffer = hub.claim(instance);
+            assertThat(firstOffer).containsEntry("kind", "EDIT");
+            editToken = (String) firstOffer.get("token");
+            assertThat(hub.claim(instance)).isEqualTo(firstOffer);
         }
         while ("RUNNING".equals(requestStatus(id)) && Instant.now().isBefore(end)) {
             if (!executor.runOnce("local-worker-e2e-media")) {
@@ -385,6 +395,8 @@ class LocalWorkerE2eIT {
             Files.createDirectories(Path.of(out));
             Files.write(Path.of(out).resolve("v2-05c-local-worker.mp4"), content);
         }
+        assertThat(hub.submitted("another-instance", editToken)).isEqualTo("UNKNOWN");
+        assertThat(hub.submitted(instance, editToken)).isEqualTo("ADOPTED");
         verifyEdit(id, content);
         BigDecimal cost = new BigDecimal(body(PATH + "/" + id).path("recognizedKrw").asString());
         assertThat(cost).isEqualByComparingTo(jdbc.queryForObject("SELECT SUM(r.recognized_cost_krw) FROM "
