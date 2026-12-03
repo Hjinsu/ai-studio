@@ -15,6 +15,18 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL6 · Nano Banana 제품 연결 · IMPLEMENTED (2026-12-03 KST, 집 PC)
+
+- 기준 WIP `84962c0`(작업 브랜치 `codex/v2-05c-takeover`), 원 구현 기준 `9ec3446`. WIP 코드를 유지하고 이어서 완성했다. 캐릭터가 있는 샷은 `fal-ai/nano-banana-2/edit`로 장면 이미지를 새로 생성한다. 동결된 참조 이미지(최대 14장, 각 8 MiB·합계 12 MiB)는 SHA-256을 다시 검증한 뒤 data URI로 보낸다. 프롬프트는 장면별 이미지 프롬프트와 외형 보존·입/코/문자 금지·mustNot 제약으로 구성한다. 옵션은 1장·9:16·1K·PNG·웹/이미지 검색 OFF다. 캐릭터가 없는 샷은 기존 이미지 경로를 유지한다.
+- 비용: USD 견적(SKU `IMAGE` 단가)을 요청 한도에 예약하고 이후 필수 비용 계산에 Nano 최대액을 반영한다. 발송은 단일 dispatch로 한 번만 한다. 비2xx·응답 유실·승인되지 않은 큐 URL은 UNKNOWN이며 최대액 정산이나 재발송을 하지 않는다. 완료된 작업은 LEGACY와 같은 Billing Events(요청 ID·endpoint 단일 일치, 정수 nanoUSD, 별도 `FAL_BILLING_KEY`) 근거가 있을 때만 정산하며, 그 전에는 결과를 내려받지 않고 UNKNOWN을 유지한다. 오류 종료도 UNKNOWN이다.
+- 결과: 단일 PNG만 받아 원본과 정규화 PNG(1080×1920)를 저장한다. 계보에는 요청 ID·endpoint·입력 해시(참조 해시 포함)를 남기고 이미지 검수를 거친다. 채택된 정규화 이미지 해시가 Wan 시작 프레임 입력과 영상 계보에 들어간다.
+- 이번 보완: SKU 미설정 시 캐릭터 없는 요청이 보류되지 않도록 했다(캐릭터 샷은 `MEDIA_PROVIDER_UNAPPROVED`). 환율이 없으면 `MEDIA_EXCHANGE_RATE_MISSING`, 권리 기록이 사라진 뒤의 조회는 UNKNOWN으로 처리한다. 중복 import를 정리했다. 스키마·OpenAPI·프런트 변경 없음.
+- 테스트(JDK 21 toolchain, S: 임시 MariaDB 127.0.0.1:3307, 작업 DB 3306 미사용): 신규 `NanoBananaSceneImagesTest` 8/8, `NanoBananaAttemptIT` 4/4. 기존 `SupplierContractTest` 19/19, `PaidOperationPolicyTest` 18/18 통과. 전체 실행은 단위 534건 중 5건, 통합 379건 중 4건 실패했다. 실패는 모두 localworker의 하위 Java/CLI 프로세스 시험이며, 작업 폴더 경로(`OneDrive\바탕 화면`, 비ASCII)에서만 재현된다. 같은 변경을 ASCII worktree(`S:\s\impl6-base`)에 적용하면 `CliRunnerTest`·`SubscriptionCliTest` 8/8, `LocalWorkerFailureIT` 5/5, FFmpeg 사용 `LocalWorkerE2eIT` 1/1, `AttemptPipelineExecutionIT` 25/25, `AttemptProductionE2eIT` 3/3이 통과한다. gitleaks 변경 파일 검출 없음.
+- 미검증·잔여: 실제 fal 호출과 실제 청구 대조, NOVA 1.1 원본을 사용한 화면 시험, REAL v2-media-3 `AttemptStageWork` 구성. 운영 설정에는 `ai-studio.production.media.providers.skus`에 `fal-ai/nano-banana-2/edit`(output IMAGE, queueAppPath `fal-ai/nano-banana-2`, `unitPrices.IMAGE`, 권리·검증 플래그)가 필요하지만 아직 없다. 실제 SKU 단가와 권리는 연동 직전에 공식 문서로 재확인한다. FAKE 운송(`FakeProviderHttp`)은 Nano와 Billing Events를 흉내 내지 않는다. 현재 FAKE 제작 경로는 이 연결을 쓰지 않는다. 유료 호출·구독 Worker·운영 DB·REAL 활성화 없음. 제작비 총한도 3,000원 설정은 변경하지 않았다.
+- LEGACY 반영: `origin/feat/v2-05-legacy-cost-safety`(`6d5ba55`)와 병합하면 `FalQueueSupplier`·`MediaSuppliers`·`STATE.md`가 충돌한다. 양쪽 모두 `billingKey`를 추가했다. 충돌 해소 시 LEGACY의 Flux/Wan Billing Events 정산과 HTTP 거절 UNKNOWN을 유지한다. Nano 경로의 `ImageEdit` 분기와 `retrieveReferenceEdit`도 유지한다. 중복된 `billing()`·`Billing`·`billingCredential()`은 LEGACY 시그니처 하나로 합친다. 그 뒤 `SupplierContractTest`·`NanoBanana*`를 다시 실행한다.
+- 다음 작업: 독립 리뷰. 사용자 승인 뒤 LEGACY 통합, 원 구현 브랜치 반영, 운영 SKU 등록과 소액 실제 검증을 별도 승인으로 진행한다.
+
+
 ### V2-05C-IMPL5 · IN_PROGRESS (2026-12-03 KST)
 
 - 기준 `e1e61f2c7ae601f68479e58a9756979b3993e37a`, PR #9. `SubscriptionCli`를 Worker의 역할 실행 경계에 연결했다. Windows 네이티브 Claude/Codex와 Node 파일을 절대 경로·SHA-256으로 확인한다. 고정 옵션, 파일 기반 표준입력, 기존 Job Object와 환경 허용 목록을 사용한다. Claude의 결과 JSON 및 Codex의 완료 이벤트를 기존 Worker payload로 변환한다.

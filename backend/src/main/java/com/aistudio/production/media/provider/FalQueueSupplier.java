@@ -114,10 +114,11 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         if (!(input instanceof ProviderInputs.ImageEdit)) {
             throw new IllegalStateException("Expected a reference image input");
         }
-        quote();
+        quote(); // also refuses an SKU without verified usage rights
         credential();
         billingCredential();
     }
+
 
     @Override
     public Submission submit(Permit permit, String canonical) {

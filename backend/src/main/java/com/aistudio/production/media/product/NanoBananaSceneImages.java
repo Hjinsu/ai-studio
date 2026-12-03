@@ -58,12 +58,23 @@ public final class NanoBananaSceneImages {
         }
     }
 
+    /** Maximum KRW exposure of one scene image; zero while no reference image SKU is configured. */
     BigDecimal maximumKrw() {
+        if (suppliers.sku("fal", ProviderInputs.NANO_BANANA_EDIT).isEmpty()) {
+            return BigDecimal.ZERO; // character shots are held by prepare(); other shots never use this route
+        }
         var sku = requiredSku();
         var input = new ProviderInputs.ImageEdit(ProviderInputs.SCHEMA, sku.namespace(), sku.sku(), sku.priceVersion(),
                 "quote", "quote", List.of("0".repeat(64)), List.of("quote"));
-        var quote = suppliers.referenceImage(PlanningJson.encode(input).json(), null).quote();
-        return rates.productionMaximumKrw(quote.currency(), quote.maximumAmount());
+        return krw(suppliers.referenceImage(PlanningJson.encode(input).json(), null).quote());
+    }
+
+    private BigDecimal krw(ProductionMediaSupplier.Quote quote) {
+        try {
+            return rates.productionMaximumKrw(quote.currency(), quote.maximumAmount());
+        } catch (com.aistudio.shared.api.ApiException missing) {
+            throw MediaFailure.blocked("MEDIA_EXCHANGE_RATE_MISSING", "No valid exchange rate for " + quote.currency());
+        }
     }
 
     Prepared prepare(Shot shot, List<Reference> approved) {
@@ -84,7 +95,7 @@ public final class NanoBananaSceneImages {
         supplier.verifyReferenceDispatch();
         supplier.validateReferenceFiles();
         var quote = supplier.quote();
-        return new Prepared(input, quote, rates.productionMaximumKrw(quote.currency(), quote.maximumAmount()), supplier);
+        return new Prepared(input, quote, krw(quote), supplier);
     }
 
     Observation poll(StepOwner owner, long operationId) {
@@ -106,6 +117,9 @@ public final class NanoBananaSceneImages {
         var result = supplier.retrieveReferenceEdit(identity, sku.priceVersion(), false);
         var payload = result.payloads().getFirst();
         var rights = sku.rights();
+        if (rights == null) {
+            return new Observation.Unknown(id, "FAL_RIGHTS_MISSING"); // configuration changed after dispatch
+        }
         var verified = new FixtureCatalog.Rights(sku.endpoint(), sku.namespace(), rights.license(),
                 rights.evidenceRef(), rights.verifiedBy(), rights.verifiedAt().toString(), true, true, false,
                 rights.conditions());

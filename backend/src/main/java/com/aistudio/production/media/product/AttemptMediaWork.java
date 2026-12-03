@@ -20,7 +20,6 @@ import com.aistudio.production.contract.ProductionPlanning.Script;
 import com.aistudio.production.contract.ProductionPlanning.Segment;
 import com.aistudio.production.contract.ProductionSpec;
 import com.aistudio.production.contract.ProductionSpec.Reference;
-import com.aistudio.production.contract.ProductionSpec.Reference;
 import com.aistudio.production.contract.ProductionSpec.Shot;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.cost.EffectAttemptService;
@@ -423,7 +422,8 @@ public final class AttemptMediaWork implements AttemptStageWork {
     }
 
     private BigDecimal shotCost(int seconds) {
-        return (nanoImages == null ? prices.image() : prices.image().max(nanoImages.maximumKrw())).add(prices.clipPerSecond().multiply(BigDecimal.valueOf(seconds)))
+        BigDecimal image = nanoImages == null ? prices.image() : prices.image().max(nanoImages.maximumKrw());
+        return image.add(prices.clipPerSecond().multiply(BigDecimal.valueOf(seconds)))
                 .add(prices.review().multiply(BigDecimal.TWO));
     }
 
