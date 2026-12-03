@@ -15,6 +15,18 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05B-FINAL · APPROVED · DONE (2026-12-03 KST)
+
+- **승인**: 사용자가 V2-05B 구현과 독립 검증 결과, 구형 개발 요청을 자동 변환하지 않는 방침, V21 처리 방침을 승인했다. main·`v2/integration` 병합은 별도 승인 범위다.
+- **최종 SHA**: 제품 `a97f465`(FIX3). 문서 `70ce6c2`(캐릭터 가이드). 브랜치 `feat/v2-05b-fake-core`.
+- **CI**: [PR #8](https://github.com/Hjinsu/ai-studio/pull/8)(`feat/v2-05b-fake-core` → `v2/integration`, 미병합) HEAD `70ce6c2`, [run 47039049309](https://github.com/Hjinsu/ai-studio/actions/runs/47039049309) 7/7 성공(Linux 단위·통합, Windows 단위, 프론트 2종, Edge E2E, OpenAPI, gitleaks).
+- **독립 검증**: Codex `48f87f3`(II-RV-01~05 해결), Claude `90d69b7`(III-RV-01 해결, 별도 JVM 잠금 검증, 단위 17/17, 통합 58/58, V20→V21 업그레이드).
+- **캐릭터 가이드**(`70ce6c2`): §0의 원본 경로 제어문자(개행, U+0001) 제거, 회사·집 PC 경로와 `%USERPROFILE%` 경로 표기, 1.0·1.1 공통 해시 기반 등록 절차(이름이 달라도 manifest 해시로 찾고, 다른 내용의 등록 파일은 덮어쓰지 않으며, `references.json`은 1.1일 때만 설치). 회사 PC에서 실제 실행으로 1.0 재확인·1.1 원본 없음 중단·충돌 중단·빈 폴더 등록을 확인했다.
+- **NOVA**: 회사 PC는 1.0만 등록(`%USERPROFILE%\AI-Studio-UI-Test\characters
+ova.0`, 6개 해시 일치, `references.json` 없음). 신규 제작 기본은 NOVA 1.1 유지(집 PC).
+- **V21 개발 DB 인수인계**: 집 PC의 UI 시험 DB(3318)는 옛 V21을 적용한 뒤 **체크섬만 갱신**됐다. `repair`는 backfill을 실행하지 않으므로 이 DB의 V20 revision(`exchange_ref`·`reviewer`·`policy_version`)이 채워졌다고 보지 않는다. 계속 쓰기 전에 백업 → 복제본에서 Flyway 이력·체크섬·V21 DDL·revision 데이터·승인·receipt·원장을 확인한다. 폐기 가능하면 새 격리 DB를 우선한다. 사용자 승인 없이 삭제·초기화하지 않는다. 운영 DB는 V19~V21 미적용이며 변경하지 않는다.
+- **남은 별도 작업**: LEGACY 비용 안전성 수정(실제 공급자 시험 전 필수), 통합 브랜치 병합 승인.
+
 ### V2-05B-IMPL-FIX3 · IMPLEMENTED · 독립 검증 전 (2026-12-03 KST)
 
 - **담당과 범위**: Codex, `feat/v2-05b-fake-core`, 기준 `67ab807`, 3차 리뷰 `48f87f3`. 변경은 `AttemptFiles`, `MediaCostMapper`, `WorkspaceMediaStore`, 관련 테스트 네 파일 및 이 상태·배정 기록이다.
