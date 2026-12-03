@@ -81,6 +81,14 @@ public final class AttemptMediaWork implements AttemptStageWork {
         Observation send(Job job);
     }
 
+    /** How one attempt of an effect is requested; a supplier priced in its own currency answers per attempt. */
+    private record Priced(String currency, BigDecimal maximum, Send send, EffectAttemptService.DispatchPrice price) {}
+
+    @FunctionalInterface
+    private interface Pricing {
+        Priced price(Target target);
+    }
+
     private static final String NARRATION = "tts:script";
 
     private final EffectAttemptService attempts;
@@ -211,16 +219,18 @@ public final class AttemptMediaWork implements AttemptStageWork {
             BigDecimal clipPrice = prices.clipPerSecond().multiply(BigDecimal.valueOf(planned.bucketSeconds()));
             after = after.subtract(shotCost(planned.bucketSeconds()));
             List<Reference> references = ProductionSpec.referenceFiles(shot, plan.catalog());
-            var prepared = nanoImages == null || references.isEmpty() ? null : nanoImages.prepare(shot, references);
+            boolean nano = nanoImages != null && !references.isEmpty();
             String imageKey = "image:" + shot.id();
             BigDecimal afterImage = after.add(clipPrice).add(prices.review());
-            Adopted image = prepared == null
+            Adopted image = !nano
                     ? reviewed(context, plan, imageKey, ProductionSpec.imageInput(shot, plan.catalog()),
                             prices.image(), afterImage, job -> providers.image(job, shot, references), result -> { })
-                    : reviewed(context, plan, imageKey, prepared.input().hash(), prepared.maximumKrw(),
-                            afterImage, job -> prepared.send(job.operationId()), result -> { }, prepared.quote());
-            String startHash = prepared == null ? image.resultSha256()
-                    : media.stored(context, ProductionStage.IMAGE, image.target(), Role.NORMALIZED_IMAGE).identity().sha256();
+                    : reviewed(context, plan, imageKey, nanoImages.identity(shot, references).hash(),
+                            nanoImages.maximumKrw(), afterImage, null, result -> { },
+                            target -> sceneImage(context.owner(), target, shot, references));
+            // an adopted scene image is reused only after its stored file passes verification, before the clip is priced
+            String startHash = !nano ? image.resultSha256()
+                    : FixtureCatalog.sha256(media.read(context, ProductionStage.IMAGE, image, Role.NORMALIZED_IMAGE));
             Adopted clip = reviewed(context, plan, "video:" + shot.id(),
                     ProductionSpec.videoInput(shot, startHash, planned.bucketSeconds(), plan.catalog()),
                     clipPrice, after,
@@ -242,6 +252,23 @@ public final class AttemptMediaWork implements AttemptStageWork {
         }
     }
 
+    /**
+     * A scene image attempt that has been sent or closed is repeated at its own reservation, without a quote: a price
+     * renewal or an expired quote does not stop its adopted result. Only an attempt that may still send is quoted now,
+     * with the current price, rights, credentials, reference files and exchange rate.
+     */
+    private Priced sceneImage(StepOwner owner, Target target, Shot shot, List<Reference> references) {
+        var reserved = attempts.reserved(owner, target);
+        if (reserved != null) {
+            return new Priced(reserved.currency(), reserved.maximum(), job -> {
+                throw new IllegalStateException("A sent or closed attempt is never sent again");
+            }, null);
+        }
+        var prepared = nanoImages.prepare(shot, references);
+        return new Priced(prepared.quote().currency(), prepared.quote().maximumAmount(),
+                job -> prepared.send(job.operationId()), prepared.price());
+    }
+
     /** Generates, reviews and, after a rejection, generates again within the approved limit. */
     private Adopted reviewed(Context context, Plan plan, String key, String input, BigDecimal maximum, BigDecimal after,
             Send send, java.util.function.Consumer<Adopted> technical) {
@@ -249,11 +276,10 @@ public final class AttemptMediaWork implements AttemptStageWork {
     }
 
     private Adopted reviewed(Context context, Plan plan, String key, String input, BigDecimal maximum, BigDecimal after,
-            Send send, java.util.function.Consumer<Adopted> technical,
-            com.aistudio.production.contract.ProductionMediaSupplier.Quote quote) {
+            Send send, java.util.function.Consumer<Adopted> technical, Pricing pricing) {
         StepOwner owner = context.owner();
         while (true) {
-            Adopted result = effect(context, plan, key, input, maximum, after.add(prices.review()), true, send, quote);
+            Adopted result = effect(context, plan, key, input, maximum, after.add(prices.review()), true, send, pricing);
             technical.accept(result);
             Target target = attempts.current(owner, key);
             long policy = attempts.policyGeneration();
@@ -283,15 +309,15 @@ public final class AttemptMediaWork implements AttemptStageWork {
     }
 
     private Adopted effect(Context context, Plan plan, String key, String input, BigDecimal maximum, BigDecimal after,
-            boolean files, Send send, com.aistudio.production.contract.ProductionMediaSupplier.Quote quote) {
+            boolean files, Send send, Pricing pricing) {
         StepOwner owner = context.owner();
         while (true) {
             Target target = attempts.current(owner, key);
+            Priced priced = pricing == null ? new Priced("KRW", maximum, send, null) : pricing.price(target);
             Long item = files ? media.item(context, target, input) : null;
-            Result result = attempts.execute(owner, new Call(target, input, plan.specHash(),
-                            quote == null ? "KRW" : quote.currency(), quote == null ? maximum : quote.maximumAmount(),
-                            after, item),
-                    id -> send.send(new Job(id, item == null ? 0 : item, context)));
+            Result result = attempts.execute(owner, new Call(target, input, plan.specHash(), priced.currency(),
+                            priced.maximum(), after, item, priced.price()),
+                    id -> priced.send().send(new Job(id, item == null ? 0 : item, context)));
             if (result.status() == Status.RECOVERY_REQUIRED && result.operationId() != null) {
                 result = query(owner, result.operationId());
             }

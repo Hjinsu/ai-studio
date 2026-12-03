@@ -85,6 +85,16 @@ public final class MediaSuppliers {
         return new FalQueueSupplier(sku, canonicalInput, http, falKey, falBillingKey, json, clock, references);
     }
 
+    /**
+     * Approved price of one reference image, without the dispatch gates: the budget still reserved for later work. Every
+     * send quotes again with all gates ({@link FalQueueSupplier#quote()}).
+     */
+    public Optional<Quote> referenceImageEstimate() {
+        return sku("fal", ProviderInputs.NANO_BANANA_EDIT).map(sku -> new Quote(sku.sku(), sku.priceVersion(),
+                sku.currency(), sku.price(ApprovedSku.Unit.IMAGE),
+                sku.validUntil()));
+    }
+
     /** Maximum charge of a frozen input, with every dispatch gate applied. */
     public Quote quote(String canonicalInput, FalQueueSupplier.StartFrames frames) {
         return switch (bind(canonicalInput, frames)) {

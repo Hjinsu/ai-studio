@@ -61,14 +61,26 @@ public class EffectAttemptService {
     /**
      * @param revisionSha256 production revision the caller works on; must be the request's current one
      * @param requiredRemainingKrw maximum cost of the mandatory later effects (QC included), kept inside the request limit
+     * @param price the supplier price this send is quoted at, recorded with the dispatch (V2-04 binding); null for none
      */
     public record Call(Target target, String inputSha256, String revisionSha256, String currency, BigDecimal maximum,
-            BigDecimal requiredRemainingKrw, Long itemId) {
+            BigDecimal requiredRemainingKrw, Long itemId, DispatchPrice price) {
         public Call(Target target, String inputSha256, String revisionSha256, String currency, BigDecimal maximum,
                 BigDecimal requiredRemainingKrw) {
-            this(target, inputSha256, revisionSha256, currency, maximum, requiredRemainingKrw, null);
+            this(target, inputSha256, revisionSha256, currency, maximum, requiredRemainingKrw, null, null);
+        }
+
+        public Call(Target target, String inputSha256, String revisionSha256, String currency, BigDecimal maximum,
+                BigDecimal requiredRemainingKrw, Long itemId) {
+            this(target, inputSha256, revisionSha256, currency, maximum, requiredRemainingKrw, itemId, null);
         }
     }
+
+    /** Supplier mode, route and price version of a send, frozen in the transaction that commits the dispatch. */
+    public record DispatchPrice(String mode, String route, String priceVersion) {}
+
+    /** Currency and maximum an attempt was reserved at; its request stays the same whatever the price is now. */
+    public record Reserved(String currency, BigDecimal maximum) {}
 
     /** What the provider demonstrably said. Anything that does not prove execution or non-execution is {@link Unknown}. */
     public sealed interface Observation {
@@ -114,6 +126,7 @@ public class EffectAttemptService {
     private final AuditService audit;
     private final AttemptFiles files;
     private final JsonMapper json;
+    private final ProductionProviderJobMapper bindings;
     private final int imageRetries;
     private final int videoRetries;
     private final int unexecutedRetries;
@@ -121,7 +134,7 @@ public class EffectAttemptService {
 
     EffectAttemptService(ProductionCostMapper costs, EffectAttemptMapper mapper, BudgetReservationService budget,
             BudgetControlLock control, LockRetryingTransactions transactions, AuditService audit, AttemptFiles files,
-            JsonMapper json,
+            JsonMapper json, ProductionProviderJobMapper bindings,
             @Value("${ai-studio.production.attempts.image-quality-retries:2}") int imageRetries,
             @Value("${ai-studio.production.attempts.video-quality-retries:1}") int videoRetries,
             @Value("${ai-studio.production.attempts.unexecuted-retries:1}") int unexecutedRetries,
@@ -138,6 +151,7 @@ public class EffectAttemptService {
         this.audit = audit;
         this.files = files;
         this.json = json;
+        this.bindings = bindings;
         this.imageRetries = imageRetries;
         this.videoRetries = videoRetries;
         this.unexecutedRetries = unexecutedRetries;
@@ -602,6 +616,33 @@ public class EffectAttemptService {
         });
     }
 
+    /**
+     * The reservation of the target's attempt once nothing can be sent for it any more (dispatched or settled), so the
+     * same request is repeated without a new quote; null while the target may still send and must be priced now.
+     */
+    public Reserved reserved(StepOwner owner, Target target) {
+        requireTarget(target);
+        return transactions.execute(() -> {
+            requireStep(owner);
+            Attempt attempt = attempt(owner, target);
+            if (attempt == null || !(attempt.dispatched() || "SETTLED".equals(attempt.status()))) {
+                return null;
+            }
+            Operation operation = costs.operation(attempt.id());
+            return new Reserved(operation.originalCurrency(), operation.estimateOriginal());
+        });
+    }
+
+    /** Price version frozen with the dispatch of the step's attempt; null when its send recorded none. */
+    public String dispatchedPriceVersion(StepOwner owner, long operationId) {
+        return transactions.execute(() -> {
+            requireStep(owner);
+            requireAttempt(owner, operationId);
+            var binding = bindings.binding(operationId);
+            return binding == null ? null : binding.priceVersion();
+        });
+    }
+
     /** An effect of the step that is not settled and applied yet. */
     public record Open(long operationId, String target, boolean dispatched, boolean settled) {}
 
@@ -730,6 +771,10 @@ public class EffectAttemptService {
         }
         if (costs.dispatch(id, owner.leaseOwner(), owner.leaseEpoch()) != 1) {
             throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The dispatch lease is no longer current.");
+        }
+        if (call.price() != null && bindings.bind(new ProductionProviderJobMapper.DispatchBinding(id,
+                call.price().mode(), call.price().route(), call.price().priceVersion())) != 1) {
+            throw new IllegalStateException("Supplier dispatch binding could not be persisted");
         }
         return null;
     }

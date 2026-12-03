@@ -329,20 +329,67 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         if (evidenceOnly) {
             return new ProviderResult(new ExecutionProof(id, id, billing.amount(), "USD", billing.evidence()), List.of());
         }
-        JsonNode result = readJson(resultUri(id));
-        if (result == null || !result.path("images").isArray() || result.path("images").size() != 1) {
+        if (!(referenceOutput(job) instanceof ReferenceOutput.Delivered delivered)) {
             throw new IllegalStateException("Reference image output is unavailable");
+        }
+        return completed(id, billing.amount(), "USD", priceVersion, billing.evidence(), Role.SOURCE_IMAGE,
+                "image/png", delivered.png(), id, Map.of());
+    }
+
+    /** What became of the single output file of an executed reference edit. Reading it is never a paid call. */
+    public sealed interface ReferenceOutput {
+        record Delivered(byte[] png) implements ReferenceOutput {}
+
+        /** The read did not complete; the same file may still be delivered by a later read. */
+        record Unavailable(String reason) implements ReferenceOutput {}
+
+        /** The file can never be used: gone (expired), not exactly one, not PNG, off the approved host or empty. */
+        record Unusable(String reason) implements ReferenceOutput {}
+    }
+
+    public ReferenceOutput referenceOutput(JobId job) {
+        String id = own(job);
+        JsonNode result;
+        try {
+            result = readJson(resultUri(id));
+        } catch (IllegalStateException | tools.jackson.core.JacksonException unreadable) {
+            return new ReferenceOutput.Unavailable("FAL_RESULT_UNREAD");
+        }
+        if (result == null) {
+            return new ReferenceOutput.Unusable("FAL_RESULT_EXPIRED");
+        }
+        if (!result.path("images").isArray() || result.path("images").size() != 1) {
+            return new ReferenceOutput.Unusable("FAL_OUTPUT_COUNT");
         }
         JsonNode first = result.path("images").path(0);
         if (!"image/png".equals(first.path("content_type").asString())) {
-            throw new IllegalStateException("Reference image output is not PNG");
+            return new ReferenceOutput.Unusable("FAL_OUTPUT_FORMAT");
         }
-        byte[] bytes = download(first.path("url").asString(""), MAX_IMAGE_BYTES);
-        if (bytes == null || !"image/png".equals(imageMime(bytes))) {
-            throw new IllegalStateException("Invalid reference image output");
+        URI uri;
+        try {
+            uri = mediaUri(first.path("url").asString(""));
+        } catch (IllegalStateException offHost) {
+            return new ReferenceOutput.Unusable("FAL_OUTPUT_HOST");
         }
-        return completed(id, billing.amount(), "USD", priceVersion, billing.evidence(), Role.SOURCE_IMAGE,
-                "image/png", bytes, id, Map.of());
+        if (uri == null) {
+            return new ReferenceOutput.Unusable("FAL_OUTPUT_URL");
+        }
+        ProviderHttp.Reply reply;
+        try {
+            reply = mediaGet(uri, MAX_IMAGE_BYTES);
+        } catch (ProviderHttp.Indeterminate e) {
+            return new ReferenceOutput.Unavailable("FAL_FILE_UNREAD");
+        }
+        if (reply.status() == 404 || reply.status() == 410) {
+            return new ReferenceOutput.Unusable("FAL_FILE_EXPIRED");
+        }
+        if (reply.status() != 200) {
+            return new ReferenceOutput.Unavailable("FAL_FILE_UNREAD");
+        }
+        if (reply.body().length == 0 || !"image/png".equals(imageMime(reply.body()))) {
+            return new ReferenceOutput.Unusable("FAL_OUTPUT_FORMAT");
+        }
+        return new ReferenceOutput.Delivered(reply.body());
     }
 
     String billingCredential() {
@@ -445,6 +492,20 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
     }
 
     private byte[] download(String url, long limit) {
+        URI uri = mediaUri(url);
+        if (uri == null) {
+            return null;
+        }
+        try {
+            var reply = mediaGet(uri, limit);
+            return reply.status() == 200 && reply.body().length > 0 ? reply.body() : null;
+        } catch (ProviderHttp.Indeterminate e) {
+            return null;
+        }
+    }
+
+    /** @return null for a malformed URL; refuses any host but the approved media host */
+    private static URI mediaUri(String url) {
         URI uri;
         try {
             uri = URI.create(url);
@@ -456,13 +517,12 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
                 || uri.getUserInfo() != null || (uri.getPort() != -1 && uri.getPort() != 443)) {
             throw new IllegalStateException("fal result URL is not on the approved media host");
         }
-        try {
-            // No credential is sent to the media host.
-            var reply = http.send(new ProviderHttp.Call("GET", uri, Map.of(), null, Duration.ofSeconds(120), limit));
-            return reply.status() == 200 && reply.body().length > 0 ? reply.body() : null;
-        } catch (ProviderHttp.Indeterminate e) {
-            return null;
-        }
+        return uri;
+    }
+
+    private ProviderHttp.Reply mediaGet(URI uri, long limit) throws ProviderHttp.Indeterminate {
+        // No credential is sent to the media host.
+        return http.send(new ProviderHttp.Call("GET", uri, Map.of(), null, Duration.ofSeconds(120), limit));
     }
 
     private static Map<String, String> headers(String apiKey) {

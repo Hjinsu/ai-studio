@@ -81,9 +81,13 @@ class NanoBananaSceneImagesTest {
     private List<ApprovedSku> approved;
 
     static ApprovedSku nano() {
+        return nano("fal-2026-12", "0.08", Instant.parse("2026-12-30T00:00:00Z"));
+    }
+
+    static ApprovedSku nano(String priceVersion, String price, Instant validUntil) {
         return new ApprovedSku(true, "fal", ProviderInputs.NANO_BANANA_EDIT, Output.IMAGE, ProviderInputs.NANO_BANANA_EDIT,
-                "fal-2026-12", "USD", Map.of(Unit.IMAGE, new BigDecimal("0.08")), Instant.parse("2026-12-30T00:00:00Z"),
-                true, true, RIGHTS, "fal-ai/nano-banana-2");
+                priceVersion, "USD", Map.of(Unit.IMAGE, new BigDecimal(price)), validUntil, true, true, RIGHTS,
+                "fal-ai/nano-banana-2");
     }
 
     @BeforeEach
@@ -95,6 +99,7 @@ class NanoBananaSceneImagesTest {
         when(rates.productionMaximumKrw(any(), any())).thenAnswer(call -> ((BigDecimal) call.getArgument(1))
                 .multiply(new BigDecimal("1500")).setScale(6, RoundingMode.CEILING));
         when(attempts.imageJob(any(), eq(OP))).thenReturn(new EffectAttemptService.ImageJob(JOB, "a".repeat(64)));
+        when(attempts.dispatchedPriceVersion(any(), eq(OP))).thenReturn("fal-2026-12");
     }
 
     private NanoBananaSceneImages images() {
@@ -200,7 +205,8 @@ class NanoBananaSceneImagesTest {
         assertThat(produced.payloads()).extracting(p -> p.role()).containsExactly(Role.SOURCE_IMAGE, Role.NORMALIZED_IMAGE);
         assertThat(produced.payloads().get(0).lineageJson()).contains(JOB).contains(ProviderInputs.NANO_BANANA_EDIT)
                 .contains("a".repeat(64));
-        assertThat(produced.payloads().get(1).lineageJson()).contains(FixtureCatalog.sha256(output));
+        assertThat(produced.payloads().get(1).lineageJson()).contains(FixtureCatalog.sha256(output))
+                .contains("\"priceVersion\":\"fal-2026-12\"");
         assertThat(http.calls.get(2).uri().toString()).isEqualTo("https://api.fal.ai/v1/models/billing-events?endpoint_id="
                 + "fal-ai%2Fnano-banana-2%2Fedit&request_id=" + JOB + "&limit=2");
         assertThat(http.calls.get(2).headers()).containsEntry("authorization", "Key " + BILLING_KEY);
@@ -223,22 +229,104 @@ class NanoBananaSceneImagesTest {
     }
 
     @Test
-    void pendingErrorAndInvalidResultsAreNeverAdopted() {
+    void pendingAndErrorResultsAreNeverAdopted() {
         http.json(200, "{\"status\":\"IN_PROGRESS\"}");
         assertThat(images().poll(OWNER, OP)).isEqualTo(new Observation.Accepted(JOB, "FAL_PENDING"));
         http.json(200, "{\"status\":\"COMPLETED\",\"error\":\"boom\"}");
         assertThat(images().poll(OWNER, OP)).isEqualTo(new Observation.Unknown(JOB, "FAL_RESULT_UNCONFIRMED"));
-        http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}")
-                .json(200, billed(80_000_000L)).json(200, result("image/jpeg"));
-        assertThatThrownBy(() -> images().poll(OWNER, OP)).isInstanceOf(IllegalStateException.class);
-        http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}")
-                .json(200, billed(80_000_000L)).json(200, result("image/png"))
-                .bytes(200, "GIF89a".getBytes(StandardCharsets.UTF_8));
-        assertThatThrownBy(() -> images().poll(OWNER, OP)).isInstanceOf(IllegalStateException.class);
         assertThat(http.replies).isEmpty();
 
         when(attempts.imageJob(any(), eq(OP))).thenReturn(new EffectAttemptService.ImageJob(null, "a".repeat(64)));
         assertThat(images().poll(OWNER, OP)).isEqualTo(new Observation.Unknown(null, "FAL_JOB_ID_UNKNOWN"));
+    }
+
+    /** RV-01: a billed job keeps its charge whatever its file is; an unusable file is an empty bundle, never Unknown. */
+    @Test
+    void aBilledJobWhoseFileCanNeverBeUsedIsProvedWithAnEmptyBundle() {
+        Map<String, Runnable> cases = new java.util.LinkedHashMap<>();
+        cases.put("not PNG", () -> http.json(200, result("image/jpeg")));
+        cases.put("not an image", () -> http.json(200, result("image/png")).bytes(200, "GIF89a".getBytes(StandardCharsets.UTF_8)));
+        cases.put("too small", () -> http.json(200, result("image/png")).bytes(200, png(400, 400, 0x112233)));
+        cases.put("corrupt", () -> http.json(200, result("image/png")).bytes(200, corrupt()));
+        cases.put("expired file", () -> http.json(200, result("image/png")).bytes(404, new byte[0]));
+        cases.put("gone file", () -> http.json(200, result("image/png")).bytes(410, new byte[0]));
+        cases.put("expired result", () -> http.json(404, "{\"detail\":\"not found\"}"));
+        cases.put("two images", () -> http.json(200, "{\"images\":[" + image("image/png") + "," + image("image/png") + "]}"));
+        cases.put("off host", () -> http.json(200, "{\"images\":[{\"url\":\"https://evil.example/out.png\","
+                + "\"content_type\":\"image/png\"}]}"));
+        cases.forEach((name, output) -> {
+            http.calls.clear();
+            http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}")
+                    .json(200, billed(67_000_000L));
+            output.run();
+            var produced = (Observation.Produced) images().poll(OWNER, OP);
+            assertThat(produced.amount()).as(name).isEqualByComparingTo("0.067");
+            assertThat(produced.proof()).as(name).contains("nanoUSD=67000000");
+            assertThat(produced.payloads()).as(name).isEmpty();
+            assertThat(http.replies).as(name).isEmpty();
+            assertThat(http.calls).as(name).noneMatch(call -> call.method().equals("POST"));
+        });
+    }
+
+    /** RV-01: a file that may still arrive gives no payloads; the proof alone is kept and the file is read again later. */
+    @Test
+    void aBilledJobWhoseFileIsNotReadYetIsProvedWithoutPayloads() {
+        List<Runnable> cases = List.of(
+                () -> http.json(200, result("image/png")).bytes(503, new byte[0]),
+                () -> http.json(200, result("image/png")).lost(),
+                () -> http.json(500, "{}"),
+                () -> http.lost());
+        String first = null;
+        for (Runnable output : cases) {
+            http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}")
+                    .json(200, billed(67_000_000L));
+            output.run();
+            var produced = (Observation.Produced) images().poll(OWNER, OP);
+            assertThat(produced.amount()).isEqualByComparingTo("0.067");
+            assertThat(produced.payloads()).isNull();
+            first = first == null ? produced.proofSha256() : first;
+            assertThat(produced.proofSha256()).isEqualTo(first); // the same proof every time: recorded once
+        }
+        assertThat(http.replies).isEmpty();
+    }
+
+    /** RV-03: the lineage keeps the price version frozen with the dispatch, not the SKU's current one. */
+    @Test
+    void aRecoveredResultKeepsTheDispatchedPriceVersion() {
+        approved = List.of(nano("fal-2027-01", "0.09", Instant.parse("2027-01-30T00:00:00Z")));
+        http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}")
+                .json(200, billed(67_000_000L)).json(200, result("image/png")).bytes(200, png(768, 1376, 0xddeeff));
+        var produced = (Observation.Produced) images().poll(OWNER, OP);
+        assertThat(produced.amount()).isEqualByComparingTo("0.067"); // the billed amount, not either price
+        assertThat(produced.payloads()).allSatisfy(payload -> assertThat(payload.lineageJson())
+                .contains("\"priceVersion\":\"fal-2026-12\"").doesNotContain("fal-2027-01"));
+
+        when(attempts.dispatchedPriceVersion(any(), eq(OP))).thenReturn(null); // never adopted without its price record
+        http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}")
+                .json(200, billed(67_000_000L)).json(200, result("image/png")).bytes(200, png(768, 1376, 0xddeeff));
+        assertThat(((Observation.Produced) images().poll(OWNER, OP)).payloads()).isNull();
+    }
+
+    /** RV-02: the attempt input is what the image is; price renewal or quote expiry changes only a new send. */
+    @Test
+    void thePriceIsNotPartOfTheSceneImageIdentity() {
+        String identity = images().identity(SHOT, REFERENCES).hash();
+        String sent = images().prepare(SHOT, REFERENCES).input().hash();
+        approved = List.of(nano("fal-2027-01", "0.09", Instant.parse("2027-01-30T00:00:00Z")));
+        assertThat(images().identity(SHOT, REFERENCES).hash()).isEqualTo(identity);
+        var renewed = images().prepare(SHOT, REFERENCES);
+        assertThat(renewed.input().hash()).isNotEqualTo(sent); // the provider input carries the current price
+        assertThat(renewed.quote().priceVersion()).isEqualTo("fal-2027-01");
+        assertThat(renewed.price().priceVersion()).isEqualTo("fal-2027-01");
+        assertThat(renewed.quote().maximumAmount()).isEqualByComparingTo("0.09");
+        assertThat(images().identity(SHOT, REFERENCES.subList(0, 1)).hash()).isNotEqualTo(identity);
+
+        approved = List.of(nano("fal-2026-12", "0.08", NOW.minusSeconds(1)));
+        assertThat(images().identity(SHOT, REFERENCES).hash()).isEqualTo(identity);
+        assertThat(images().maximumKrw()).isEqualByComparingTo("120"); // still kept for later work
+        assertThatThrownBy(() -> images().prepare(SHOT, REFERENCES)).isInstanceOf(ProviderBlocked.class)
+                .extracting(e -> ((ProviderBlocked) e).code()).isEqualTo("PROVIDER_PRICE_EXPIRED");
+        assertThat(http.calls).isEmpty();
     }
 
     // ---------------------------------------------------------------- fixtures
@@ -253,8 +341,18 @@ class NanoBananaSceneImagesTest {
     }
 
     private static String result(String mime) {
-        return "{\"images\":[{\"url\":\"https://v3.fal.media/files/out.png\",\"content_type\":\"" + mime
-                + "\",\"width\":768,\"height\":1376}],\"description\":\"\"}";
+        return "{\"images\":[" + image(mime) + "],\"description\":\"\"}";
+    }
+
+    private static String image(String mime) {
+        return "{\"url\":\"https://v3.fal.media/files/out.png\",\"content_type\":\"" + mime
+                + "\",\"width\":768,\"height\":1376}";
+    }
+
+    /** PNG signature and header of a 768x1376 image whose data is cut off. */
+    static byte[] corrupt() {
+        byte[] whole = png(768, 1376, 0x445566);
+        return java.util.Arrays.copyOf(whole, 64);
     }
 
     static byte[] png(int width, int height, int rgb) {

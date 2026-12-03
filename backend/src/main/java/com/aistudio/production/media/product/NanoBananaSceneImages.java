@@ -1,6 +1,5 @@
 package com.aistudio.production.media.product;
 
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -9,6 +8,7 @@ import java.util.Map;
 import org.springframework.stereotype.Component;
 
 import com.aistudio.budget.ExchangeRateService;
+import com.aistudio.production.contract.MediaEffectPort.Payload;
 import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.contract.ProductionCostPort.StepOwner;
 import com.aistudio.production.contract.ProductionMediaSupplier;
@@ -47,8 +47,32 @@ public final class NanoBananaSceneImages {
         this.references = references;
     }
 
+    /**
+     * What a scene image is, without its price: the attempt's input. A price renewal or an expired quote leaves it
+     * unchanged, so an adopted image stays in use and an approved retry repeats the same input at the current price.
+     */
+    record SceneImage(int schemaVersion, String providerNamespace, String sku, String sceneId, String prompt,
+            List<String> referenceSha256, List<String> referenceIdentity) {}
+
+    PlanningJson.Encoded identity(Shot shot, List<Reference> approved) {
+        if (approved.isEmpty() || approved.size() > 14) {
+            throw MediaFailure.blocked("MEDIA_REFERENCE_REQUIRED", "No approved reference image set for this shot");
+        }
+        return PlanningJson.encode(new SceneImage(ProviderInputs.SCHEMA, "fal", ProviderInputs.NANO_BANANA_EDIT,
+                shot.id(), prompt(shot), approved.stream().map(Reference::sha256).toList(),
+                approved.stream().map(ref -> ref.characterId() + "@" + ref.version() + "/" + ref.view()).toList()));
+    }
+
+    private static String prompt(Shot shot) {
+        return shot.imagePrompt() + "\nGenerate a new vertical scene with the specified background, pose, "
+                + "action, camera and lighting. Preserve the character's appearance and features from the references. "
+                + "Do not add a mouth, nose, lettering, logo or watermark absent from the character references."
+                + "\nShot constraints: " + String.join(", ", shot.mustNot());
+    }
+
+    /** A send quoted now, with every dispatch gate applied: the only way a scene image is paid for. */
     record Prepared(PlanningJson.Encoded input, ProductionMediaSupplier.Quote quote, BigDecimal maximumKrw,
-            FalQueueSupplier supplier) {
+            FalQueueSupplier supplier, EffectAttemptService.DispatchPrice price) {
         Observation send(long operationId) {
             var permit = new ProductionMediaSupplier.Permit(operationId, "reference-image:" + operationId,
                     input.hash(), quote);
@@ -58,15 +82,12 @@ public final class NanoBananaSceneImages {
         }
     }
 
-    /** Maximum KRW exposure of one scene image; zero while no reference image SKU is configured. */
+    /**
+     * Maximum KRW still to keep for one scene image; zero while no reference image SKU is configured. An estimate at
+     * the approved price: an expired quote does not stop work on adopted images, a new send is quoted again.
+     */
     BigDecimal maximumKrw() {
-        if (suppliers.sku("fal", ProviderInputs.NANO_BANANA_EDIT).isEmpty()) {
-            return BigDecimal.ZERO; // character shots are held by prepare(); other shots never use this route
-        }
-        var sku = requiredSku();
-        var input = new ProviderInputs.ImageEdit(ProviderInputs.SCHEMA, sku.namespace(), sku.sku(), sku.priceVersion(),
-                "quote", "quote", List.of("0".repeat(64)), List.of("quote"));
-        return krw(suppliers.referenceImage(PlanningJson.encode(input).json(), null).quote());
+        return suppliers.referenceImageEstimate().map(this::krw).orElse(BigDecimal.ZERO);
     }
 
     private BigDecimal krw(ProductionMediaSupplier.Quote quote) {
@@ -79,25 +100,26 @@ public final class NanoBananaSceneImages {
 
     Prepared prepare(Shot shot, List<Reference> approved) {
         var sku = requiredSku();
-        if (approved.isEmpty() || approved.size() > 14) {
-            throw MediaFailure.blocked("MEDIA_REFERENCE_REQUIRED", "No approved reference image set for this shot");
-        }
+        identity(shot, approved);
         Map<String, byte[]> bytes = new LinkedHashMap<>();
         approved.forEach(ref -> bytes.computeIfAbsent(ref.sha256(), ignored -> references.read(ref)));
-        String prompt = shot.imagePrompt() + "\nGenerate a new vertical scene with the specified background, pose, "
-                + "action, camera and lighting. Preserve the character's appearance and features from the references. "
-                + "Do not add a mouth, nose, lettering, logo or watermark absent from the character references."
-                + "\nShot constraints: " + String.join(", ", shot.mustNot());
         var input = PlanningJson.encode(new ProviderInputs.ImageEdit(ProviderInputs.SCHEMA, sku.namespace(), sku.sku(),
-                sku.priceVersion(), shot.id(), prompt, approved.stream().map(Reference::sha256).toList(),
+                sku.priceVersion(), shot.id(), prompt(shot), approved.stream().map(Reference::sha256).toList(),
                 approved.stream().map(ref -> ref.characterId() + "@" + ref.version() + "/" + ref.view()).toList()));
         var supplier = suppliers.referenceImage(input.json(), bytes::get);
         supplier.verifyReferenceDispatch();
         supplier.validateReferenceFiles();
         var quote = supplier.quote();
-        return new Prepared(input, quote, krw(quote), supplier);
+        return new Prepared(input, quote, krw(quote), supplier, new EffectAttemptService.DispatchPrice(
+                suppliers.mode().name(), sku.namespace() + ":" + sku.endpoint(), quote.priceVersion()));
     }
 
+    /**
+     * The billing record proves the execution and its charge, so it is answered before any file is read: the
+     * proof fixes the recovery deadline once, and the files follow under the shared contract. A file that may still
+     * arrive gives no payloads (kept for later until the deadline); one that can never be used gives an empty bundle,
+     * which settles as executed but failed with the billed amount and goes to a person.
+     */
     Observation poll(StepOwner owner, long operationId) {
         var job = attempts.imageJob(owner, operationId);
         String id = job.providerRequestId();
@@ -114,29 +136,37 @@ public final class NanoBananaSceneImages {
         if (state != ProductionMediaSupplier.JobState.SUCCEEDED) {
             return new Observation.Unknown(id, "FAL_RESULT_UNCONFIRMED");
         }
-        var result = supplier.retrieveReferenceEdit(identity, sku.priceVersion(), false);
-        var payload = result.payloads().getFirst();
-        var rights = sku.rights();
-        if (rights == null) {
-            return new Observation.Unknown(id, "FAL_RIGHTS_MISSING"); // configuration changed after dispatch
-        }
-        var verified = new FixtureCatalog.Rights(sku.endpoint(), sku.namespace(), rights.license(),
-                rights.evidenceRef(), rights.verifiedBy(), rights.verifiedAt().toString(), true, true, false,
-                rights.conditions());
-        try (var in = payload.content().open()) {
-            byte[] bytes = in.readNBytes((int) payload.byteLimit() + 1);
-            if (bytes.length != payload.byteLimit()) {
-                return new Observation.Unknown(id, "FAL_FILE_INCOMPLETE");
+        var charge = supplier.retrieveReferenceEdit(identity, null, true).proof(); // no billing record: thrown, Unknown
+        String proof = charge.evidenceReference();
+        return new Observation.Produced(id, "FAL_BILLED", charge.amount(),
+                PlanningJson.encode(Map.of("evidence", proof)).hash(), proof,
+                files(owner, operationId, job, sku, supplier.referenceOutput(identity)));
+    }
+
+    /** @return null while the file may still arrive, empty when it never can, else the bundle to store */
+    private List<Payload> files(StepOwner owner, long operationId, EffectAttemptService.ImageJob job,
+            com.aistudio.production.media.provider.ApprovedSku sku, FalQueueSupplier.ReferenceOutput output) {
+        return switch (output) {
+            case FalQueueSupplier.ReferenceOutput.Unavailable unavailable -> null;
+            case FalQueueSupplier.ReferenceOutput.Unusable unusable -> List.of();
+            case FalQueueSupplier.ReferenceOutput.Delivered delivered -> {
+                String priceVersion = attempts.dispatchedPriceVersion(owner, operationId);
+                var rights = sku.rights();
+                if (priceVersion == null || rights == null) {
+                    yield null; // configuration or dispatch record missing: never adopted without them, nor dropped
+                }
+                var verified = new FixtureCatalog.Rights(sku.endpoint(), sku.namespace(), rights.license(),
+                        rights.evidenceRef(), rights.verifiedBy(), rights.verifiedAt().toString(), true, true, false,
+                        rights.conditions());
+                var lineage = Map.of("providerRequestId", job.providerRequestId(), "endpoint", sku.endpoint(),
+                        "inputSha256", job.inputSha256(), "priceVersion", priceVersion);
+                try {
+                    yield AttemptBundles.image(delivered.png(), "image/png", lineage, verified);
+                } catch (MediaFailure failure) {
+                    yield failure.kind() == MediaFailure.Kind.RETRY ? null : List.of();
+                }
             }
-            String proof = result.proof().evidenceReference();
-            var fileLineage = Map.of("providerRequestId", id, "endpoint", sku.endpoint(),
-                    "inputSha256", job.inputSha256());
-            var bundle = AttemptBundles.image(bytes, payload.mimeType(), fileLineage, verified);
-            return new Observation.Produced(id, "FAL_BILLED", result.proof().amount(),
-                    PlanningJson.encode(Map.of("evidence", proof)).hash(), proof, bundle);
-        } catch (IOException invalid) {
-            return new Observation.Unknown(id, "FAL_FILE_INCOMPLETE");
-        }
+        };
     }
 
     private com.aistudio.production.media.provider.ApprovedSku requiredSku() {
