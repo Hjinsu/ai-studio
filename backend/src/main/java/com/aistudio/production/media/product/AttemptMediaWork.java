@@ -91,9 +91,17 @@ public final class AttemptMediaWork implements AttemptStageWork {
     private final Prices prices;
     private final AttemptApprovals approvals;
     private final AttemptMedia media;
+    private final NanoBananaSceneImages nanoImages;
 
     public AttemptMediaWork(EffectAttemptService attempts, ScriptApprovalService scripts, Plans plans,
             Providers providers, Prices prices, AttemptApprovals approvals, AttemptMedia media) {
+        this(attempts, scripts, plans, providers, prices, approvals, media, null);
+    }
+
+    public AttemptMediaWork(EffectAttemptService attempts, ScriptApprovalService scripts, Plans plans,
+            Providers providers, Prices prices, AttemptApprovals approvals, AttemptMedia media,
+            NanoBananaSceneImages nanoImages) {
+        this.nanoImages = nanoImages;
         this.attempts = attempts;
         this.scripts = scripts;
         this.plans = plans;
@@ -126,6 +134,8 @@ public final class AttemptMediaWork implements AttemptStageWork {
             return new Outcome(State.DONE, null, null);
         } catch (Stop stop) {
             return new Outcome(stop.state, stop.code, stop.subject);
+        } catch (com.aistudio.production.media.provider.ProviderBlocked blocked) {
+            return new Outcome(State.HOLD, blocked.code(), null);
         } catch (MediaFailure failure) {
             if (failure.kind() == MediaFailure.Kind.RETRY) {
                 throw failure; // a local fault: the step waits and continues from its records
@@ -202,11 +212,18 @@ public final class AttemptMediaWork implements AttemptStageWork {
             BigDecimal clipPrice = prices.clipPerSecond().multiply(BigDecimal.valueOf(planned.bucketSeconds()));
             after = after.subtract(shotCost(planned.bucketSeconds()));
             List<Reference> references = ProductionSpec.referenceFiles(shot, plan.catalog());
-            Adopted image = reviewed(context, plan, "image:" + shot.id(), ProductionSpec.imageInput(shot, plan.catalog()),
-                    prices.image(), after.add(clipPrice).add(prices.review()),
-                    job -> providers.image(job, shot, references), result -> { });
+            var prepared = nanoImages == null || references.isEmpty() ? null : nanoImages.prepare(shot, references);
+            String imageKey = "image:" + shot.id();
+            BigDecimal afterImage = after.add(clipPrice).add(prices.review());
+            Adopted image = prepared == null
+                    ? reviewed(context, plan, imageKey, ProductionSpec.imageInput(shot, plan.catalog()),
+                            prices.image(), afterImage, job -> providers.image(job, shot, references), result -> { })
+                    : reviewed(context, plan, imageKey, prepared.input().hash(), prepared.maximumKrw(),
+                            afterImage, job -> prepared.send(job.operationId()), result -> { }, prepared.quote());
+            String startHash = prepared == null ? image.resultSha256()
+                    : media.stored(context, ProductionStage.IMAGE, image.target(), Role.NORMALIZED_IMAGE).identity().sha256();
             Adopted clip = reviewed(context, plan, "video:" + shot.id(),
-                    ProductionSpec.videoInput(shot, image.resultSha256(), planned.bucketSeconds(), plan.catalog()),
+                    ProductionSpec.videoInput(shot, startHash, planned.bucketSeconds(), plan.catalog()),
                     clipPrice, after,
                     job -> providers.clip(job, shot, media.read(context, ProductionStage.IMAGE, image,
                             Role.NORMALIZED_IMAGE), planned.bucketSeconds(), references),
@@ -229,9 +246,15 @@ public final class AttemptMediaWork implements AttemptStageWork {
     /** Generates, reviews and, after a rejection, generates again within the approved limit. */
     private Adopted reviewed(Context context, Plan plan, String key, String input, BigDecimal maximum, BigDecimal after,
             Send send, java.util.function.Consumer<Adopted> technical) {
+        return reviewed(context, plan, key, input, maximum, after, send, technical, null);
+    }
+
+    private Adopted reviewed(Context context, Plan plan, String key, String input, BigDecimal maximum, BigDecimal after,
+            Send send, java.util.function.Consumer<Adopted> technical,
+            com.aistudio.production.contract.ProductionMediaSupplier.Quote quote) {
         StepOwner owner = context.owner();
         while (true) {
-            Adopted result = effect(context, plan, key, input, maximum, after.add(prices.review()), true, send);
+            Adopted result = effect(context, plan, key, input, maximum, after.add(prices.review()), true, send, quote);
             technical.accept(result);
             Target target = attempts.current(owner, key);
             long policy = attempts.policyGeneration();
@@ -257,11 +280,18 @@ public final class AttemptMediaWork implements AttemptStageWork {
     /** One logical effect until its current attempt has an adopted result. Unknown outcomes are only ever queried. */
     private Adopted effect(Context context, Plan plan, String key, String input, BigDecimal maximum, BigDecimal after,
             boolean files, Send send) {
+        return effect(context, plan, key, input, maximum, after, files, send, null);
+    }
+
+    private Adopted effect(Context context, Plan plan, String key, String input, BigDecimal maximum, BigDecimal after,
+            boolean files, Send send, com.aistudio.production.contract.ProductionMediaSupplier.Quote quote) {
         StepOwner owner = context.owner();
         while (true) {
             Target target = attempts.current(owner, key);
             Long item = files ? media.item(context, target, input) : null;
-            Result result = attempts.execute(owner, new Call(target, input, plan.specHash(), "KRW", maximum, after, item),
+            Result result = attempts.execute(owner, new Call(target, input, plan.specHash(),
+                            quote == null ? "KRW" : quote.currency(), quote == null ? maximum : quote.maximumAmount(),
+                            after, item),
                     id -> send.send(new Job(id, item == null ? 0 : item, context)));
             if (result.status() == Status.RECOVERY_REQUIRED && result.operationId() != null) {
                 result = query(owner, result.operationId());
@@ -296,7 +326,8 @@ public final class AttemptMediaWork implements AttemptStageWork {
         }
         Observation observation;
         try {
-            observation = providers.poll(operationId);
+            observation = nanoImages != null && attempts.isUsdImage(owner, operationId)
+                    ? nanoImages.poll(owner, operationId) : providers.poll(operationId);
         } catch (RuntimeException e) {
             observation = null;
         }
@@ -392,7 +423,7 @@ public final class AttemptMediaWork implements AttemptStageWork {
     }
 
     private BigDecimal shotCost(int seconds) {
-        return prices.image().add(prices.clipPerSecond().multiply(BigDecimal.valueOf(seconds)))
+        return (nanoImages == null ? prices.image() : prices.image().max(nanoImages.maximumKrw())).add(prices.clipPerSecond().multiply(BigDecimal.valueOf(seconds)))
                 .add(prices.review().multiply(BigDecimal.TWO));
     }
 

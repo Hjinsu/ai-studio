@@ -579,6 +579,29 @@ public class EffectAttemptService {
                 files.item(attempt.id()), attempt.logicalTarget() + "@" + attempt.inputGeneration() + "." + attempt.retryNo());
     }
 
+    public boolean isUsdImage(StepOwner owner, long operationId) {
+        return transactions.execute(() -> {
+            requireStep(owner);
+            var attempt = requireAttempt(owner, operationId);
+            return attempt.logicalTarget().startsWith("image:")
+                    && "USD".equals(costs.operation(operationId).originalCurrency());
+        });
+    }
+
+    public record ImageJob(String providerRequestId, String inputSha256) {}
+
+    /** An accepted image job owned by the current step, for a read-only supplier recovery. */
+    public ImageJob imageJob(StepOwner owner, long operationId) {
+        return transactions.execute(() -> {
+            requireStep(owner);
+            var attempt = requireAttempt(owner, operationId);
+            if (!attempt.dispatched() || !attempt.logicalTarget().startsWith("image:")) {
+                throw new IllegalArgumentException("Operation is not a dispatched image");
+            }
+            return new ImageJob(attempt.providerRequestId(), attempt.inputSha256());
+        });
+    }
+
     /** An effect of the step that is not settled and applied yet. */
     public record Open(long operationId, String target, boolean dispatched, boolean settled) {}
 
