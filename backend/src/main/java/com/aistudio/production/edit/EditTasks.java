@@ -93,7 +93,7 @@ public class EditTasks {
                 JOIN production_request r ON r.id = t.production_request_id
                 JOIN production_step s ON s.production_request_id = r.id AND s.stage = 'RENDER'
                 WHERE t.state = 'ISSUED' AND g.state = 'ACTIVE' AND r.cancel_requested_at IS NULL
-                  AND r.status = 'RUNNING' AND r.lease_owner IS NULL
+                  AND r.status = 'RUNNING' AND (r.lease_until IS NULL OR r.lease_until <= UTC_TIMESTAMP(6))
                   AND s.status = 'RETRY_WAIT' AND s.last_error_code = ?
                   AND NOT EXISTS (SELECT 1 FROM worker_run w WHERE w.production_request_id = r.id
                                   AND w.state IN ('STARTING', 'RUNNING'))
@@ -179,7 +179,7 @@ public class EditTasks {
         if (jdbc.update("""
                 UPDATE production_step s JOIN production_request r ON r.id = s.production_request_id
                 SET s.last_error_code = NULL, s.retry_at = NULL, s.attempts = GREATEST(s.attempts - 1, 0)
-                WHERE r.id = ? AND r.status = 'RUNNING' AND r.cancel_requested_at IS NULL AND r.lease_owner IS NULL
+                WHERE r.id = ? AND r.status = 'RUNNING' AND r.cancel_requested_at IS NULL AND (r.lease_until IS NULL OR r.lease_until <= UTC_TIMESTAMP(6))
                   AND s.stage = 'RENDER' AND s.status = 'RETRY_WAIT' AND s.last_error_code = ?
                 """, requestId, code) != 1) {
             throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "RENDER is not waiting for the edit.");

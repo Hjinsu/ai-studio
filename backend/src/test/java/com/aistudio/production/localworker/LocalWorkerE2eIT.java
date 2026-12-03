@@ -349,6 +349,18 @@ class LocalWorkerE2eIT {
         assumeTrue(FFMPEG != null, "real FFmpeg media environment not configured");
         // RENDER waits for Claude's edit plan from the local Worker, then renders it
         Instant end = Instant.now().plus(Duration.ofMinutes(4));
+        synchronized (hub) {
+            while (!"RETRY_WAIT".equals(stepStatus(id, "RENDER")) && "RUNNING".equals(requestStatus(id))
+                    && Instant.now().isBefore(end)) {
+                if (!executor.runOnce("local-worker-e2e-media")) {
+                    Thread.sleep(300);
+                }
+            }
+            assertThat(stepStatus(id, "RENDER")).as(describe(id)).isEqualTo("RETRY_WAIT");
+            // Simulate a backend that stopped after issuing the edit and left an expired media lease.
+            jdbc.update("UPDATE production_request SET lease_owner = 'stale-render', "
+                    + "lease_until = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id = ?", id);
+        }
         while ("RUNNING".equals(requestStatus(id)) && Instant.now().isBefore(end)) {
             if (!executor.runOnce("local-worker-e2e-media")) {
                 Thread.sleep(300);

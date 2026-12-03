@@ -85,7 +85,7 @@ interface LocalWorkerMapper {
             SELECT EXISTS(SELECT 1 FROM production_request r
                 JOIN production_step s ON s.production_request_id = r.id AND s.stage = 'RENDER'
                 WHERE r.id = #{requestId} AND r.status = 'RUNNING' AND r.cancel_requested_at IS NULL
-                  AND r.lease_owner IS NULL AND s.status = 'RETRY_WAIT'
+                  AND (r.lease_until IS NULL OR r.lease_until <= UTC_TIMESTAMP(6)) AND s.status = 'RETRY_WAIT'
                   AND s.last_error_code = 'MEDIA_EDIT_PLAN_PENDING')
             """)
     boolean editWaiting(long requestId);
