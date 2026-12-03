@@ -1,0 +1,137 @@
+package com.aistudio.production.edit;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * The server's rules for a returned {@link EditPlan} (V2-05C design 7-5 invariants). A plan with any violation is
+ * rejected as a whole; nothing in it is applied. Times are not validated here because they are not Claude's: see
+ * {@link EditTimeline}.
+ */
+public final class EditPlanValidator {
+    /** Upper bounds so a plan cannot pile up sound (design 8-1 "음량 보호"). */
+    public static final int MAX_SOUNDS = 64;
+    public static final int MAX_FADE_MS = 2_000;
+    public static final int MAX_REASON = 300;
+
+    private EditPlanValidator() {}
+
+    public static List<String> validate(EditInput input, long requestId, int editRevision, EditPlan plan) {
+        List<String> errors = new ArrayList<>();
+        if (!EditPlan.SCHEMA.equals(plan.schema())) {
+            errors.add("schema");
+        }
+        if (plan.requestId() != requestId || plan.editRevision() != editRevision) {
+            errors.add("identity");
+        }
+        if (!input.inputSha256().equals(plan.inputSha256())) {
+            errors.add("inputSha256"); // any changed input makes the plan stale
+        }
+        Map<String, EditInput.Shot> shots = input.shots().stream()
+                .collect(Collectors.toMap(EditInput.Shot::id, Function.identity()));
+        Set<String> planned = new HashSet<>();
+        for (EditPlan.ShotEdit edit : plan.shots() == null ? List.<EditPlan.ShotEdit>of() : plan.shots()) {
+            EditInput.Shot shot = shots.get(edit.shotId());
+            if (shot == null || !planned.add(edit.shotId())) {
+                errors.add("shot " + edit.shotId());
+                continue;
+            }
+            if (edit.useStartFrame() < 0 || edit.useStartFrame() + shot.need() > shot.clipFrames()) {
+                errors.add("shot " + edit.shotId() + " use exceeds its clip"); // no slow motion, freeze or padding
+            }
+            if (edit.color() == null || edit.framing() == null || edit.transitionOut() == null) {
+                errors.add("shot " + edit.shotId() + " preset");
+            }
+            if (shot.transitionOut() == 0 && edit.transitionOut() != EditPlan.TransitionShape.CUT) {
+                errors.add("shot " + edit.shotId() + " transition"); // no transition can be added: its length is frozen
+            }
+            reason(errors, "shot " + edit.shotId(), edit.reason());
+        }
+        if (!planned.equals(shots.keySet())) {
+            errors.add("shots"); // every frozen shot, in the frozen order and borders, and nothing else
+        }
+        Map<String, EditInput.Sound> sounds = input.sounds().stream()
+                .collect(Collectors.toMap(EditInput.Sound::id, Function.identity()));
+        Map<String, EditInput.Event> events = input.events().stream()
+                .collect(Collectors.toMap(EditInput.Event::id, Function.identity()));
+        List<EditPlan.SoundEdit> edits = plan.sounds() == null ? List.of() : plan.sounds();
+        if (edits.size() > MAX_SOUNDS) {
+            errors.add("sounds");
+        }
+        Map<String, Set<EditPlan.Kind>> layers = new HashMap<>();
+        for (EditPlan.SoundEdit edit : edits) {
+            EditInput.Sound sound = sounds.get(edit.soundId());
+            String name = "sound " + edit.soundId();
+            if (sound == null || edit.kind() != sound.kind()) {
+                errors.add(name + " is not an offered candidate of that kind");
+                continue;
+            }
+            if ((edit.eventId() == null) == (edit.anchor() == null)) {
+                errors.add(name + " needs one event or one edit point");
+            } else if (edit.eventId() != null) {
+                EditInput.Event event = events.get(edit.eventId());
+                if (event == null) {
+                    errors.add(name + " event");
+                } else if (!layers.computeIfAbsent(edit.eventId(), id -> new HashSet<>()).add(edit.kind())) {
+                    errors.add(name + " repeats a layer of its event");
+                }
+                if ((edit.kind() == EditPlan.Kind.FOLEY || edit.kind() == EditPlan.Kind.SFX)
+                        && sound.impactSample() == null) {
+                    errors.add(name + " has no measured hit for an action");
+                }
+            } else {
+                EditInput.Shot shot = shots.get(edit.anchor().shotId());
+                if (shot == null || edit.anchor().frame() < 0
+                        || edit.anchor().frame() >= shot.endFrame() - shot.startFrame()) {
+                    errors.add(name + " edit point");
+                }
+                if (edit.kind() == EditPlan.Kind.FOLEY) {
+                    errors.add(name + " Foley belongs to an action"); // never on a place without an action
+                }
+            }
+            if (edit.offsetSamples() < 0 || edit.lengthSamples() < 1
+                    || edit.offsetSamples() + edit.lengthSamples() > sound.lengthSamples()) {
+                errors.add(name + " range");
+            }
+            if (!(edit.gainDb() >= sound.minGainDb() && edit.gainDb() <= sound.maxGainDb())) {
+                errors.add(name + " gain");
+            }
+            if (edit.fadeMs() < 0 || edit.fadeMs() > MAX_FADE_MS) {
+                errors.add(name + " fade");
+            }
+            if (edit.loop() && edit.kind() != EditPlan.Kind.BGM && edit.kind() != EditPlan.Kind.AMBIENCE) {
+                errors.add(name + " loop");
+            }
+            reason(errors, name, edit.reason());
+        }
+        int frames = (int) (input.totalSamples() / EditInput.SAMPLES_PER_FRAME);
+        if (plan.mix() == null || plan.mix().ducking() == null) {
+            errors.add("mix");
+        } else {
+            for (var range : concat(plan.mix().bgm(), plan.mix().silence())) {
+                if (range.startFrame() < 0 || range.endFrame() <= range.startFrame() || range.endFrame() > frames) {
+                    errors.add("mix range");
+                }
+            }
+        }
+        return List.copyOf(errors);
+    }
+
+    private static List<EditPlan.Range> concat(List<EditPlan.Range> a, List<EditPlan.Range> b) {
+        List<EditPlan.Range> all = new ArrayList<>(a == null ? List.of() : a);
+        all.addAll(b == null ? List.of() : b);
+        return all;
+    }
+
+    private static void reason(List<String> errors, String name, String reason) {
+        if (reason == null || reason.isBlank() || reason.length() > MAX_REASON) {
+            errors.add(name + " reason");
+        }
+    }
+}
