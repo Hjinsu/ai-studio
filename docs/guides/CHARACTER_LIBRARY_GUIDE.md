@@ -5,27 +5,49 @@
 ## 0. 구현된 등록 방법 (v2-media-3)
 
 - 설정은 `ai-studio.production.media.character-reference-root` 하나다. 이 폴더의 `references.json`만 읽는다(아래 §4의 `characters.json`은 읽지 않는다). 설정이 없으면 어떤 샷에도 캐릭터를 쓸 수 없다.
-- **신규 요청의 기본은 NOVA 1.1**([nova-1.1-references.json](nova-1.1-references.json))이다. 앱은 `references.json`에 적힌 것만 신규 요청에 고정하므로 이 파일을 `references.json`으로 복사하면 1.1이 기본이 된다.
+- **신규 요청의 기본은 NOVA 1.1**([nova-1.1-references.json](nova-1.1-references.json))이다. 앱은 `references.json`에 적힌 것만 신규 요청에 고정하므로 1.1 manifest를 `references.json`으로 설치한 PC에서만 1.1이 기본이 된다.
   - 폴더: `<character-reference-root>/nova/1.1/`
   - 파일 6개: `reference.jpg`(MULTI_VIEW), `front.png`, `front_three_quarter.png`, `side.png`, `back_three_quarter.png`, `back.png`
-  - 사용자 원본(이 PC): `%USERPROFILE%\AI-Studio-Assets\characters
-ova.1`. 바이트 그대로 복사하고 다시 저장·편집하지 않는다.
 - NOVA 1.0([nova-1.0-references.json](nova-1.0-references.json))은 이전 버전 기록으로 남긴다. 1.0으로 만든 요청은 `nova/1.0/`의 파일을 계속 쓰므로 그 파일을 지우지 않는다. 1.1 파일의 해시는 1.0과 달라야 정상이다.
-- **다른 PC 등록**: 원본 6개를 옮긴 뒤 저장소 루트에서 실행한다(PowerShell). 해시가 다르거나 파일이 없으면 아무것도 바꾸지 않고 멈춘다.
+- **원본·등록 위치**(PC마다 같은 구조, 저장소 밖):
+
+  | 구분 | 경로(환경변수) | 회사 PC 예 | 집 PC 예 |
+  |---|---|---|---|
+  | 사용자 원본(무수정 보관) | `%USERPROFILE%\AI-Studio-Assets\characters\nova\<버전>` | `C:\Users\PC-94\AI-Studio-Assets\characters\nova\1.0` | `C:\Users\rlead\AI-Studio-Assets\characters\nova\1.1` |
+  | 등록본(`character-reference-root`) | `%USERPROFILE%\AI-Studio-UI-Test\characters` | `C:\Users\PC-94\AI-Studio-UI-Test\characters` | `C:\Users\rlead\AI-Studio-UI-Test\characters` |
+
+  - 원본은 바이트 그대로 복사하고 다시 저장·편집·이름 변경하지 않는다. 원본과 등록본은 Git에 넣지 않는다.
+  - 원본 파일 이름은 manifest와 다를 수 있다. 1.0 원본은 `front_three-quarter.png`, `back_three-quarter.png`(하이픈)이고 manifest는 밑줄이다. 그래서 등록은 이름이 아니라 **manifest의 SHA-256으로** 원본을 찾는다.
+- **등록(1.0·1.1 공통)**: 저장소 루트에서 실행한다(PowerShell). `$version`만 바꾼다.
+  - 원본 폴더에 manifest의 해시와 같은 파일이 하나라도 없으면 아무것도 복사하지 않고 멈춘다.
+  - 등록본에 같은 이름의 파일이 이미 있으면 해시가 같을 때만 건너뛰고, 다르면 멈춘다(기존 버전 덮어쓰기 금지).
+  - `references.json`은 **1.1일 때만** 설치한다. 1.0만 등록하면 기존 요청의 재현용으로만 쓰이고 신규 요청 기본은 바뀌지 않는다.
 
   ```powershell
-  $source = '<원본 6개 폴더>'; $root = '<character-reference-root>'
-  $manifest = 'docs/guides/nova-1.1-references.json'
+  $version = '1.1'   # 또는 '1.0'
+  $source  = Join-Path $env:USERPROFILE "AI-Studio-Assets\characters\nova\$version"
+  $root    = Join-Path $env:USERPROFILE 'AI-Studio-UI-Test\characters'
+  $manifest = "docs/guides/nova-$version-references.json"
   $refs = (Get-Content $manifest -Raw | ConvertFrom-Json).references
+  $byHash = @{}
+  Get-ChildItem -LiteralPath $source -File | ForEach-Object {
+      $byHash[(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower()] = $_.FullName }
   foreach ($r in $refs) {
-      $f = Join-Path $source (Split-Path $r.file -Leaf)
-      if (-not (Test-Path -LiteralPath $f)) { throw "Missing: $f" }
-      if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne $r.sha256) { throw "Different file: $f" }
+      if (-not $byHash.ContainsKey($r.sha256)) { throw "Missing or different: $($r.file)" }
+      $dest = Join-Path $root $r.file
+      if ((Test-Path -LiteralPath $dest) -and (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLower() -ne $r.sha256) {
+          throw "Registered file differs, not overwriting: $dest" }
   }
-  New-Item -ItemType Directory -Force "$root/nova/1.1" | Out-Null
-  foreach ($r in $refs) { Copy-Item -LiteralPath (Join-Path $source (Split-Path $r.file -Leaf)) -Destination (Join-Path $root $r.file) }
-  Copy-Item $manifest "$root/references.json"
+  New-Item -ItemType Directory -Force (Join-Path $root "nova\$version") | Out-Null
+  foreach ($r in $refs) {
+      $dest = Join-Path $root $r.file
+      if (-not (Test-Path -LiteralPath $dest)) { Copy-Item -LiteralPath $byHash[$r.sha256] -Destination $dest } }
+  foreach ($r in $refs) {   # 등록본 재확인
+      if ((Get-FileHash -LiteralPath (Join-Path $root $r.file) -Algorithm SHA256).Hash.ToLower() -ne $r.sha256) { throw "Copy differs: $($r.file)" } }
+  if ($version -eq '1.1') { Copy-Item $manifest (Join-Path $root 'references.json') }
   ```
+
+  - 등록 현황(2026-12-03): 집 PC는 1.1(기본), 회사 PC는 1.0만 등록되어 있다(`references.json` 없음). 회사 PC에서 NOVA로 신규 제작하려면 1.1 원본을 옮긴 뒤 `$version = '1.1'`로 실행한다.
 
 - 요청을 만들 때 모든 파일의 SHA-256을 확인하고 경로·해시·버전·방향을 요청에 고정한다. 파일이 없거나 다르면 요청을 거부한다(`PREREQUISITE_NOT_MET`, 파일명은 앱 로그).
 - Worker의 SCENES 지시문에 고정된 참조 목록이 들어간다. 샷은 구도에 맞는 방향을 고르고, 같은 파일이 이미지와 영상 단계에 모두 전달된다.
