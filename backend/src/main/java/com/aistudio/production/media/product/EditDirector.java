@@ -120,7 +120,7 @@ final class EditDirector {
     private static EditInput.Sound sound(AudioLibrary.Sound sound, Long impact) {
         int[] range = gains(sound.category());
         return new EditInput.Sound(sound.id(), sound.sha256(), EditPlan.Kind.valueOf(sound.category().name()), impact,
-                (long) sound.durationMs() * MixGraphs.RATE / 1000, range[0], range[1]);
+                (long) sound.durationMs() * MixGraphs.RATE / 1000, range[0], range[1], sound.loopable());
     }
 
     /** The validation view of a request: what the server checks a plan against. */
@@ -172,7 +172,7 @@ final class EditDirector {
         for (var p : placed.placements()) {
             Category category = Category.valueOf(sounds.get(p.soundId()).kind().name());
             out.add(new MixGraphs.Layer(category, p.startSample(), p.lengthSamples(), p.gainDb(), p.offsetSamples(),
-                    p.fadeMs()));
+                    p.fadeMs(), p.loopSamples(), p.loopPhase()));
         }
         return out;
     }

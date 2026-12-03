@@ -145,6 +145,12 @@ class EditTimelineTest {
         assertThat(EditPlanValidator.validate(input, 1, 1, plan(List.of(use("A", 11)), List.of())))
                 .contains("shot A use exceeds its clip");
         assertThat(EditPlanValidator.validate(input, 1, 1, plan(List.of(), List.of()))).contains("shots");
+        assertThat(EditPlanValidator.validate(input, 1, 1,
+                plan(List.of(use("A", Integer.MAX_VALUE)), List.of())))
+                .contains("shot A use exceeds its clip");
+        assertThat(EditPlanValidator.validate(input, 1, 1,
+                plan(List.of(use("A", 0)), List.of(sound("e", Long.MAX_VALUE, 2)))))
+                .contains("sound snd range");
         var unknown = new SoundEdit(Kind.FOLEY, "elsewhere", "e", null, 0, 100, -10, 0, false, "thud");
         assertThat(EditPlanValidator.validate(input, 1, 1, plan(List.of(use("A", 0)), List.of(unknown))))
                 .anyMatch(error -> error.contains("not an offered candidate"));
@@ -160,6 +166,24 @@ class EditTimelineTest {
         var addedTransition = new ShotEdit("A", 0, ColorPreset.NONE, Framing.FULL, TransitionShape.FADE, "fade out");
         assertThat(EditPlanValidator.validate(input, 1, 1, plan(List.of(addedTransition), List.of())))
                 .contains("shot A transition");
+    }
+
+    @Test
+    void backgroundMusicUsesOnlyTheDirectorsWindowsAndRepeatsTheSelectedFragment() {
+        var shot = new Shot("A", 0, 100, 0, 0, 100);
+        var sound = new Sound("bed", HASH, Kind.BGM, null, 96_000, -30, 0, true);
+        var input = input(List.of(shot), List.of(), 160_000, sound);
+        var bed = new SoundEdit(Kind.BGM, "bed", null, new EditPlan.Anchor("A", 0), 1600, 9600,
+                -24, 0, true, "repeat the selected bed");
+        var mix = new EditPlan.Mix(List.of(new EditPlan.Range(1, 3), new EditPlan.Range(7, 20)),
+                EditPlan.Ducking.STRONG, List.of());
+        var plan = new EditPlan(EditPlan.SCHEMA, 1, 1, HASH, List.of(use("A", 0)), List.of(bed), mix);
+        var placed = EditTimeline.place(input, plan).placements();
+        assertThat(placed).extracting(EditTimeline.Placement::startSample).containsExactly(1600L, 11200L);
+        assertThat(placed).extracting(EditTimeline.Placement::lengthSamples).containsExactly(3200L, 20800L);
+        assertThat(placed).extracting(EditTimeline.Placement::offsetSamples).containsOnly(1600L);
+        assertThat(placed).extracting(EditTimeline.Placement::loopSamples).containsOnly(9600L);
+        assertThat(placed).extracting(EditTimeline.Placement::loopPhase).containsOnly(1600L);
     }
 
     // ------------------------------------------------------------------ helpers

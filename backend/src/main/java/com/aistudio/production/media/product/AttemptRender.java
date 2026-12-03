@@ -343,13 +343,14 @@ public class AttemptRender {
             List<RealComposer.PlacedSound> sounds = new ArrayList<>();
             for (int i = 0; i < layers.size(); i++) {
                 var p = placed.placements().get(i);
-                sounds.add(new RealComposer.PlacedSound(p.soundId(), layers.get(i), p.loop()));
+                sounds.add(new RealComposer.PlacedSound(p.soundId(), layers.get(i)));
             }
             if (!sounds.isEmpty() && library == null) {
                 return blocked("MEDIA_AUDIO_UNAVAILABLE");
             }
             var output = composer.composeEdited(exact, EditDirector.shots(request.shots(), editPlan),
-                    narration(context, plan), sounds, EditDirector.silences(editPlan), library, plan.frames());
+                    narration(context, plan), sounds, EditDirector.silences(editPlan), library, plan.frames(),
+                    editPlan.mix().ducking());
             var lineage = new LinkedHashMap<String, Object>(base);
             lineage.put("mix", output.report());
             lineage.put("cueSheetSha256", "");

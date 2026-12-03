@@ -93,7 +93,10 @@ public class EditTasks {
                 JOIN production_request r ON r.id = t.production_request_id
                 JOIN production_step s ON s.production_request_id = r.id AND s.stage = 'RENDER'
                 WHERE t.state = 'ISSUED' AND g.state = 'ACTIVE' AND r.cancel_requested_at IS NULL
-                  AND r.status = 'RUNNING' AND s.status = 'RETRY_WAIT' AND s.last_error_code = ?
+                  AND r.status = 'RUNNING' AND r.lease_owner IS NULL
+                  AND s.status = 'RETRY_WAIT' AND s.last_error_code = ?
+                  AND NOT EXISTS (SELECT 1 FROM worker_run w WHERE w.production_request_id = r.id
+                                  AND w.state IN ('STARTING', 'RUNNING'))
                 ORDER BY t.id LIMIT 20
                 """, Long.class, PENDING);
     }
@@ -110,8 +113,11 @@ public class EditTasks {
             Task task = read(taskId);
             jdbc.queryForObject("SELECT id FROM production_request WHERE id = ? FOR UPDATE", Long.class,
                     task.requestId());
+            var grants = jdbc.queryForList("""
+                    SELECT state FROM request_automation_grant WHERE production_request_id = ? FOR UPDATE
+                    """, String.class, task.requestId());
             Task latest = current(task.requestId());
-            if (latest == null || latest.id() != taskId || !"ISSUED".equals(latest.state())) {
+            if (!grants.equals(List.of("ACTIVE")) || latest == null || latest.id() != taskId || !"ISSUED".equals(latest.state())) {
                 return false;
             }
             if (jdbc.update("""
@@ -150,22 +156,16 @@ public class EditTasks {
     }
 
     /** After a rejected plan: the same input again as the next revision, for the next Claude run. */
-    public Task reissue(long rejectedTaskId) {
-        return transactions.execute(() -> {
-            Task rejected = read(rejectedTaskId);
-            jdbc.queryForObject("SELECT id FROM production_request WHERE id = ? FOR UPDATE", Long.class,
-                    rejected.requestId());
-            Task latest = current(rejected.requestId());
-            if (latest == null || latest.id() != rejectedTaskId || !"REJECTED".equals(latest.state())) {
-                return latest;
-            }
-            jdbc.update("""
-                    INSERT INTO production_edit_task(production_request_id, edit_revision, input_json, input_sha256, state)
-                    SELECT production_request_id, edit_revision + 1, input_json, input_sha256, 'ISSUED'
-                    FROM production_edit_task WHERE id = ?
-                    """, rejectedTaskId);
-            return current(rejected.requestId());
-        });
+    public void reissueLocked(long requestId, long rejectedTaskId) {
+        Task latest = current(requestId);
+        if (latest == null || latest.id() != rejectedTaskId || !"REJECTED".equals(latest.state())) {
+            return;
+        }
+        jdbc.update("""
+                INSERT INTO production_edit_task(production_request_id, edit_revision, input_json, input_sha256, state)
+                SELECT production_request_id, edit_revision + 1, input_json, input_sha256, 'ISSUED'
+                FROM production_edit_task WHERE id = ?
+                """, rejectedTaskId);
     }
 
     public void reject(long taskId, String reason) {

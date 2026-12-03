@@ -23,6 +23,9 @@ public final class EditPlanValidator {
     private EditPlanValidator() {}
 
     public static List<String> validate(EditInput input, long requestId, int editRevision, EditPlan plan) {
+        if (plan == null || plan.shots() == null || plan.sounds() == null) {
+            return List.of("plan, shots and sounds are required");
+        }
         List<String> errors = new ArrayList<>();
         if (!EditPlan.SCHEMA.equals(plan.schema())) {
             errors.add("schema");
@@ -36,13 +39,17 @@ public final class EditPlanValidator {
         Map<String, EditInput.Shot> shots = input.shots().stream()
                 .collect(Collectors.toMap(EditInput.Shot::id, Function.identity()));
         Set<String> planned = new HashSet<>();
-        for (EditPlan.ShotEdit edit : plan.shots() == null ? List.<EditPlan.ShotEdit>of() : plan.shots()) {
+        for (EditPlan.ShotEdit edit : plan.shots()) {
+            if (edit == null) {
+                errors.add("null shot");
+                continue;
+            }
             EditInput.Shot shot = shots.get(edit.shotId());
             if (shot == null || !planned.add(edit.shotId())) {
                 errors.add("shot " + edit.shotId());
                 continue;
             }
-            if (edit.useStartFrame() < 0 || edit.useStartFrame() + shot.need() > shot.clipFrames()) {
+            if (edit.useStartFrame() < 0 || (long) edit.useStartFrame() + shot.need() > shot.clipFrames()) {
                 errors.add("shot " + edit.shotId() + " use exceeds its clip"); // no slow motion, freeze or padding
             }
             if (edit.color() == null || edit.framing() == null || edit.transitionOut() == null) {
@@ -60,12 +67,16 @@ public final class EditPlanValidator {
                 .collect(Collectors.toMap(EditInput.Sound::id, Function.identity()));
         Map<String, EditInput.Event> events = input.events().stream()
                 .collect(Collectors.toMap(EditInput.Event::id, Function.identity()));
-        List<EditPlan.SoundEdit> edits = plan.sounds() == null ? List.of() : plan.sounds();
+        List<EditPlan.SoundEdit> edits = plan.sounds();
         if (edits.size() > MAX_SOUNDS) {
             errors.add("sounds");
         }
         Map<String, Set<EditPlan.Kind>> layers = new HashMap<>();
         for (EditPlan.SoundEdit edit : edits) {
+            if (edit == null) {
+                errors.add("null sound");
+                continue;
+            }
             EditInput.Sound sound = sounds.get(edit.soundId());
             String name = "sound " + edit.soundId();
             if (sound == null || edit.kind() != sound.kind()) {
@@ -100,7 +111,8 @@ public final class EditPlanValidator {
                 }
             }
             if (edit.offsetSamples() < 0 || edit.lengthSamples() < 1
-                    || edit.offsetSamples() + edit.lengthSamples() > sound.lengthSamples()) {
+                    || edit.offsetSamples() > sound.lengthSamples()
+                    || edit.lengthSamples() > sound.lengthSamples() - edit.offsetSamples()) {
                 errors.add(name + " range");
             }
             if (edit.gainDb() < sound.minGainDb() || edit.gainDb() > sound.maxGainDb()) {
@@ -109,17 +121,30 @@ public final class EditPlanValidator {
             if (edit.fadeMs() < 0 || edit.fadeMs() > MAX_FADE_MS) {
                 errors.add(name + " fade");
             }
-            if (edit.loop() && edit.kind() != EditPlan.Kind.BGM && edit.kind() != EditPlan.Kind.AMBIENCE) {
+            if (edit.loop() && (!sound.loopable() || (edit.kind() != EditPlan.Kind.BGM && edit.kind() != EditPlan.Kind.AMBIENCE))) {
                 errors.add(name + " loop");
             }
             reason(errors, name, edit.reason());
         }
-        int frames = (int) (input.totalSamples() / EditInput.SAMPLES_PER_FRAME);
-        if (plan.mix() == null || plan.mix().ducking() == null) {
+        long frames = input.totalSamples() / EditInput.SAMPLES_PER_FRAME;
+        if (plan.mix() == null || plan.mix().ducking() == null || plan.mix().bgm() == null) {
             errors.add("mix");
         } else {
+            long beds = edits.stream().filter(edit -> edit != null && edit.kind() == EditPlan.Kind.BGM).count();
+            if (edits.size() - beds + beds * plan.mix().bgm().size() > MAX_SOUNDS) {
+                errors.add("mix expands beyond the layer limit");
+            }
+            int priorEnd = 0;
+            for (var range : plan.mix().bgm()) {
+                if (range != null && range.startFrame() < priorEnd) {
+                    errors.add("bgm ranges overlap or are out of order");
+                }
+                if (range != null) {
+                    priorEnd = range.endFrame();
+                }
+            }
             for (var range : concat(plan.mix().bgm(), plan.mix().silence())) {
-                if (range.startFrame() < 0 || range.endFrame() <= range.startFrame() || range.endFrame() > frames) {
+                if (range == null || range.startFrame() < 0 || range.endFrame() <= range.startFrame() || range.endFrame() > frames) {
                     errors.add("mix range");
                 }
             }

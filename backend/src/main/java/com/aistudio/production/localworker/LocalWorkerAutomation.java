@@ -95,6 +95,10 @@ public class LocalWorkerAutomation {
             if (mapper.resume(requestId) != 1) {
                 throw new ApiException(ErrorCode.RESOURCE_CONFLICT, "The automation changed; reload it.");
             }
+            var edit = edits.current(requestId);
+            if (edit != null && "REJECTED".equals(edit.state())) {
+                edits.reissueLocked(requestId, edit.id());
+            }
             audit.record(AuditService.Actor.admin(actor), "LOCAL_WORKER_RESUME", "PRODUCTION_REQUEST", requestId,
                     Map.of("reason", grant.reason(), "version", version, "allowedRuns", allowed,
                             "confirmedEnded", confirmEnded));
@@ -139,7 +143,13 @@ public class LocalWorkerAutomation {
         if (hub.getIfAvailable() == null) {
             return "LOCAL_WORKER_OFF";
         }
-        if (hub.getObject().busy(requestId)) {
+        boolean running = Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM worker_run WHERE production_request_id = ?
+                    AND state IN ('AUTHORIZED', 'STARTING', 'RUNNING'))
+                OR EXISTS(SELECT 1 FROM production_request WHERE id = ?
+                    AND lease_owner IS NOT NULL AND lease_until > UTC_TIMESTAMP(6))
+                """, Boolean.class, requestId, requestId));
+        if (running) {
             return "WORKER_BUSY";
         }
         return null;

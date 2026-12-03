@@ -24,7 +24,11 @@ final class MixGraphs {
      * starts inside the file (V2-05C edit plans); {@code fadeMs} below 0 keeps the default fades.
      */
     record Layer(Category category, long startSample, long lengthSamples, double gainDb, long offsetSamples,
-            int fadeMs) {
+            int fadeMs, long loopSamples, long loopPhase) {
+        Layer(Category category, long startSample, long lengthSamples, double gainDb, long offsetSamples, int fadeMs) {
+            this(category, startSample, lengthSamples, gainDb, offsetSamples, fadeMs, 0, 0);
+        }
+
         Layer(Category category, long startSample, long lengthSamples, double gainDb) {
             this(category, startSample, lengthSamples, gainDb, 0, -1);
         }
@@ -39,6 +43,10 @@ final class MixGraphs {
     private MixGraphs() {}
 
     static String mix(long totalSamples, List<Layer> layers, List<Silence> silences) {
+        return mix(totalSamples, layers, silences, false);
+    }
+
+    static String mix(long totalSamples, List<Layer> layers, List<Silence> silences, boolean strongDucking) {
         if (totalSamples < RATE || totalSamples > 181L * RATE) { // each pipeline's own QC bounds the delivered length
             throw MediaFailure.blocked("MEDIA_MIX_INVALID", "Mix length is out of range");
         }
@@ -60,7 +68,13 @@ final class MixGraphs {
                 throw MediaFailure.blocked("MEDIA_MIX_INVALID", "Cue offset is negative");
             }
             g.append("[").append(i + 1).append(":a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,");
-            if (layer.offsetSamples() > 0) {
+            if (layer.loopSamples() > 0) {
+                g.append("atrim=start_sample=").append(layer.offsetSamples()).append(":end_sample=")
+                        .append(layer.offsetSamples() + layer.loopSamples()).append(",asetpts=PTS-STARTPTS")
+                        .append(",aloop=loop=-1:size=").append(layer.loopSamples())
+                        .append(",atrim=start_sample=").append(layer.loopPhase()).append(":end_sample=")
+                        .append(layer.loopPhase() + length).append(",asetpts=PTS-STARTPTS");
+            } else if (layer.offsetSamples() > 0) {
                 g.append("atrim=start_sample=").append(layer.offsetSamples()).append(":end_sample=")
                         .append(layer.offsetSamples() + length).append(",asetpts=PTS-STARTPTS");
             } else {
@@ -96,7 +110,9 @@ final class MixGraphs {
             if (!gate.isEmpty()) {
                 g.append(",volume=eval=frame:volume='").append(gate).append("'");
             }
-            g.append("[beds];\n[beds][key]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350:makeup=1[ducked];\n");
+            g.append("[beds];\n[beds][key]sidechaincompress=threshold=")
+                    .append(strongDucking ? "0.02:ratio=10" : "0.03:ratio=6")
+                    .append(":attack=15:release=350:makeup=1[ducked];\n");
             mix.add("ducked");
         }
         mix.addAll(fxLabels);

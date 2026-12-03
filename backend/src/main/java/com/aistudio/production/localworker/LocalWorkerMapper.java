@@ -42,9 +42,12 @@ interface LocalWorkerMapper {
             SELECT r.id FROM request_automation_grant g JOIN production_request r ON r.id = g.production_request_id
             WHERE g.state = 'ACTIVE' AND r.status IN ('QUEUED', 'RUNNING') AND r.cancel_requested_at IS NULL
               AND (r.lease_until IS NULL OR r.lease_until <= UTC_TIMESTAMP(6))
+              AND r.id > #{after}
+              AND NOT EXISTS (SELECT 1 FROM worker_run w WHERE w.production_request_id = r.id
+                              AND w.state IN ('STARTING', 'RUNNING'))
             ORDER BY r.id LIMIT 20
             """)
-    List<Long> candidates();
+    List<Long> candidates(long after);
 
     @Update("""
             UPDATE request_automation_grant g JOIN production_request r ON r.id = g.production_request_id
@@ -67,6 +70,9 @@ interface LocalWorkerMapper {
             """)
     int resume(long requestId);
 
+    @Select("SELECT id FROM production_request WHERE id = #{requestId} FOR UPDATE")
+    Long lockRequest(long requestId);
+
     /** The lease of a claimed exchange is still this holder's and the request was not cancelled. */
     @Select("""
             SELECT COUNT(*) FROM production_request WHERE id = #{requestId} AND lease_owner = #{owner}
@@ -74,6 +80,15 @@ interface LocalWorkerMapper {
               AND status IN ('QUEUED', 'RUNNING')
             """)
     int leaseHeld(long requestId, String owner, long epoch);
+
+    @Select("""
+            SELECT EXISTS(SELECT 1 FROM production_request r
+                JOIN production_step s ON s.production_request_id = r.id AND s.stage = 'RENDER'
+                WHERE r.id = #{requestId} AND r.status = 'RUNNING' AND r.cancel_requested_at IS NULL
+                  AND r.lease_owner IS NULL AND s.status = 'RETRY_WAIT'
+                  AND s.last_error_code = 'MEDIA_EDIT_PLAN_PENDING')
+            """)
+    boolean editWaiting(long requestId);
 
     @Insert("""
             INSERT INTO worker_task(production_request_id, task, failure_limit)
@@ -154,7 +169,7 @@ interface LocalWorkerMapper {
     int unconfirm(long requestId);
 
     @Select("""
-            SELECT state FROM worker_run WHERE exchange_kind = #{kind} AND job_id = #{jobId}
+            SELECT CASE WHEN state = 'EXITED' AND exit_class = 'OK' THEN 'EXITED_OK' ELSE state END FROM worker_run WHERE exchange_kind = #{kind} AND job_id = #{jobId}
               AND exchange_attempt = #{attempt} AND lease_epoch = #{epoch} AND role = #{role}
             """)
     String runState(String kind, long jobId, int attempt, long epoch, String role);

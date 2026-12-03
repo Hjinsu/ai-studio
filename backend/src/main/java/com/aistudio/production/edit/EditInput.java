@@ -46,5 +46,10 @@ public record EditInput(String inputSha256, List<Shot> shots, List<Event> events
      * (then the sound is not used for a precisely placed hit).
      */
     public record Sound(String id, String sha256, EditPlan.Kind kind, Long impactSample, long lengthSamples,
-            int minGainDb, int maxGainDb) {}
+            int minGainDb, int maxGainDb, boolean loopable) {
+        public Sound(String id, String sha256, EditPlan.Kind kind, Long impactSample, long lengthSamples,
+                int minGainDb, int maxGainDb) {
+            this(id, sha256, kind, impactSample, lengthSamples, minGainDb, maxGainDb, false);
+        }
+    }
 }

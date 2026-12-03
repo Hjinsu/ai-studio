@@ -3,7 +3,6 @@ package com.aistudio.localworker;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -78,7 +77,29 @@ public final class CliRunner {
     }
 
     Result plain(List<String> command, byte[] input, BooleanSupplier cancelled) throws InterruptedException {
-        ProcessBuilder builder = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD);
+        java.nio.file.Path work = null;
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        try {
+            work = java.nio.file.Files.createTempDirectory("ai-studio-cli-");
+            var stdin = java.nio.file.Files.write(work.resolve("stdin"), input);
+            if (cancelled.getAsBoolean()) {
+                return new Result(Exit.CANCELLED, null, -1);
+            }
+            if (System.nanoTime() >= deadline) {
+                return new Result(Exit.TIMEOUT, null, -1);
+            }
+            return runPlain(command, stdin, deadline, cancelled);
+        } catch (IOException e) {
+            return new Result(Exit.START_FAILED, null, -1);
+        } finally {
+            delete(work);
+        }
+    }
+
+    private Result runPlain(List<String> command, java.nio.file.Path stdin, long deadline, BooleanSupplier cancelled)
+            throws InterruptedException {
+        ProcessBuilder builder = new ProcessBuilder(command).redirectInput(stdin.toFile())
+                .redirectError(ProcessBuilder.Redirect.DISCARD);
         Map<String, String> environment = builder.environment();
         Map<String, String> parent = System.getenv();
         environment.clear();
@@ -95,23 +116,20 @@ public final class CliRunner {
         }
         long pid = process.pid();
         CompletableFuture<byte[]> output = CompletableFuture.supplyAsync(() -> readBounded(process.getInputStream()));
-        try (OutputStream stdin = process.getOutputStream()) {
-            stdin.write(input);
-        } catch (IOException ignored) {
-            // the child ended early; its exit status decides
-        }
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
-        while (!process.waitFor(200, TimeUnit.MILLISECONDS)) {
-            if (cancelled.getAsBoolean()) {
-                kill(process);
-                return new Result(Exit.CANCELLED, null, pid);
+        try {
+            while (!output.isDone() || process.isAlive()) {
+                if (cancelled.getAsBoolean()) {
+                    return new Result(kill(process) ? Exit.CANCELLED : Exit.UNCONFIRMED, null, pid);
+                }
+                if (System.nanoTime() >= deadline) {
+                    return new Result(kill(process) ? Exit.TIMEOUT : Exit.UNCONFIRMED, null, pid);
+                }
+                Thread.sleep(25);
             }
-            if (System.nanoTime() > deadline) {
-                kill(process);
-                return new Result(Exit.TIMEOUT, null, pid);
-            }
+        } catch (InterruptedException e) {
+            kill(process);
+            throw e;
         }
-        kill(process); // no grandchild outlives its job
         byte[] bytes = output.join();
         if (bytes == null) {
             return new Result(Exit.OUTPUT_LIMIT, null, pid);
@@ -138,13 +156,15 @@ public final class CliRunner {
         return out.toByteArray();
     }
 
-    static void kill(Process process) {
-        process.descendants().forEach(ProcessHandle::destroyForcibly);
+    private static boolean kill(Process process) {
+        var descendants = process.descendants().toList();
+        descendants.forEach(ProcessHandle::destroyForcibly);
         process.destroyForcibly();
         try {
-            process.waitFor(10, TimeUnit.SECONDS);
+            return process.waitFor(10, TimeUnit.SECONDS) && descendants.stream().noneMatch(ProcessHandle::isAlive);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return false;
         }
     }
 }

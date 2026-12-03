@@ -79,6 +79,8 @@ public class LocalWorkerHub {
     private final WorkerPorts.Files files;
     private final UserWorkerFlow flow;
     private final UserWorkerFlow.Selection selection;
+    private final com.aistudio.shared.db.LockRetryingTransactions transactions;
+    private final com.aistudio.shared.db.BudgetControlLock control;
     private final EditTasks edits;
     private final Path exchange;
     private final JsonMapper strict;
@@ -90,7 +92,8 @@ public class LocalWorkerHub {
 
     LocalWorkerHub(LocalWorkerMapper mapper, WorkerPorts.Sessions sessions, WorkerPorts.Files files,
             UserWorkerFlow flow, UserWorkerFlow.Selection selection, EditTasks edits, Path exchange, JsonMapper json,
-            Duration quiet, Clock clock) {
+            Duration quiet, Clock clock, com.aistudio.shared.db.LockRetryingTransactions transactions,
+            com.aistudio.shared.db.BudgetControlLock control) {
         this.mapper = mapper;
         this.sessions = sessions;
         this.files = files;
@@ -104,6 +107,8 @@ public class LocalWorkerHub {
                 .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES).build();
         this.quiet = quiet;
         this.clock = clock;
+        this.transactions = transactions;
+        this.control = control;
     }
 
     /**
@@ -113,8 +118,11 @@ public class LocalWorkerHub {
     synchronized void recoverOnStart() {
         mapper.cancelAuthorized();
         for (long request : mapper.unconfirmedRequests()) {
-            mapper.unconfirm(request);
-            mapper.pause(request, "WORKER_UNCONFIRMED");
+            transactions.run(() -> {
+                lockRequest(request);
+                mapper.unconfirm(request);
+                mapper.pause(request, "WORKER_UNCONFIRMED");
+            });
             log.warn("Local Worker run of request {} could not be confirmed ended; the request waits for a person",
                     request);
         }
@@ -138,18 +146,22 @@ public class LocalWorkerHub {
                 return task;
             }
         }
-        for (long requestId : mapper.candidates()) {
-            for (int step = 0; step < 4; step++) { // SELECT runs here and the next stage may follow
-                Map<String, Object> task;
-                try {
-                    task = open(requestId, instance);
-                } catch (Repeat again) {
-                    continue;
+        long after = 0;
+        for (var page = mapper.candidates(after); !page.isEmpty(); page = mapper.candidates(after)) {
+            after = page.getLast();
+            for (long requestId : page) {
+                for (int step = 0; step < 4; step++) { // SELECT runs here and the next stage may follow
+                    Map<String, Object> task;
+                    try {
+                        task = open(requestId, instance);
+                    } catch (Repeat again) {
+                        continue;
+                    }
+                    if (task != null) {
+                        return task;
+                    }
+                    break;
                 }
-                if (task != null) {
-                    return task;
-                }
-                break;
             }
         }
         return null;
@@ -168,7 +180,8 @@ public class LocalWorkerHub {
             mapper.pause(task.requestId(), "WORKER_FAILED");
             return null;
         }
-        String name = task.id() + "-" + task.revision() + ".json";
+        int epoch = mapper.claims(EDIT, task.id(), task.revision());
+        String name = task.id() + "-" + task.revision() + "-" + epoch + ".json";
         byte[] request = task.inputJson().getBytes(StandardCharsets.UTF_8);
         try {
             publish(exchange.resolve(EDIT_REQUESTS).resolve(name), request);
@@ -176,7 +189,6 @@ public class LocalWorkerHub {
             log.warn("Edit request of request {} could not be published: {}", task.requestId(), e.getMessage());
             return null;
         }
-        int epoch = mapper.claims(EDIT, task.id(), task.revision()); // a revision taken back is claimed again
         mapper.authorize(task.requestId(), row.id(), EDIT, task.id(), task.revision(), epoch, "CLAUDE", instance);
         Instant now = clock.instant();
         String token = HexFormat.of().formatHex(bytes(24));
@@ -209,7 +221,6 @@ public class LocalWorkerHub {
         try {
             if (session.stage() == ProductionStage.SELECT) {
                 if (!selection.select(session.owner())) {
-                    mapper.pause(requestId, "WORKER_SELECT_INCOMPLETE");
                     return null;
                 }
                 throw new Repeat();
@@ -272,13 +283,16 @@ public class LocalWorkerHub {
     /** The server's permission for a role to start, re-checked right before the child is created. */
     synchronized boolean begin(String instance, String token, String role) {
         Claimed c = owned(instance, token);
-        if (c == null || !c.roles().contains(role) || !runnable(c)) {
+        if (c == null || !c.roles().contains(role)) {
             return false;
         }
-        if ("CODEX".equals(role) && !"EXITED".equals(state(c, "CLAUDE"))) {
-            return false;
-        }
-        return move(c, role, "AUTHORIZED", "STARTING", null) == 1;
+        return transactions.execute(() -> {
+            lockRequest(c.requestId());
+            if (!runnable(c) || ("CODEX".equals(role) && !"EXITED_OK".equals(state(c, "CLAUDE")))) {
+                return false;
+            }
+            return move(c, role, "AUTHORIZED", "STARTING", null) == 1;
+        });
     }
 
     synchronized void ended(String instance, String token, String role, String exit) {
@@ -288,10 +302,7 @@ public class LocalWorkerHub {
         }
         if ("UNCONFIRMED".equals(exit)) {
             // the Worker could not prove the child ended: never run again on its own (design 4-4)
-            move(c, role, "STARTING", "UNCONFIRMED", null);
-            mark(c, "AUTHORIZED", "CANCELLED");
-            mapper.pause(c.requestId(), "WORKER_UNCONFIRMED");
-            release(c);
+            expire(c);
             return;
         }
         String exitClass = switch (exit) {
@@ -299,9 +310,16 @@ public class LocalWorkerHub {
             case "CANCELLED" -> "FAILED";
             default -> throw new IllegalArgumentException("exit");
         };
-        move(c, role, "STARTING", "EXITED", exitClass);
-        if (!"OK".equals(exitClass)) {
-            fail(c, Failure.FAILED);
+        boolean finishedWithFailure = transactions.execute(() -> {
+            lockRequest(c.requestId());
+            if (move(c, role, "STARTING", "EXITED", exitClass) != 1 || "OK".equals(exitClass)) {
+                return false;
+            }
+            countFailure(c);
+            return true;
+        });
+        if (finishedWithFailure) {
+            release(c);
         }
     }
 
@@ -312,8 +330,7 @@ public class LocalWorkerHub {
             return "UNKNOWN";
         }
         for (String role : c.roles()) {
-            if (!"EXITED".equals(state(c, role))) {
-                fail(c, Failure.RESULT_INVALID);
+            if (!"EXITED_OK".equals(state(c, role))) {
                 return "RESULT_INVALID";
             }
         }
@@ -374,12 +391,15 @@ public class LocalWorkerHub {
     }
 
     private String rejectEdit(Claimed c, EditTasks.Task task, String reason) {
-        mark(c, "EXITED", "REJECTED");
-        edits.reject(task.id(), reason);
+        transactions.run(() -> {
+            lockRequest(c.requestId());
+            edits.reject(task.id(), reason);
+            if (!countFailure(c)) {
+                edits.reissueLocked(c.requestId(), task.id());
+            }
+        });
+        release(c);
         log.warn("Edit plan revision {} of request {} rejected: {}", task.revision(), task.requestId(), reason);
-        if (!fail(c, Failure.REJECTED)) {
-            edits.reissue(task.id()); // within the frozen limit: Claude gets the same input again
-        }
         return "REJECTED";
     }
 
@@ -389,14 +409,21 @@ public class LocalWorkerHub {
         if (c == null) {
             return true;
         }
+        if (!runnable(c)) {
+            return true;
+        }
         claimed.put(token, c.renew(clock.instant()));
-        return !runnable(c);
+        return false;
     }
 
     /** The Worker could not use the request file or produce envelopes; nothing ran or nothing usable came back. */
     synchronized void defer(String instance, String token, String reason) {
         Claimed c = owned(instance, token);
         if (c == null) {
+            return;
+        }
+        if (c.roles().stream().anyMatch(role -> "STARTING".equals(state(c, role)))) {
+            expire(c);
             return;
         }
         switch (reason) {
@@ -424,7 +451,7 @@ public class LocalWorkerHub {
     synchronized void expireQuiet() {
         Instant limit = clock.instant().minus(quiet);
         for (Claimed c : List.copyOf(claimed.values())) {
-            if (c.renewed().isBefore(limit)) {
+            if (!c.renewed().isAfter(limit)) {
                 expire(c);
             }
         }
@@ -440,14 +467,18 @@ public class LocalWorkerHub {
     }
 
     private void expire(Claimed c) {
-        mark(c, "AUTHORIZED", "CANCELLED");
-        boolean started = false;
-        for (String role : c.roles()) {
-            started |= move(c, role, "STARTING", "UNCONFIRMED", null) > 0;
-        }
-        if (started) {
-            mapper.pause(c.requestId(), "WORKER_UNCONFIRMED");
-        }
+        boolean started = transactions.execute(() -> {
+            lockRequest(c.requestId());
+            mark(c, "AUTHORIZED", "CANCELLED");
+            boolean uncertain = false;
+            for (String role : c.roles()) {
+                uncertain |= move(c, role, "STARTING", "UNCONFIRMED", null) > 0;
+            }
+            if (uncertain) {
+                mapper.pause(c.requestId(), "WORKER_UNCONFIRMED");
+            }
+            return uncertain;
+        });
         release(c);
         log.warn("Local Worker exchange of request {} {} expired{}", c.requestId(), c.task(),
                 started ? "; a run was not confirmed ended" : "");
@@ -455,7 +486,14 @@ public class LocalWorkerHub {
 
     private Claimed owned(String instance, String token) {
         Claimed c = claimed.get(token);
-        return c == null || !c.instance().equals(instance) ? null : c;
+        if (c == null || !c.instance().equals(instance)) {
+            return null;
+        }
+        if (!c.renewed().plus(quiet).isAfter(clock.instant())) {
+            expire(c);
+            return null;
+        }
+        return c;
     }
 
     private boolean runnable(Claimed c) {
@@ -465,7 +503,8 @@ public class LocalWorkerHub {
         }
         if (EDIT.equals(c.kind())) {
             var current = edits.current(c.requestId());
-            return current != null && current.id() == c.jobId() && "ISSUED".equals(current.state());
+            return current != null && current.id() == c.jobId() && "ISSUED".equals(current.state())
+                    && mapper.editWaiting(c.requestId());
         }
         var owner = c.prepared().session().owner();
         return mapper.leaseHeld(owner.requestId(), owner.leaseOwner(), owner.leaseEpoch()) == 1;
@@ -476,6 +515,22 @@ public class LocalWorkerHub {
      * person. @return true when the request was paused
      */
     private boolean fail(Claimed c, Failure failure) {
+        boolean paused = transactions.execute(() -> {
+            lockRequest(c.requestId());
+            return countFailure(c);
+        });
+        release(c);
+        log.warn("Local Worker exchange of request {} {} failed: {}", c.requestId(), c.task(), failure);
+        return paused;
+    }
+
+    private void lockRequest(long requestId) {
+        control.shared();
+        mapper.lockRequest(requestId);
+        mapper.lock(requestId);
+    }
+
+    private boolean countFailure(Claimed c) {
         mark(c, "AUTHORIZED", "CANCELLED");
         mark(c, "EXITED", "REJECTED");
         boolean paused = false;
@@ -484,8 +539,6 @@ public class LocalWorkerHub {
                 && task.failureNo() + 1 > task.failureLimit() + task.approvedRetries()) {
             paused = mapper.pause(c.requestId(), "WORKER_FAILED") == 1;
         }
-        release(c);
-        log.warn("Local Worker exchange of request {} {} failed: {}", c.requestId(), c.task(), failure);
         return paused;
     }
 

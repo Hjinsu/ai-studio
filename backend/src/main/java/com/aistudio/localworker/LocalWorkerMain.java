@@ -187,11 +187,11 @@ public final class LocalWorkerMain {
      * file itself, validates it and applies it.
      */
     private boolean edit(JsonNode task, String token, String name) throws IOException, InterruptedException {
-        if (!name.matches("[0-9]+-[0-9]+\\.json")) {
+        if (!name.matches("[0-9]+-[0-9]+-[0-9]+\\.json")) {
             client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_NAME"));
             return true;
         }
-        int revision = Integer.parseInt(name.substring(name.indexOf('-') + 1, name.length() - 5));
+        int revision = Integer.parseInt(name.split("-")[1]);
         byte[] requestBytes;
         try {
             requestBytes = read(exchange.resolve("editRequest").resolve(name));

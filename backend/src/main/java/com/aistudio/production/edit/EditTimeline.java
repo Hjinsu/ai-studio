@@ -26,7 +26,7 @@ public final class EditTimeline {
 
     /** Where a sound plays: from {@code startSample} on the final audio, file samples {@code [offset, offset+length)}. */
     public record Placement(String soundId, String eventId, long startSample, long offsetSamples, long lengthSamples,
-            int gainDb, int fadeMs, boolean loop) {}
+            int gainDb, int fadeMs, long loopSamples, long loopPhase) {}
 
     public enum Skip { REMOVED_ACTION, WEAK_SIDE, TIME_UNKNOWN, NOT_CONFIRMED, IMPACT_OUTSIDE, IMPACT_CUT,
         NO_IMPACT_POSITION, IMPORTANT_NEEDS_PERSON }
@@ -42,7 +42,7 @@ public final class EditTimeline {
 
     /** Final-timeline frame of an event, or null when the edit does not show it on its own shot's side. */
     static Integer frame(EditInput.Shot shot, int useStart, int f) {
-        if (f < useStart || f >= useStart + shot.need()) {
+        if (f < useStart || f >= (long) useStart + shot.need()) {
             return null;
         }
         return shot.startFrame() - shot.lead() + (f - useStart);
@@ -63,11 +63,19 @@ public final class EditTimeline {
             EditInput.Sound sound = sounds.get(edit.soundId());
             if (edit.eventId() == null) {
                 var shot = shots.get(edit.anchor().shotId());
-                long e = (long) (shot.startFrame() + edit.anchor().frame()) * EditInput.SAMPLES_PER_FRAME;
-                long len = Math.min(edit.lengthSamples(), input.totalSamples() - e);
-                if (len > 0) {
-                    placed.add(new Placement(edit.soundId(), null, e, edit.offsetSamples(), len, edit.gainDb(),
-                            edit.fadeMs(), edit.loop()));
+                long e = ((long) shot.startFrame() + edit.anchor().frame()) * EditInput.SAMPLES_PER_FRAME;
+                long len = edit.loop() ? input.totalSamples() - e
+                        : Math.min(edit.lengthSamples(), input.totalSamples() - e);
+                if (edit.kind() == EditPlan.Kind.BGM) {
+                    for (EditPlan.Range range : plan.mix().bgm()) {
+                        long start = Math.max(e, (long) range.startFrame() * EditInput.SAMPLES_PER_FRAME);
+                        long end = Math.min(e + len, (long) range.endFrame() * EditInput.SAMPLES_PER_FRAME);
+                        if (start < end) {
+                            placed.add(anchored(edit, start, end - start, start - e));
+                        }
+                    }
+                } else if (len > 0) {
+                    placed.add(anchored(edit, e, len, 0));
                 }
                 continue;
             }
@@ -104,14 +112,12 @@ public final class EditTimeline {
                         len += p;
                         p = 0;
                     }
-                    if (p + len > input.totalSamples()) {
-                        len = input.totalSamples() - p;
-                    }
+                    len = Math.min(len, input.totalSamples() - p);
                     if (h - a >= len) {
                         reason = Skip.IMPACT_CUT;
                     } else {
                         placed.add(new Placement(edit.soundId(), edit.eventId(), p, a, len, edit.gainDb(),
-                                edit.fadeMs(), edit.loop()));
+                                edit.fadeMs(), 0, 0));
                         continue;
                     }
                 }
@@ -122,5 +128,11 @@ public final class EditTimeline {
             skipped.add(new Skipped(edit.soundId(), edit.eventId(), reason));
         }
         return new Result(List.copyOf(placed), List.copyOf(skipped));
+    }
+
+    private static Placement anchored(EditPlan.SoundEdit edit, long start, long length, long elapsed) {
+        long loop = edit.loop() ? edit.lengthSamples() : 0;
+        return new Placement(edit.soundId(), null, start, edit.offsetSamples() + (loop == 0 ? elapsed : 0), length,
+                edit.gainDb(), edit.fadeMs(), loop, loop == 0 ? 0 : elapsed % loop);
     }
 }

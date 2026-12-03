@@ -134,6 +134,74 @@ class LocalWorkerFailureIT {
                 Integer.class, id)).isZero();
     }
 
+    @Test
+    void restartRollsBackTheUnconfirmedRunWhenTheGrantCannotBePaused() throws Exception {
+        long id = request();
+        Instant deadline = Instant.now().plus(Duration.ofMinutes(2));
+        while (!"PAUSED".equals(grantState(id)) || hub.busy(id)) {
+            assertThat(Instant.now()).as(runs(id)).isBefore(deadline);
+            Thread.sleep(200);
+        }
+        jdbc.update("UPDATE worker_run SET state = 'STARTING', exit_class = NULL WHERE production_request_id = ? "
+                + "AND role = 'CLAUDE'", id);
+        jdbc.update("UPDATE request_automation_grant SET state = 'ACTIVE', reason = NULL WHERE production_request_id = ?", id);
+        jdbc.execute("CREATE TRIGGER trg_test_worker_pause BEFORE UPDATE ON request_automation_grant FOR EACH ROW "
+                + "BEGIN IF NEW.reason = 'WORKER_UNCONFIRMED' THEN SIGNAL SQLSTATE '45000' "
+                + "SET MESSAGE_TEXT = 'test rollback at pause'; END IF; END");
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(hub::recoverOnStart)
+                    .isInstanceOf(org.springframework.dao.DataAccessException.class);
+            assertThat(runs(id)).contains("STARTING").doesNotContain("UNCONFIRMED");
+            assertThat(grantState(id)).isEqualTo("ACTIVE");
+        } finally {
+            jdbc.execute("DROP TRIGGER trg_test_worker_pause");
+        }
+        hub.recoverOnStart();
+        assertThat(runs(id)).contains("UNCONFIRMED");
+        assertThat(grantState(id)).isEqualTo("PAUSED");
+        assertThat(jdbc.queryForObject("SELECT failure_no FROM worker_task WHERE production_request_id = ? "
+                + "AND task = 'DISCOVER'", Integer.class, id)).isEqualTo(1);
+    }
+
+    @Test
+    void requestsWaitingForRetryDoNotHideAnEligibleRequestAfterTheFirstPage() throws Exception {
+        long eligible;
+        synchronized (hub) {
+            for (int i = 0; i < 21; i++) {
+                long waiting = request();
+                jdbc.update("UPDATE production_step SET status = 'RETRY_WAIT', "
+                        + "retry_at = UTC_TIMESTAMP(6) + INTERVAL 1 DAY "
+                        + "WHERE production_request_id = ? AND stage = 'DISCOVER'", waiting);
+            }
+            eligible = request();
+        }
+        Instant deadline = Instant.now().plus(Duration.ofMinutes(1));
+        while (!"PAUSED".equals(grantState(eligible))) {
+            assertThat(Instant.now()).as(runs(eligible)).isBefore(deadline);
+            Thread.sleep(200);
+        }
+        assertThat(runs(eligible)).contains("REJECTED");
+    }
+
+    @Test
+    void anExpiredLeaseDoesNotAuthorizeAChildOrAcceptItsResult() throws Exception {
+        synchronized (hub) {
+            long id = request();
+            String instance = java.util.UUID.randomUUID().toString();
+            var claim = hub.claim(instance);
+            assertThat(claim).containsEntry("requestId", id);
+            String token = (String) claim.get("token");
+            jdbc.update("UPDATE production_request SET lease_until = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND "
+                    + "WHERE id = ?", id);
+            assertThat(hub.begin(instance, token, "CLAUDE")).isFalse();
+            assertThat(hub.submitted(instance, token)).isEqualTo("RESULT_INVALID");
+            assertThat(runs(id)).doesNotContain("STARTING", "ADOPTED");
+            hub.forgetInstance(java.util.UUID.randomUUID().toString());
+            jdbc.update("UPDATE request_automation_grant SET state = 'PAUSED', reason = 'WORKER_FAILED' "
+                    + "WHERE production_request_id = ?", id);
+        }
+    }
+
     private static final String PATH = "/api/v1/production-requests/";
     private AdminPrincipal admin;
     @Autowired tools.jackson.databind.json.JsonMapper json;

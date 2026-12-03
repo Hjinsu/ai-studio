@@ -134,6 +134,10 @@ public class LocalWorkerServer implements AutoCloseable {
         }
         byte[] body = read(exchange.getRequestBody());
         String path = exchange.getRequestURI().getRawPath();
+        return dispatchSigned(path, body, headers);
+    }
+
+    private synchronized Object dispatchSigned(String path, byte[] body, com.sun.net.httpserver.Headers headers) {
         String name = path.substring(LocalWorkerProtocol.PREFIX.length());
         String caller = authenticate(headers.getFirst(LocalWorkerProtocol.INSTANCE),
                 headers.getFirst(LocalWorkerProtocol.SEQUENCE), headers.getFirst(LocalWorkerProtocol.TIME),

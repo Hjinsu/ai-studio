@@ -96,7 +96,7 @@ final class RealComposer {
     }
 
     /** A placed library sound of an edit plan. */
-    record PlacedSound(String soundId, MixGraphs.Layer layer, boolean loop) {}
+    record PlacedSound(String soundId, MixGraphs.Layer layer) {}
 
     /**
      * V2-05C: the same single video graph with Claude's validated choices (used part, look preset, transition shape) and
@@ -104,7 +104,8 @@ final class RealComposer {
      * are the V2-05B ones.
      */
     Output composeEdited(List<ExactShot> shots, List<EditDirector.EditedShot> edits, byte[] narrationPcm,
-            List<PlacedSound> sounds, List<MixGraphs.Silence> silences, AudioLibrary.Loaded library, int frames) {
+            List<PlacedSound> sounds, List<MixGraphs.Silence> silences, AudioLibrary.Loaded library, int frames,
+            com.aistudio.production.edit.EditPlan.Ducking ducking) {
         video(shots, edits, frames);
         long samples = frames * (long) (MixGraphs.RATE / Shots.FPS);
         tools.write(NARRATION, narrationPcm);
@@ -118,13 +119,11 @@ final class RealComposer {
             if (!tools.exists(alias)) {
                 tools.write(alias, library.read(sound));
             }
-            if (placed.loop()) {
-                args.addAll(List.of("-stream_loop", "-1"));
-            }
             args.addAll(List.of("-i", alias));
             layers.add(placed.layer());
         }
-        Map<String, Object> loudness = mixAndNormalize(args, layers, silences, samples);
+        Map<String, Object> loudness = mixAndNormalize(args, layers, silences, samples,
+                ducking == com.aistudio.production.edit.EditPlan.Ducking.STRONG);
         return mux(loudness, frames, AttemptRender.ms(frames), "edit-plan-1");
     }
 
@@ -300,12 +299,12 @@ final class RealComposer {
             args.addAll(List.of("-i", alias));
             layers.add(new MixGraphs.Layer(cue.category(), start, (long) length * MixGraphs.RATE / 1000, cue.gainDb()));
         }
-        return mixAndNormalize(args, layers, silences, samples);
+        return mixAndNormalize(args, layers, silences, samples, false);
     }
 
     private Map<String, Object> mixAndNormalize(List<String> args, List<MixGraphs.Layer> layers,
-            List<MixGraphs.Silence> silences, long samples) {
-        tools.write("mix.txt", MixGraphs.mix(samples, layers, silences).getBytes(StandardCharsets.UTF_8));
+            List<MixGraphs.Silence> silences, long samples, boolean strongDucking) {
+        tools.write("mix.txt", MixGraphs.mix(samples, layers, silences, strongDucking).getBytes(StandardCharsets.UTF_8));
         args.addAll(List.of("-/filter_complex", "mix.txt", "-map", "[aout]", "-c:a", "pcm_f32le", "-ar", "48000", MIX));
         tools.ffmpeg(Purpose.RENDER, args);
         JsonNode first = loudnorm(tools.ffmpeg(Purpose.LOUDNESS, List.of("-hide_banner", "-i", MIX, "-af",

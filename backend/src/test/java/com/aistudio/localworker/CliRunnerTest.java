@@ -50,6 +50,14 @@ class CliRunnerTest {
     }
 
     @Test
+    void aChildIgnoringLargeInputStillTimesOutInThePlainRunner() throws Exception {
+        var result = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(4),
+                () -> new CliRunner(500).plain(fake("hang"), new byte[128 * 1024], () -> false));
+        assertThat(result.exit()).isEqualTo(CliRunner.Exit.TIMEOUT);
+        assertThat(ProcessHandle.of(result.pid()).map(ProcessHandle::isAlive).orElse(false)).isFalse();
+    }
+
+    @Test
     void outputOverTheLimitIsNotUsed() throws Exception {
         var result = new CliRunner(60_000).run(fake("large"), new byte[0], () -> false);
         assertThat(result.exit()).isEqualTo(CliRunner.Exit.OUTPUT_LIMIT);
