@@ -99,7 +99,7 @@ class NanoBananaSceneImagesTest {
         when(rates.productionMaximumKrw(any(), any())).thenAnswer(call -> ((BigDecimal) call.getArgument(1))
                 .multiply(new BigDecimal("1500")).setScale(6, RoundingMode.CEILING));
         when(attempts.imageJob(any(), eq(OP))).thenReturn(new EffectAttemptService.ImageJob(JOB, "a".repeat(64)));
-        when(attempts.dispatchedPriceVersion(any(), eq(OP))).thenReturn("fal-2026-12");
+        when(attempts.dispatchPrice(any(), eq(OP))).thenReturn(dispatched("fal-2026-12"));
     }
 
     private NanoBananaSceneImages images() {
@@ -198,7 +198,7 @@ class NanoBananaSceneImagesTest {
         http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}")
                 .json(200, billed(67_000_000L)).json(200, result("image/png"))
                 .bytes(200, output);
-        var produced = (Observation.Produced) images().poll(OWNER, OP);
+        var produced = (Observation.Produced) poll();
         assertThat(produced.providerRequestId()).isEqualTo(JOB);
         assertThat(produced.amount()).isEqualByComparingTo("0.067");
         assertThat(produced.proof()).contains("fal Billing Events").contains("request=" + JOB).contains("nanoUSD=67000000");
@@ -223,7 +223,7 @@ class NanoBananaSceneImagesTest {
                         + "\",\"cost_estimate_nano_usd\":1}],\"has_more\":true}")) {
             http.calls.clear();
             http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}").json(200, billing);
-            assertThatThrownBy(() -> images().poll(OWNER, OP)).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> poll()).isInstanceOf(IllegalStateException.class);
             assertThat(http.calls).hasSize(3); // no result read, no download before the charge is known
         }
     }
@@ -231,13 +231,13 @@ class NanoBananaSceneImagesTest {
     @Test
     void pendingAndErrorResultsAreNeverAdopted() {
         http.json(200, "{\"status\":\"IN_PROGRESS\"}");
-        assertThat(images().poll(OWNER, OP)).isEqualTo(new Observation.Accepted(JOB, "FAL_PENDING"));
+        assertThat(poll()).isEqualTo(new Observation.Accepted(JOB, "FAL_PENDING"));
         http.json(200, "{\"status\":\"COMPLETED\",\"error\":\"boom\"}");
-        assertThat(images().poll(OWNER, OP)).isEqualTo(new Observation.Unknown(JOB, "FAL_RESULT_UNCONFIRMED"));
+        assertThat(poll()).isEqualTo(new Observation.Unknown(JOB, "FAL_RESULT_UNCONFIRMED"));
         assertThat(http.replies).isEmpty();
 
         when(attempts.imageJob(any(), eq(OP))).thenReturn(new EffectAttemptService.ImageJob(null, "a".repeat(64)));
-        assertThat(images().poll(OWNER, OP)).isEqualTo(new Observation.Unknown(null, "FAL_JOB_ID_UNKNOWN"));
+        assertThat(poll()).isEqualTo(new Observation.Unknown(null, "FAL_JOB_ID_UNKNOWN"));
     }
 
     /** RV-01: a billed job keeps its charge whatever its file is; an unusable file is an empty bundle, never Unknown. */
@@ -259,7 +259,7 @@ class NanoBananaSceneImagesTest {
             http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}")
                     .json(200, billed(67_000_000L));
             output.run();
-            var produced = (Observation.Produced) images().poll(OWNER, OP);
+            var produced = (Observation.Produced) poll();
             assertThat(produced.amount()).as(name).isEqualByComparingTo("0.067");
             assertThat(produced.proof()).as(name).contains("nanoUSD=67000000");
             assertThat(produced.payloads()).as(name).isEmpty();
@@ -281,7 +281,7 @@ class NanoBananaSceneImagesTest {
             http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}")
                     .json(200, billed(67_000_000L));
             output.run();
-            var produced = (Observation.Produced) images().poll(OWNER, OP);
+            var produced = (Observation.Produced) poll();
             assertThat(produced.amount()).isEqualByComparingTo("0.067");
             assertThat(produced.payloads()).isNull();
             first = first == null ? produced.proofSha256() : first;
@@ -296,15 +296,15 @@ class NanoBananaSceneImagesTest {
         approved = List.of(nano("fal-2027-01", "0.09", Instant.parse("2027-01-30T00:00:00Z")));
         http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}")
                 .json(200, billed(67_000_000L)).json(200, result("image/png")).bytes(200, png(768, 1376, 0xddeeff));
-        var produced = (Observation.Produced) images().poll(OWNER, OP);
+        var produced = (Observation.Produced) poll();
         assertThat(produced.amount()).isEqualByComparingTo("0.067"); // the billed amount, not either price
         assertThat(produced.payloads()).allSatisfy(payload -> assertThat(payload.lineageJson())
                 .contains("\"priceVersion\":\"fal-2026-12\"").doesNotContain("fal-2027-01"));
 
-        when(attempts.dispatchedPriceVersion(any(), eq(OP))).thenReturn(null); // never adopted without its price record
+        when(attempts.dispatchPrice(any(), eq(OP))).thenReturn(dispatched(null)); // never adopted without its price record
         http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}")
                 .json(200, billed(67_000_000L)).json(200, result("image/png")).bytes(200, png(768, 1376, 0xddeeff));
-        assertThat(((Observation.Produced) images().poll(OWNER, OP)).payloads()).isNull();
+        assertThat(((Observation.Produced) poll()).payloads()).isNull();
     }
 
     /** RV-02: the attempt input is what the image is; price renewal or quote expiry changes only a new send. */
@@ -327,6 +327,64 @@ class NanoBananaSceneImagesTest {
         assertThatThrownBy(() -> images().prepare(SHOT, REFERENCES)).isInstanceOf(ProviderBlocked.class)
                 .extracting(e -> ((ProviderBlocked) e).code()).isEqualTo("PROVIDER_PRICE_EXPIRED");
         assertThat(http.calls).isEmpty();
+    }
+
+    /** RV-01b: a committed charge is never asked for again; only the files of that job are read. */
+    @Test
+    void theFilesOfACommittedChargeAreReadWithoutBillingEvents() {
+        when(attempts.proved(any(), eq(OP))).thenReturn(stored(JOB));
+        http.json(200, result("image/png")).bytes(200, png(768, 1376, 0xddeeff));
+        var produced = (Observation.Produced) images().files(OWNER, OP);
+        assertThat(produced.amount()).isEqualByComparingTo("0.067");
+        assertThat(produced.proof()).isEqualTo(stored(JOB).proof());
+        assertThat(produced.proofSha256()).isEqualTo(stored(JOB).proofSha256());
+        assertThat(produced.payloads()).hasSize(2);
+        assertThat(http.calls).extracting(call -> call.uri().toString()).containsExactly(
+                "https://queue.fal.run/fal-ai/nano-banana-2/requests/" + JOB, "https://v3.fal.media/files/out.png");
+    }
+
+    /** RV-01b: a proof of another job, route or request is never used; nothing is read for it. */
+    @Test
+    void aProofThatIsNotTheAttemptsOwnIsNeverUsed() {
+        when(attempts.proved(any(), eq(OP))).thenReturn(null);
+        assertThat(images().files(OWNER, OP)).isNull();
+        when(attempts.proved(any(), eq(OP))).thenReturn(stored("req-other-job-0001"));
+        assertThat(images().files(OWNER, OP)).isNull();
+        var foreign = stored(JOB);
+        when(attempts.proved(any(), eq(OP))).thenReturn(new EffectAttemptService.Proved(JOB, foreign.amount(),
+                foreign.proofSha256(), "fal Billing Events; request=req-other-job-0001; nanoUSD=67000000"));
+        assertThat(images().files(OWNER, OP)).isNull();
+        when(attempts.proved(any(), eq(OP))).thenReturn(stored(JOB));
+        when(attempts.dispatchPrice(any(), eq(OP))).thenReturn(new EffectAttemptService.DispatchPrice("REAL",
+                "fal:fal-ai/flux/schnell", "fal-2026-12"));
+        assertThat(images().files(OWNER, OP)).isNull();
+        when(attempts.dispatchPrice(any(), eq(OP))).thenReturn(null);
+        assertThat(images().files(OWNER, OP)).isNull();
+        assertThat(http.calls).isEmpty();
+    }
+
+    /** The caller's order: the charge (no file read), its commit, then the files under the committed proof. */
+    private Observation poll() {
+        int before = http.calls.size();
+        var charged = images().charge(OWNER, OP);
+        if (!(charged instanceof Observation.Produced produced)) {
+            return charged;
+        }
+        assertThat(produced.payloads()).isNull();
+        assertThat(http.calls.subList(before, http.calls.size())).noneMatch(call -> call.uri().getHost().endsWith("fal.media")
+                || call.uri().toString().endsWith("/requests/" + JOB));
+        when(attempts.proved(any(), eq(OP))).thenReturn(new EffectAttemptService.Proved(produced.providerRequestId(),
+                produced.amount(), produced.proofSha256(), produced.proof()));
+        return images().files(OWNER, OP);
+    }
+
+    private static EffectAttemptService.Proved stored(String job) {
+        String proof = "fal Billing Events; request=" + job + "; nanoUSD=67000000; replySha256=" + "b".repeat(64);
+        return new EffectAttemptService.Proved(job, new BigDecimal("0.067000000"), "c".repeat(64), proof);
+    }
+
+    private static EffectAttemptService.DispatchPrice dispatched(String priceVersion) {
+        return new EffectAttemptService.DispatchPrice("REAL", "fal:" + ProviderInputs.NANO_BANANA_EDIT, priceVersion);
     }
 
     // ---------------------------------------------------------------- fixtures

@@ -115,12 +115,10 @@ public final class NanoBananaSceneImages {
     }
 
     /**
-     * The billing record proves the execution and its charge, so it is answered before any file is read: the
-     * proof fixes the recovery deadline once, and the files follow under the shared contract. A file that may still
-     * arrive gives no payloads (kept for later until the deadline); one that can never be used gives an empty bundle,
-     * which settles as executed but failed with the billed amount and goes to a person.
+     * Status and Billing Events only; no file is read here. A billed job answers with its proof and no payloads, which
+     * the caller commits (fixing the recovery deadline) before {@link #files} reads anything.
      */
-    Observation poll(StepOwner owner, long operationId) {
+    Observation charge(StepOwner owner, long operationId) {
         var job = attempts.imageJob(owner, operationId);
         String id = job.providerRequestId();
         if (id == null) {
@@ -139,18 +137,39 @@ public final class NanoBananaSceneImages {
         var charge = supplier.retrieveReferenceEdit(identity, null, true).proof(); // no billing record: thrown, Unknown
         String proof = charge.evidenceReference();
         return new Observation.Produced(id, "FAL_BILLED", charge.amount(),
-                PlanningJson.encode(Map.of("evidence", proof)).hash(), proof,
-                files(owner, operationId, job, sku, supplier.referenceOutput(identity)));
+                PlanningJson.encode(Map.of("evidence", proof)).hash(), proof, null);
+    }
+
+    /**
+     * The files of a job whose charge is already committed, answered with that stored proof: Billing Events is not asked
+     * again. Only the job the proof names, sent on this route by this attempt, is read.
+     *
+     * @return null when the attempt has no committed proof of its own (the billing record is then the only evidence)
+     */
+    Observation files(StepOwner owner, long operationId) {
+        var job = attempts.imageJob(owner, operationId);
+        var proved = attempts.proved(owner, operationId);
+        var sku = requiredSku();
+        var dispatch = attempts.dispatchPrice(owner, operationId);
+        String id = job.providerRequestId();
+        if (proved == null || id == null || !id.equals(proved.providerRequestId()) || dispatch == null
+                || !(sku.namespace() + ":" + sku.endpoint()).equals(dispatch.route())
+                || !proved.proof().contains("request=" + id + ";")) {
+            return null;
+        }
+        var output = suppliers.referenceImage(null, null)
+                .referenceOutput(new ProductionMediaSupplier.JobId(sku.namespace(), id));
+        return new Observation.Produced(id, "FAL_BILLED", proved.amount(), proved.proofSha256(), proved.proof(),
+                files(job, sku, dispatch.priceVersion(), output));
     }
 
     /** @return null while the file may still arrive, empty when it never can, else the bundle to store */
-    private List<Payload> files(StepOwner owner, long operationId, EffectAttemptService.ImageJob job,
-            com.aistudio.production.media.provider.ApprovedSku sku, FalQueueSupplier.ReferenceOutput output) {
+    private List<Payload> files(EffectAttemptService.ImageJob job, com.aistudio.production.media.provider.ApprovedSku sku,
+            String priceVersion, FalQueueSupplier.ReferenceOutput output) {
         return switch (output) {
             case FalQueueSupplier.ReferenceOutput.Unavailable unavailable -> null;
             case FalQueueSupplier.ReferenceOutput.Unusable unusable -> List.of();
             case FalQueueSupplier.ReferenceOutput.Delivered delivered -> {
-                String priceVersion = attempts.dispatchedPriceVersion(owner, operationId);
                 var rights = sku.rights();
                 if (priceVersion == null || rights == null) {
                     yield null; // configuration or dispatch record missing: never adopted without them, nor dropped

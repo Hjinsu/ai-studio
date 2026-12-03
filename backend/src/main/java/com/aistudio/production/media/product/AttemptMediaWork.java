@@ -349,10 +349,12 @@ public final class AttemptMediaWork implements AttemptStageWork {
                 return stored;
             }
         }
+        if (nanoImages != null && attempts.isUsdImage(owner, operationId)) {
+            return queryImage(owner, operationId, proved);
+        }
         Observation observation;
         try {
-            observation = nanoImages != null && attempts.isUsdImage(owner, operationId)
-                    ? nanoImages.poll(owner, operationId) : providers.poll(operationId);
+            observation = providers.poll(operationId);
         } catch (RuntimeException e) {
             observation = null;
         }
@@ -361,6 +363,48 @@ public final class AttemptMediaWork implements AttemptStageWork {
         }
         return attempts.observe(owner, operationId, observation == null ? new Observation.Unknown(null, "POLL_FAILED")
                 : observation);
+    }
+
+    /**
+     * A scene image: its charge is committed in its own transaction before any file is read, and a committed charge is
+     * never asked for again. Only the files of that job are read afterwards; the deadline fixed with it stays.
+     */
+    private Result queryImage(StepOwner owner, long operationId, boolean proved) {
+        if (proved) {
+            Observation files;
+            try {
+                files = nanoImages.files(owner, operationId);
+            } catch (RuntimeException e) {
+                return new Result(Status.RECOVERY_REQUIRED, operationId, null); // the proof stays; read again later
+            }
+            if (files != null) {
+                return attempts.observe(owner, operationId, files);
+            }
+            // a proof that is not this attempt's own: only Billing Events can establish the charge
+        }
+        Observation charge;
+        try {
+            charge = nanoImages.charge(owner, operationId);
+        } catch (RuntimeException e) {
+            charge = null;
+        }
+        if (proved && !(charge instanceof Observation.Produced)) {
+            return new Result(Status.RECOVERY_REQUIRED, operationId, null);
+        }
+        // committed here, in its own transaction, before any file is read
+        Result committed = attempts.observe(owner, operationId, charge == null
+                ? new Observation.Unknown(null, "POLL_FAILED") : charge);
+        if (committed.status() != Status.RECOVERY_REQUIRED || !attempts.produced(owner, operationId)) {
+            return committed;
+        }
+        Observation files;
+        try {
+            files = nanoImages.files(owner, operationId);
+        } catch (RuntimeException e) {
+            return new Result(Status.RECOVERY_REQUIRED, operationId, null);
+        }
+        return files == null ? new Result(Status.RECOVERY_REQUIRED, operationId, null)
+                : attempts.observe(owner, operationId, files);
     }
 
     /** @return the person's approval of exactly this subject; holds the step until there is one */

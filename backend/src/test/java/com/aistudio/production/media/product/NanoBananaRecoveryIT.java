@@ -302,6 +302,138 @@ class NanoBananaRecoveryIT {
         assertThat(recognized(id)).isEqualByComparingTo("200.5");
     }
 
+    // ---------------------------------------------------------------- RV-01a, RV-01b (IMPL6-FIX2)
+    /** RV-01a: when the first file GET arrives, the charge and its deadline are already committed (seen from another connection). */
+    @Test
+    void theChargeIsCommittedBeforeTheFirstFileRead() throws Exception {
+        long id = request("3000");
+        List<Map<String, Object>> seen = new ArrayList<>();
+        fal.onFileGet = () -> {
+            if (seen.isEmpty()) {
+                seen.add(item(id, "image:A")); // a separate pooled connection of the test, not the application's
+            }
+        };
+        run();
+        due(id);
+        run();
+        assertThat(seen).hasSize(1);
+        assertThat(seen.getFirst().get("proof")).isNotNull();
+        assertThat(seen.getFirst().get("deadline")).isNotNull();
+        assertThat(seen.getFirst().get("state")).isEqualTo("PROVEN");
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(item(id, "image:A").get("deadline")).isEqualTo(seen.getFirst().get("deadline"));
+        assertThat(fal.billingCalls).isEqualTo(1);
+        assertThat(recognized(id)).isEqualByComparingTo("640.5");
+    }
+
+    /** RV-01a: when the charge cannot be committed, no file is read; it is committed and read on a later run. */
+    @Test
+    void aChargeThatIsNotCommittedNeverReadsTheFile() throws Exception {
+        long id = request("3000");
+        run();
+        due(id);
+        jdbc.execute("CREATE OR REPLACE TRIGGER trg_test_no_proof BEFORE UPDATE ON production_media_item FOR EACH ROW "
+                + "FOLLOWS trg_pmi_update BEGIN IF OLD.execution_proof_sha256 IS NULL AND NEW.execution_proof_sha256 IS NOT "
+                + "NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test: proof refused'; END IF; END");
+        try {
+            run();
+        } finally {
+            jdbc.execute("DROP TRIGGER trg_test_no_proof");
+        }
+        assertThat(item(id, "image:A").get("proof")).isNull();
+        assertThat(fal.downloads).isZero();
+        assertThat(recognized(id)).isEqualByComparingTo("100");
+        due(id);
+        run();
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(fal.posts).hasSize(1);
+        assertThat(usdSettled(id)).isEqualTo(1);
+        assertThat(recognized(id)).isEqualByComparingTo("640.5");
+    }
+
+    /** RV-01a: a process stopped during the file read keeps the committed charge; the resumed run keeps its deadline. */
+    @Test
+    void aStopDuringTheFileReadKeepsTheCommittedChargeAndItsDeadline() throws Exception {
+        long id = request("3000");
+        fal.onFileGet = () -> {
+            throw new IllegalStateException("test: the process stops during the download");
+        };
+        run();
+        due(id);
+        run();
+        var proof = item(id, "image:A");
+        assertThat(proof.get("proof")).isNotNull();
+        assertThat(proof.get("state")).isEqualTo("PROVEN");
+        assertThat(recognized(id)).isEqualByComparingTo("100");
+        fal.onFileGet = null;
+        due(id);
+        run();
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(item(id, "image:A").get("deadline")).isEqualTo(proof.get("deadline"));
+        assertThat(item(id, "image:A").get("proof")).isEqualTo(proof.get("proof"));
+        assertThat(fal.billingCalls).isEqualTo(1);
+        assertThat(fal.posts).hasSize(1);
+        assertThat(usdSettled(id)).isEqualTo(1);
+        assertThat(recognized(id)).isEqualByComparingTo("640.5");
+    }
+
+    /** RV-01b: with the charge committed, the file is recovered while Billing Events answers 503; it is not asked again. */
+    @Test
+    void aCommittedChargeRecoversItsFileWhileBillingEventsIsDown() throws Exception {
+        long id = request("3000");
+        fal.fileStatus = 503;
+        run();
+        due(id);
+        run();
+        var proof = item(id, "image:A");
+        assertThat(proof.get("proof")).isNotNull();
+        assertThat(fal.billingCalls).isEqualTo(1);
+        fal.fileStatus = 200;
+        fal.billingStatus = 503;
+        due(id);
+        run();
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(fal.billingCalls).isEqualTo(1);
+        assertThat(fal.posts).hasSize(1);
+        assertThat(usdSettled(id)).isEqualTo(1);
+        assertThat(recognized(id)).isEqualByComparingTo("640.5"); // the committed 0.067 USD, once
+        assertThat(item(id, "image:A").get("deadline")).isEqualTo(proof.get("deadline"));
+        assertThat(suppliers.startFrames.get("A")).isEqualTo(stored(id, "image:A", "NORMALIZED_IMAGE"));
+        assertThat(lineage(id, "image:A", "SOURCE_IMAGE")).contains("\"priceVersion\":\"" + V1 + "\"");
+    }
+
+    /** RV-01b: once the fixed deadline has passed, a file that arrives late is never adopted. */
+    @Test
+    void aCommittedChargePastItsDeadlineNeverAdoptsALateFile() throws Exception {
+        long id = request("3000");
+        fal.fileStatus = 503;
+        run();
+        due(id);
+        jdbc.execute("CREATE OR REPLACE TRIGGER trg_test_deadline BEFORE UPDATE ON production_media_item FOR EACH ROW "
+                + "FOLLOWS trg_pmi_update BEGIN IF OLD.recovery_deadline_at IS NULL AND NEW.recovery_deadline_at IS NOT NULL "
+                + "THEN SET NEW.recovery_deadline_at = UTC_TIMESTAMP(6) + INTERVAL 2 SECOND; END IF; END");
+        try {
+            run();
+        } finally {
+            jdbc.execute("DROP TRIGGER trg_test_deadline");
+        }
+        assertThat(item(id, "image:A").get("state")).isEqualTo("PROVEN");
+        Thread.sleep(2_500);
+        int downloads = fal.downloads;
+        fal.fileStatus = 200;
+        fal.billingStatus = 503;
+        due(id);
+        run();
+        assertThat(code(id, "IMAGE")).isEqualTo("MEDIA_EXECUTED_FAILED");
+        assertThat(item(id, "image:A").get("state")).isEqualTo("FAILED");
+        assertThat(fal.downloads).isEqualTo(downloads);
+        assertThat(fal.billingCalls).isEqualTo(1);
+        assertThat(recognized(id)).isEqualByComparingTo("200.5");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_media_asset a JOIN production_media_item i ON "
+                + "i.id = a.item_id WHERE i.production_request_id = ? AND a.state = 'FINAL' AND i.target_key LIKE 'image:A%'",
+                Integer.class, id)).isZero();
+    }
+
     // ---------------------------------------------------------------- RV-02, RV-03
     /** A price renewal or an expired quote after adoption: the adopted image is reused, nothing is quoted or sent. */
     @Test
@@ -551,7 +683,11 @@ class NanoBananaRecoveryIT {
         volatile int downloads;
         volatile int fileStatus;
         volatile int resultStatus;
+        volatile int billingStatus;
+        volatile int billingCalls;
         volatile byte[] output;
+        /** Runs when a file GET arrives, before it is answered; may throw to stop the process there. */
+        volatile Runnable onFileGet;
 
         void reset() {
             posts.clear();
@@ -559,7 +695,10 @@ class NanoBananaRecoveryIT {
             downloads = 0;
             fileStatus = 200;
             resultStatus = 200;
+            billingStatus = 200;
+            billingCalls = 0;
             output = OUTPUT;
+            onFileGet = null;
         }
 
         @Override
@@ -579,6 +718,10 @@ class NanoBananaRecoveryIT {
                 return json(200, "{\"status\":\"COMPLETED\"}");
             }
             if (uri.startsWith("https://api.fal.ai/v1/models/billing-events?")) {
+                billingCalls++;
+                if (billingStatus != 200) {
+                    return json(billingStatus, "{\"detail\":\"unavailable\"}");
+                }
                 String job = uri.substring(uri.indexOf("request_id=") + "request_id=".length(), uri.indexOf("&limit="));
                 return json(200, "{\"billing_events\":[{\"request_id\":\"" + job + "\",\"endpoint_id\":\""
                         + ProviderInputs.NANO_BANANA_EDIT + "\",\"cost_estimate_nano_usd\":67000000}],\"has_more\":false}");
@@ -591,6 +734,9 @@ class NanoBananaRecoveryIT {
             }
             if (uri.startsWith("https://v3.fal.media/files/nano-job-")) {
                 downloads++;
+                if (onFileGet != null) {
+                    onFileGet.run();
+                }
                 return fileStatus != 200 ? new Reply(fileStatus, "text/plain", new byte[0])
                         : new Reply(200, "image/png", output);
             }

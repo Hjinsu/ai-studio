@@ -633,13 +633,42 @@ public class EffectAttemptService {
         });
     }
 
-    /** Price version frozen with the dispatch of the step's attempt; null when its send recorded none. */
-    public String dispatchedPriceVersion(StepOwner owner, long operationId) {
+    /** Mode, route and price version frozen with the dispatch of the step's attempt; null when its send recorded none. */
+    public DispatchPrice dispatchPrice(StepOwner owner, long operationId) {
         return transactions.execute(() -> {
             requireStep(owner);
             requireAttempt(owner, operationId);
             var binding = bindings.binding(operationId);
-            return binding == null ? null : binding.priceVersion();
+            return binding == null ? null : new DispatchPrice(binding.mode(), binding.route(), binding.priceVersion());
+        });
+    }
+
+    /** Provider evidence committed for an attempt before its files: what it proves is never asked for again. */
+    public record Proved(String providerRequestId, BigDecimal amount, String proofSha256, String proof) {}
+
+    /**
+     * The committed proof of the step's dispatched attempt; null when there is none, or when it does not belong to this
+     * attempt (another request, provider job or changed record), in which case only the provider's own record counts.
+     */
+    public Proved proved(StepOwner owner, long operationId) {
+        return transactions.execute(() -> {
+            requireStep(owner);
+            Attempt attempt = requireAttempt(owner, operationId);
+            if (!attempt.dispatched() || attempt.providerRequestId() == null || !files.proved(operationId)) {
+                return null;
+            }
+            AttemptFiles.Proof proof;
+            try {
+                proof = files.proof(attempt);
+            } catch (ApiException damaged) {
+                return null;
+            }
+            if (!costs.operation(operationId).requestHash().equals(proof.requestHash())
+                    || !attempt.providerRequestId().equals(proof.providerRequestId())) {
+                return null;
+            }
+            return new Proved(proof.providerRequestId(), new BigDecimal(proof.amount()), proof.proofSha256(),
+                    proof.proof());
         });
     }
 
