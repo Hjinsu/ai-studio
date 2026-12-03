@@ -38,7 +38,7 @@
 | V2-05B-UI-TEST | Claude Code | **IMPLEMENTED** · NOVA 확인은 IMPL-FIX2 | 브랜치 `feat/v2-05b-fake-core`(기준 `eb335d4` 이후). 캐릭터 참조 파일 연결, 제작 시작 화면, 채택·미채택 표시, 실제 앱 브라우저 시험(대역 그림). NOVA 원본 등록 뒤 외형 확인이 남았다(STATE.md) |
 | V2-05B-IMPL2 | Claude Code | **IMPLEMENTED · 독립 리뷰 전** | 브랜치 `feat/v2-05b-fake-core`. I-RV-01~04 수정, Worker 교환부터 fake MP4까지 E2E, 24시간 복구, 보류·재개 API와 화면, §25-5 롤백 도구. 실제 앱 기동·브라우저·이전 앱 회귀·CI는 미검증(STATE.md) |
 | V2-05B-FAKE-CORE | Claude Code | **IMPLEMENTED(부분) · 독립 리뷰 전** | 브랜치 `feat/v2-05b-fake-core`(기준 `c7a37af`). V19·V20, 시도 승인·실행 증거, 대본 승인, `shot-plan-1`, 제작 명세, 접수, TTS·IMAGE 실행기 연결. 남은 작업은 STATE.md |
-| V2-05-LEGACY-COST-SAFETY | 배정 · 새 파이프라인과 분리 | TODO | LEGACY-01 fal·LEGACY-02 Gemini TTS 비정상 응답의 실행 증거·최대액 정산(해당 공급자 유료 시험 전 필수), LEGACY-03 reconcile의 근거·권한 제한(실제 복구 연결 전). 근거: Codex `7d82c57`. 기존 원장 데이터 확인·변경은 별도 승인 |
+| V2-05-LEGACY-COST-SAFETY | Codex | **IN_PROGRESS** | fal 요청별 Billing Events 청구 증거 연결. 실제 읽기 키·원본 보존·독립 검증 및 통합 승인 잔여. Gemini 위험 수용과 UNKNOWN 유지. |
 | V2-05-PAID-READINESS | 사용자 승인 / Claude Code·Codex 준비 | PLANNED · 사용자 승인 대기 | 실제 유료 운영 사전 검증. 신규 유료 호출·발송 스위치·운영 DB 변경 없음. [사전 검증 계획](docs/v2/V2-05_PAID_OPERATION_READINESS_PLAN.md) |
 
 [품질·수익화 요구사항](docs/v2/05_CONTENT_QUALITY_AND_MONETIZATION.md)은 V2-02~08의 단계별 인수 기준에 적용한다. V2-01은 검수·재생성까지 동일 제작 요청 비용 경계를 제공한다. FFmpeg·FFprobe 준비는 V2-04에 포함한다.

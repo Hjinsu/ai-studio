@@ -30,7 +30,7 @@ public final class MediaSuppliers {
 
     public MediaSuppliers(List<ApprovedSku> approved, ProviderHttp http, Supplier<String> geminiKey,
             Supplier<String> falKey, JsonMapper json, Clock clock) {
-        this(approved, http, geminiKey, falKey, () -> null, json, clock);
+        this(approved, http, geminiKey, falKey, falKey, json, clock);
     }
 
     public MediaSuppliers(List<ApprovedSku> approved, ProviderHttp http, Supplier<String> geminiKey,
@@ -96,6 +96,7 @@ public final class MediaSuppliers {
             case FalQueueSupplier fal -> {
                 var quote = fal.quote();
                 fal.credential();
+                fal.billingCredential();
                 yield quote;
             }
             default -> throw new IllegalStateException();

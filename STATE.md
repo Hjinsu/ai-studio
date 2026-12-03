@@ -42,6 +42,19 @@
 - REAL CLI 어댑터·운영 PC 등록/시작/작업 승인, 누적 품질 교환, 운영 Vision은 잔여다. [IMPL4 인수인계](docs/reports/V2-05C_IMPL4_READINESS.md). 실제 구독 CLI·공급자 및 운영 DB 사용 없음.
 - LEGACY 변경과 검증은 별도 `feat/v2-05-legacy-cost-safety` 브랜치의 STATE/TASKS 참조. 독립 검증 및 사용자 승인 전 IN_PROGRESS.
 
+### V2-05-LEGACY-COST-SAFETY · IMPL5 · IN_PROGRESS (2026-12-03 KST)
+
+- 기준 `b35827cd1048ef4f16435c327d8075b32c4efe6e`. fal 큐의 성공 상태 이후 [Billing Events](https://fal.ai/docs/platform-apis/v1/models/billing-events)를 별도 `FAL_BILLING_KEY`로 조회한다. 키는 fal API 프로세스에만 공급한다. Worker로 전달하지 않는다.
+- 동일 요청 ID·endpoint·USD의 유일한 청구 행과 정수 nano-USD를 요구한다. 정확한 할인 후 금액과 응답 해시를 기존 proof에 기록한다. 누락·불일치·중복/페이지 잔여·권한 오류는 정산하지 않고 기존 복구 경로에 둔다. 견적·예약 최대액은 기존대로 동결한다. 판정은 fixture로 검증했으며 실제 계정에서 조회 권한·이벤트 도착 시각·원본 보존은 아직 검증하지 않았다. 하위 단위가 기존 원장 정밀도보다 세밀하면 증거를 반올림하여 정산하지 않는다.
+- 기존 Gemini TTS 승인 SKU·Interactions·위험 수용을 보존했다. 시험은 `SupplierContractTest`, `FakeProviderHttpTest`, `PaidOperationPolicyTest`, `ProductionCostIT`, `PlanningExecutionIT.reviewedWorkerPlanningHandsOffToNarration`을 격리 MariaDB와 HTTP fixture로 실행했다. 공급자 단위 41/41 및 통합 14/14 통과. 청구 미확정은 UNKNOWN, 같은 ID 재조회 후 receipt를 재사용하고 추가 발송은 없음을 검증했다. 실제 공급자 호출 및 운영 DB 사용 없음.
+
+
+### V2-05-LEGACY-COST-SAFETY · IN_PROGRESS (2026-12-03 KST)
+
+- 기준 `30e9045`, 분리 브랜치 `feat/v2-05-legacy-cost-safety`. 리뷰 `7d82c57` 기준으로 fal 제출·조회 오류와 Gemini의 실행/사용량 증거 부족 응답을 미확정으로 유지한다. Gemini 위험 수용은 유지하며 증거 없는 최대액 정산을 제거했다. 이전 fixture의 성공 TTS 응답에 실제 어댑터가 요구하는 사용량을 추가했다.
+- 발송 후 증거 없는 미확정 미디어에 공용 reconcile로 자유 텍스트를 넣어 새 정산을 만드는 경로를 차단했다. 공급자 ID와 승인된 근거를 사용하는 기존 복구 경로를 유지한다. 발송 전 허가·권한, 기존 receipt와 실제 운영 원장은 변경하지 않았다.
+- `:backend:test` 공급자 표적과 `:backend:integrationTest` PlanningExecutionIT의 증거 제한 및 ProductionCostIT를 실행했다. 최종 공급자 단위 39/39, 격리 MariaDB 통합 14/14 통과. 초기 단위 실패는 예약액 정산을 기대하던 assertion을 새 계약에 맞게 고쳤고, 초기 통합 2건은 성공 fixture의 usage 누락을 확인했다. 확대 회귀 PlanningExecutionIT·ProductionPortsIT·ProductionCostIT는 첫 실행의 위험 수용 fixture 3건을 보완한 뒤 94건 중 93 통과·1 건너뜀. fal 성공의 요청 단위 청구 증거 연결, 독립 검증 및 사용자 승인 잔여.
+
 
 ### V2-05C-IMPL3 · IN_PROGRESS (2026-12-03 KST)
 
