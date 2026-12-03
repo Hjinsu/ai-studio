@@ -26,7 +26,7 @@ public final class EditTimeline {
 
     /** Where a sound plays: from {@code startSample} on the final audio, file samples {@code [offset, offset+length)}. */
     public record Placement(String soundId, String eventId, long startSample, long offsetSamples, long lengthSamples,
-            double gainDb, int fadeMs, boolean loop) {}
+            int gainDb, int fadeMs, boolean loop) {}
 
     public enum Skip { REMOVED_ACTION, WEAK_SIDE, TIME_UNKNOWN, NOT_CONFIRMED, IMPACT_OUTSIDE, IMPACT_CUT,
         NO_IMPACT_POSITION, IMPORTANT_NEEDS_PERSON }

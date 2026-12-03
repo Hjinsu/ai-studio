@@ -35,6 +35,7 @@ import { useToast } from '../ui/toast-context'
 import { MediaSection } from './ProductionMediaSection'
 import { ProductionCueReview } from './ProductionCueReview'
 import { ProductionHoldReview } from './ProductionHoldReview'
+import { ProductionAutomation } from './ProductionAutomation'
 import { ProductionMotionReview } from './ProductionMotionReview'
 import { PlanningSection } from './ProductionPlanningSection'
 import { hasFinalVideo, useProductionMedia } from './useProductionMedia'
@@ -128,6 +129,7 @@ export function ProductionRequestDetailPage() {
                 <StatCard label="예약 중" value={<Money value={request.reservedKrw} />} />
                 <StatCard label="확정 비용" value={<Money value={request.recognizedKrw} />} />
               </section>
+              <ProductionAutomation requestId={request.id} />
               <DiscoverySection request={request} onChanged={refresh} />
               <PlanningSection request={request} />
               {request.worker && (

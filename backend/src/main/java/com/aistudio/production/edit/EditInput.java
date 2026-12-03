@@ -8,10 +8,12 @@ import java.util.List;
  * offered, and the final audio length. All numbers are integers: 30 fps and 48 kHz, so one frame is 1,600 samples.
  */
 public record EditInput(String inputSha256, List<Shot> shots, List<Event> events, List<Sound> sounds,
-        long totalSamples) {
+        java.util.Map<String, List<String>> candidates, long totalSamples) {
     public static final int FPS = 30;
     public static final int SAMPLE_RATE = 48_000;
     public static final int SAMPLES_PER_FRAME = SAMPLE_RATE / FPS;
+    /** Candidate key of sounds offered for edit points (music beds, ambience, transitions). */
+    public static final String EDIT_POINTS = "*";
 
     /**
      * A frozen shot: final-timeline border frames {@code [startFrame, endFrame)} ({@code F(b)} of V2-05B), the lengths
@@ -44,5 +46,5 @@ public record EditInput(String inputSha256, List<Shot> shots, List<Event> events
      * (then the sound is not used for a precisely placed hit).
      */
     public record Sound(String id, String sha256, EditPlan.Kind kind, Long impactSample, long lengthSamples,
-            double minGainDb, double maxGainDb) {}
+            int minGainDb, int maxGainDb) {}
 }

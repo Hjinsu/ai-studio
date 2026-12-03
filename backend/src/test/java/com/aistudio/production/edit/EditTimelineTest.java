@@ -138,7 +138,10 @@ class EditTimelineTest {
         assertThat(EditPlanValidator.validate(input, 1, 1, good)).isEmpty();
         assertThat(EditPlanValidator.validate(input, 1, 2, good)).contains("identity");
         assertThat(EditPlanValidator.validate(new EditInput("b".repeat(64), input.shots(), input.events(),
-                input.sounds(), input.totalSamples()), 1, 1, good)).contains("inputSha256");
+                input.sounds(), input.candidates(), input.totalSamples()), 1, 1, good)).contains("inputSha256");
+        var notOffered = new EditInput(HASH, input.shots(), input.events(), input.sounds(), java.util.Map.of(),
+                input.totalSamples());
+        assertThat(EditPlanValidator.validate(notOffered, 1, 1, good)).contains("sound snd was not offered for its event");
         assertThat(EditPlanValidator.validate(input, 1, 1, plan(List.of(use("A", 11)), List.of())))
                 .contains("shot A use exceeds its clip");
         assertThat(EditPlanValidator.validate(input, 1, 1, plan(List.of(), List.of()))).contains("shots");
@@ -174,7 +177,10 @@ class EditTimelineTest {
     }
 
     private static EditInput input(List<Shot> shots, List<Event> events, long total, Sound sound) {
-        return new EditInput(HASH, shots, events, List.of(sound), total);
+        var candidates = new java.util.HashMap<String, List<String>>();
+        events.forEach(event -> candidates.put(event.id(), List.of(sound.id())));
+        candidates.put(EditInput.EDIT_POINTS, List.of(sound.id()));
+        return new EditInput(HASH, shots, events, List.of(sound), candidates, total);
     }
 
     private static ShotEdit use(String shot, int start) {

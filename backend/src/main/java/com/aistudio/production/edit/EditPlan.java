@@ -21,7 +21,7 @@ public record EditPlan(String schema, long requestId, int editRevision, String i
      * set. {@code offsetSamples}/{@code lengthSamples} choose the used part of the library file.
      */
     public record SoundEdit(Kind kind, String soundId, String eventId, Anchor anchor, long offsetSamples,
-            long lengthSamples, double gainDb, int fadeMs, boolean loop, String reason) {}
+            long lengthSamples, int gainDb, int fadeMs, boolean loop, String reason) {}
 
     /** An edit point that is not an action: the start of a shot or the start of the video. */
     public record Anchor(String shotId, int frame) {}

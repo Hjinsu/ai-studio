@@ -37,6 +37,18 @@ public final class FakeCli {
         }
         var json = JsonMapper.builder().build();
         JsonNode job = json.readTree(new String(System.in.readAllBytes(), StandardCharsets.UTF_8));
+        if ("EDIT".equals(job.path("kind").asString(""))) {
+            if (!"CLAUDE".equals(job.path("role").asString())) {
+                throw new IOException("Only Claude edits");
+            }
+            String plan = "garbage".equals(fault) ? "{not json"
+                    : new com.aistudio.production.stage.fake.FakeEditor(json).plan(job.path("request").asString(),
+                            job.path("inputSha256").asString(), job.path("revision").asInt());
+            PrintStream stdout = new PrintStream(System.out, true, StandardCharsets.UTF_8);
+            stdout.print(plan);
+            stdout.flush();
+            return;
+        }
         JsonNode request = json.readTree(job.path("request").asString());
         ProductionStage stage = ProductionStage.valueOf(request.path("identity").path("stage").asString());
         String input = request.path("input").asString();

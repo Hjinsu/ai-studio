@@ -113,6 +113,14 @@ public final class FakeWorkerAuthor {
                                 "moves through the scene"));
                         action = id + " moves through the scene, seen from " + view;
                     }
+                    // V2-05C: two shots carry a concrete action with an object and a surface, so the edit has real
+                    // actions to sound; every other shot has none and must stay without Foley.
+                    String actor = id == null ? "The robot" : id;
+                    if (count == 0) {
+                        action = actor + " drops a metal wrench onto the stone floor";
+                    } else if (count == 2) {
+                        action = actor + " drops a paper notebook onto the wooden table";
+                    }
                     shots.add(new ProductionSpec.Shot(scene.id() + "." + segment + (part == 0 ? "" : "b"), List.of(segment),
                             "a quiet stage for the explanation", action, characters,
                             List.of("logo not in the reference", "text", "mouth", "nose", "changed outfit"),

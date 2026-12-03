@@ -1,0 +1,104 @@
+package com.aistudio.production.localworker;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** V2-05C design 2-1, 3-5: a real subscription CLI run needs every condition; copies and partial setups fail closed. */
+class RealCliGateTest {
+    private static final Instant NOW = Instant.parse("2026-12-03T00:00:00Z");
+    private static final String ID = "11111111-2222-3333-4444-555555555555";
+    private static final String SECRET = "a".repeat(64);
+    private static final Map<String, String> CLI = Map.of("CLAUDE", "c".repeat(64), "CODEX", "d".repeat(64));
+
+    /** Everything a real run would need, except the executor this build does not have. */
+    private static RealCliGate.Facts complete(boolean executor) {
+        return new RealCliGate.Facts(true, executor, ID, new RealCliGate.Installation("PRODUCTION", ID),
+                new RealCliGate.Registration(ID, SECRET, NOW.plusSeconds(3600), null), SECRET, true,
+                List.of(check("CLAUDE", NOW.plusSeconds(3600)), check("CODEX", NOW.plusSeconds(3600))),
+                Map.of("TEMP", "C:\\t"), CLI, CLI, NOW);
+    }
+
+    private static RealCliGate.SubscriptionCheck check(String provider, Instant expires) {
+        return new RealCliGate.SubscriptionCheck(provider, "SUBSCRIPTION", CLI.get(provider), true, true, true, true,
+                expires, null);
+    }
+
+    @Test
+    void thisBuildNeverAllowsARealRunEvenWithEveryOtherCondition() {
+        var report = RealCliGate.evaluate(complete(false));
+        assertThat(report.allowed()).isFalse();
+        assertThat(report.unmet()).singleElement().asString().startsWith("REAL_EXECUTOR");
+        assertThat(RealCliGate.evaluate(complete(true)).allowed()).isTrue(); // the judgement itself is complete
+    }
+
+    @Test
+    void aCopiedDatabaseOrConfigurationOrBothIsNotTheOperatingPc() {
+        var full = complete(true);
+        // the configuration of another installation
+        assertThat(unmet(with(full, "config", "99999999-2222-3333-4444-555555555555"))).contains("ENVIRONMENT", "OPERATING_PC");
+        // DB and configuration copied together, but the protected secret does not unprotect on this PC
+        assertThat(unmet(with(full, "secret", null))).containsExactly("OPERATING_PC");
+        // a development database
+        assertThat(unmet(new RealCliGate.Facts(true, true, ID, new RealCliGate.Installation("DEVELOPMENT", ID),
+                full.registration(), SECRET, true, full.checks(), full.environment(), CLI, CLI, NOW)))
+                .contains("ENVIRONMENT");
+    }
+
+    @Test
+    void expiredRevokedOrMissingChecksAndKeysFailClosed() {
+        var full = complete(true);
+        var expired = new RealCliGate.Facts(true, true, ID, full.installation(), new RealCliGate.Registration(ID, SECRET,
+                NOW.minusSeconds(1), null), SECRET, true, full.checks(), full.environment(), CLI, CLI, NOW);
+        assertThat(unmet(expired)).containsExactly("OPERATING_PC");
+        var oldCheck = new RealCliGate.Facts(true, true, ID, full.installation(), full.registration(), SECRET, true,
+                List.of(check("CLAUDE", NOW.minusSeconds(1)), check("CODEX", NOW.plusSeconds(60))), full.environment(),
+                CLI, CLI, NOW);
+        assertThat(unmet(oldCheck)).containsExactly("SUBSCRIPTION_CLAUDE");
+        var key = new RealCliGate.Facts(true, true, ID, full.installation(), full.registration(), SECRET, true,
+                full.checks(), Map.of("ANTHROPIC_API_KEY", "x", "OpenAI_Api_Key", "y"), CLI, CLI, NOW);
+        assertThat(RealCliGate.evaluate(key).unmet()).singleElement().asString().contains("ANTHROPIC_API_KEY")
+                .contains("OpenAI_Api_Key");
+        var updatedCli = new RealCliGate.Facts(true, true, ID, full.installation(), full.registration(), SECRET, true,
+                full.checks(), full.environment(), CLI, Map.of("CLAUDE", "e".repeat(64), "CODEX", "d".repeat(64)), NOW);
+        assertThat(unmet(updatedCli)).containsExactly("SUBSCRIPTION_CLAUDE", "CLI_PINNED");
+        var noConfirmation = new RealCliGate.Facts(false, true, ID, full.installation(), full.registration(), SECRET,
+                false, full.checks(), full.environment(), CLI, CLI, NOW);
+        assertThat(unmet(noConfirmation)).containsExactly("USER_APPROVAL", "STARTUP_CONFIRMATION");
+    }
+
+    @Test
+    void theActivationSecretIsReadOnlyThroughDpapiOfThisAccount(@TempDir Path dir) throws Exception {
+        assumeTrue(System.getProperty("os.name").startsWith("Windows"), "DPAPI is Windows only");
+        byte[] secret = "activation-secret-for-test".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Path protectedFile = dir.resolve("activation.bin");
+        Files.write(protectedFile, com.sun.jna.platform.win32.Crypt32Util.cryptProtectData(secret));
+        String expected = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(secret));
+        assertThat(RealCliFacts.activationSecretSha256(protectedFile.toString())).isEqualTo(expected);
+        Path plain = dir.resolve("plain.bin");
+        Files.write(plain, secret); // a copied plain value is not a protected secret
+        assertThat(RealCliFacts.activationSecretSha256(plain.toString())).isNull();
+        assertThat(RealCliFacts.activationSecretSha256(dir.resolve("missing.bin").toString())).isNull();
+    }
+
+    private static RealCliGate.Facts with(RealCliGate.Facts f, String what, String value) {
+        return new RealCliGate.Facts(f.approved(), f.realExecutor(), "config".equals(what) ? value
+                : f.configuredInstallationId(), f.installation(), f.registration(), "secret".equals(what) ? value
+                : f.localSecretSha256(), f.startupConfirmed(), f.checks(), f.environment(), f.pinnedCli(), f.actualCli(),
+                f.now());
+    }
+
+    private static List<String> unmet(RealCliGate.Facts facts) {
+        return RealCliGate.evaluate(facts).conditions().stream().filter(c -> !c.met()).map(RealCliGate.Condition::id)
+                .toList();
+    }
+}

@@ -15,6 +15,47 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL2 · IMPLEMENTED(fake) · 독립 리뷰 전 (2026-12-03 KST)
+
+- **기준**: 브랜치 `feat/v2-05c-local-worker`, 이전 `cd42deb`(Codex가 별도 worktree에서 리뷰 중, 이 커밋은 그 이후). 설계 `c1501b0` §6·§7·§2-1·§3-5·§4-4·§4-6.
+- **Claude 최종 편집 → 실제 렌더**
+  - 로컬 Worker가 맡은 요청만 대상이다. RENDER가 편집 입력(`edit-request-1`)을 측정해 발행하고 `MEDIA_EDIT_PLAN_PENDING`으로 대기한다. 대기는 시도를 쓰지 않는다.
+  - 편집 입력: 실제 클립 프레임 수, 클립 프레임에서 측정한 사건, 사건별 음원 후보, 승인 대본 장면, 지침 팩 `edit-director-guidance-1`.
+  - Worker가 Claude 역할만 실행해 `edit-plan-1`을 공개한다. 백엔드는 알 수 없는 필드가 있으면 거부하는 엄격한 파싱과 서버 검증을 거쳐 한 번만 채택한다(V23 `production_edit_task`).
+  - RENDER는 채택된 계획의 사용 구간·색·프레이밍·전환 모양을 V2-05B 단일 영상 그래프에 넣고(손실 인코딩 횟수 불변), 서버가 계산한 위치에 음원을 믹스한다(음원 내 사용 구간, 충격 위치 정렬).
+  - QC는 MP4 계보의 계획 해시가 현재 채택본일 때만 통과한다. 매니페스트에 편집·사건·배치·음원 권리를 남긴다.
+  - 다른 요청은 V2-05B 렌더 그대로다.
+- **행동·재질 Foley**
+  - `motion-events-1`: 추정(행동·물체·재질·표면, 구간)과 클립 30fps 프레임에서 측정한 착지 프레임으로 이뤄진다. 측정 못 하면 `UNCERTAIN`이고 효과음이 없다.
+  - Vision 공급자는 없어 fake 제작에서는 fake 클립이 그린 행동을 같은 설명에서 읽는다.
+  - `sound-features-1.json`(음원 SHA-256 키)로 행동·재질이 모두 맞는 후보만 제시한다. 재질 불일치·불명은 후보 없음이다.
+- **보류·재개**: `GET/POST /api/v1/production-requests/{id}/automation[/resume]`(OpenAPI·생성 타입), 요청 상세 "자동 진행 (로컬 Worker)" 카드.
+  - 버전 충돌 409, 진행 중 교환이 있으면 거부, 종료 미확인은 확인 체크 필수.
+  - 한도에 도달한 작업에 1회 실행만 허락하고 실패 횟수는 줄이지 않는다(`worker_task.approved_retries`). 감사 기록 `LOCAL_WORKER_RESUME`.
+- **보호 장치**
+  - CLI 자식 Windows Job Object(`JobObjectCli`): 일시정지 생성·생성 시 Job 편입, 허용 목록 환경 블록, 파일 입출력, 메모리 2 GiB, 시간·취소·출력 상한 시 Job 종료. Job이 빈 것을 확인하지 못하면 `UNCONFIRMED` → `PAUSED:WORKER_UNCONFIRMED`.
+  - 실제 모드 조건 판정(`RealCliGate`): 실행기, 승인, `PRODUCTION`·설치 ID, DPAPI 활성화 비밀·등록, 시작 확인, 구독 확인 2건, 금지 변수, CLI 해시. V23 `app_installation`·`operating_pc_registration`·`subscription_check`(앱 계정 SELECT만).
+  - **실제 실행기가 없어 `mode=REAL`은 항상 기동 거부.** 실제 구독 CLI·유료 호출 0.
+- **Fake E2E**(`LocalWorkerE2eIT`, 격리 MariaDB 11.8 loopback 3349, FFmpeg 9.1): 제작 시작부터 MP4까지 사람이 실행한 Worker 명령 0회, 83초.
+  - 실행 흐름: Worker 교환 4건(Claude·Codex 8회) → TTS·IMAGE·SUBTITLE → RENDER 대기 → Claude 편집 1회 채택 → 렌더·QC.
+  - 사건: 금속 렌치/돌바닥 clip 프레임 77, 종이 노트/나무 탁자 clip 프레임 129, 모두 `REFINED`. 행동이 없는 샷은 사건 0.
+  - 배치: `metal-clank` 충격 41,600샘플(0.866초), `paper-flop` 574,400샘플(11.966초), `calm-bed` 배경음. 나무·유리 음원은 미사용.
+  - 오디오 실측: 각 충격 주파수 에너지가 충격 시점에서 직전 대비 10⁶배 이상이다. 행동 없는 샷 구간에서는 두 주파수가 기준의 1/20 미만이다.
+  - 화면 실측: 계획이 클립 67프레임부터 쓰게 한 샷의 최종 프레임 차이는 계획 프레임 대비 1.54, 편집 전 대비 8.81이다.
+  - RENDER 시도 1(대기 무소비), 비용 원장 합계 = 확정 비용, 남은 예약 0.
+  - MP4: H.264 1080×1920 30fps, AAC 48kHz 2ch, 38.77초, −16.0 LUFS, TP −8.3 dBTP, 디코딩 오류 0.
+- **테스트**
+  - 전체 단위 516(실패 0, skip 12), 통합 370(실패 0, skip 11, FFmpeg 변수 없이).
+  - FFmpeg 포함 `LocalWorkerE2eIT` 1/1, `LocalWorkerFailureIT` 1/1(실패 → 보류 → 오래된 버전 409 → 재개 → 다시 실패 시 failure_no 2·재보류).
+  - `ActionEventsTest` 8, `EditTimelineTest` 14, `RealCliGateTest` 4(DPAPI 포함), `CliRunnerTest` 3(Windows Job 경로).
+  - 프론트 lint·typecheck·test 116·build, OpenAPI lint 오류 0(기존 경고 2)·생성 타입 일치.
+- **DB**: V23 신규. 운영·기존 DB 미적용. V22·V23은 격리 DB에만 적용했다.
+- **미완료**
+  - 실제 Vision 추정, 실제 구독 CLI 실행기, 운영 PC 등록·구독 확인 입력과 시작 확인 화면.
+  - 기존 155개 음원의 `sound-features-1.json`(청취·측정 필요). 없으면 실제 라이브러리에서는 Foley 후보 0.
+  - `MEDIA_EDIT_REVIEW_REQUIRED` 수동 결정 화면, 품질 루프 교환 번호 분리, 회사 PC의 실제 브라우저 시험.
+- **다음**: Codex 독립 리뷰(`cd42deb..HEAD`), 사용자 화면 확인.
+
 ### V2-05C-IMPL 1단계 · IMPLEMENTED(fake) · 독립 리뷰 전 (2026-12-03 KST)
 
 - **기준**: 브랜치 `feat/v2-05c-local-worker`(기준 `4ed431e` = V2-05B 승인 기록). 설계 `c1501b0`, Codex 3차 `e62bd17`(APPROVED WITH CONDITIONS). 사용자 착수 승인 2026-12-03.

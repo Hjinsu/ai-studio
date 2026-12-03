@@ -16,7 +16,8 @@ import java.util.function.BooleanSupplier;
  * input, bounded standard output, a time limit and termination of the whole process tree.
  */
 public final class CliRunner {
-    public enum Exit { OK, FAILED, TIMEOUT, START_FAILED, OUTPUT_LIMIT, CANCELLED }
+    /** {@code UNCONFIRMED}: the child's end could not be proven; nothing may run the job again on its own. */
+    public enum Exit { OK, FAILED, TIMEOUT, START_FAILED, OUTPUT_LIMIT, CANCELLED, UNCONFIRMED }
 
     public record Result(Exit exit, String output, long pid) {}
 
@@ -31,7 +32,52 @@ public final class CliRunner {
         this.timeoutMillis = timeoutMillis;
     }
 
+    static final boolean WINDOWS = System.getProperty("os.name", "").startsWith("Windows");
+
+    /** The allow-listed variables of this process. */
+    static Map<String, String> allowedEnvironment() {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        Map<String, String> parent = System.getenv();
+        for (String name : ALLOWED_ENVIRONMENT) {
+            if (parent.containsKey(name)) {
+                out.put(name, parent.get(name));
+            }
+        }
+        return out;
+    }
+
+    /** On Windows the child runs inside a Job Object (design 4-6); elsewhere as a plain process tree. */
     public Result run(List<String> command, byte[] input, BooleanSupplier cancelled) throws InterruptedException {
+        if (WINDOWS) {
+            java.nio.file.Path work = null;
+            try {
+                work = java.nio.file.Files.createTempDirectory("ai-studio-cli-");
+                return new JobObjectCli().run(command, allowedEnvironment(), input, work,
+                        java.time.Duration.ofMillis(timeoutMillis), cancelled);
+            } catch (IOException | RuntimeException e) {
+                return new Result(Exit.START_FAILED, null, -1);
+            } finally {
+                delete(work);
+            }
+        }
+        return plain(command, input, cancelled);
+    }
+
+    private static void delete(java.nio.file.Path work) {
+        if (work == null) {
+            return;
+        }
+        try (var files = java.nio.file.Files.list(work)) {
+            for (var file : files.toList()) {
+                java.nio.file.Files.deleteIfExists(file);
+            }
+            java.nio.file.Files.deleteIfExists(work);
+        } catch (IOException ignored) {
+            // a leftover temporary folder holds no secret: only the job and its output
+        }
+    }
+
+    Result plain(List<String> command, byte[] input, BooleanSupplier cancelled) throws InterruptedException {
         ProcessBuilder builder = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD);
         Map<String, String> environment = builder.environment();
         Map<String, String> parent = System.getenv();

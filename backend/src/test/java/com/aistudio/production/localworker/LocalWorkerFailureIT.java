@@ -1,6 +1,7 @@
 package com.aistudio.production.localworker;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -31,6 +32,7 @@ import com.aistudio.channel.ChannelService;
 import com.aistudio.channel.ChannelSettings;
 import com.aistudio.production.discovery.DiscoveryFixtures;
 import com.aistudio.security.AdminAccountService;
+import com.aistudio.security.AdminPrincipal;
 
 /**
  * V2-05C design 4-4: a CLI run that ends in failure counts once; with the default limit 0 (before the user approves
@@ -104,6 +106,43 @@ class LocalWorkerFailureIT {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_request WHERE id = ? AND lease_owner IS NULL",
                 Integer.class, id)).isEqualTo(1);
         assertThat(hub.open()).isZero();
+
+        // the person's resume: one more run, the counter stays; a stale view is refused
+        var automation = json.readTree(mvc.perform(get(PATH + id + "/automation").with(ApiTestSupport.as(admin)))
+                .andExpect(status().isOk()).andExpect(ApiTestSupport.matchesContract()).andReturn().getResponse()
+                .getContentAsString());
+        assertThat(automation.path("resumable").asBoolean()).isTrue();
+        assertThat(automation.path("confirmationRequired").asBoolean()).isFalse();
+        int version = automation.path("version").asInt();
+        resume(id, version - 1, false).andExpect(status().isConflict());
+        resume(id, version, false).andExpect(status().isOk()).andExpect(ApiTestSupport.matchesContract());
+        assertThat(jdbc.queryForObject("SELECT CONCAT(failure_no, '/', approved_retries) FROM worker_task WHERE "
+                + "production_request_id = ? AND task = 'DISCOVER'", String.class, id)).isEqualTo("1/1");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE action = 'LOCAL_WORKER_RESUME'",
+                Integer.class)).isEqualTo(1);
+        Instant again = Instant.now().plus(Duration.ofMinutes(2));
+        while (!"2".equals(jdbc.queryForObject("SELECT CONCAT(failure_no) FROM worker_task WHERE "
+                + "production_request_id = ? AND task = 'DISCOVER'", String.class, id))
+                || !"PAUSED".equals(grantState(id))) {
+            assertThat(Instant.now()).as(runs(id)).isBefore(again);
+            Thread.sleep(200);
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM worker_run WHERE production_request_id = ? AND "
+                + "role = 'CLAUDE' AND exit_class = 'FAILED'", Integer.class, id)).isEqualTo(2);
+        resume(id, version + 1, false).andExpect(status().isConflict()); // the second pause changed the version
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
+                Integer.class, id)).isZero();
+    }
+
+    private static final String PATH = "/api/v1/production-requests/";
+    private AdminPrincipal admin;
+    @Autowired tools.jackson.databind.json.JsonMapper json;
+
+    private org.springframework.test.web.servlet.ResultActions resume(long id, int version, boolean confirm)
+            throws Exception {
+        return mvc.perform(post(PATH + id + "/automation/resume").with(ApiTestSupport.as(admin))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"version\":" + version + ",\"confirmEnded\":" + confirm + "}"));
     }
 
     private String grantState(long id) {
@@ -117,7 +156,7 @@ class LocalWorkerFailureIT {
     }
 
     private long request() throws Exception {
-        var admin = ApiTestSupport.admin(accounts, jdbc);
+        admin = ApiTestSupport.admin(accounts, jdbc);
         Actor actor = Actor.admin(admin.id());
         if (!control.get().spendingEnabled()) {
             policies.create("SYSTEM", null, null, "DAY", new BigDecimal("100000"), "UTC", null, actor);

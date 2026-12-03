@@ -48,8 +48,8 @@ public final class EditPlanValidator {
             if (edit.color() == null || edit.framing() == null || edit.transitionOut() == null) {
                 errors.add("shot " + edit.shotId() + " preset");
             }
-            if (shot.transitionOut() == 0 && edit.transitionOut() != EditPlan.TransitionShape.CUT) {
-                errors.add("shot " + edit.shotId() + " transition"); // no transition can be added: its length is frozen
+            if ((shot.transitionOut() == 0) != (edit.transitionOut() == EditPlan.TransitionShape.CUT)) {
+                errors.add("shot " + edit.shotId() + " transition"); // its length is frozen: only the shape is chosen
             }
             reason(errors, "shot " + edit.shotId(), edit.reason());
         }
@@ -78,6 +78,8 @@ public final class EditPlanValidator {
                 EditInput.Event event = events.get(edit.eventId());
                 if (event == null) {
                     errors.add(name + " event");
+                } else if (!input.candidates().getOrDefault(edit.eventId(), List.of()).contains(edit.soundId())) {
+                    errors.add(name + " was not offered for its event");
                 } else if (!layers.computeIfAbsent(edit.eventId(), id -> new HashSet<>()).add(edit.kind())) {
                     errors.add(name + " repeats a layer of its event");
                 }
@@ -93,13 +95,15 @@ public final class EditPlanValidator {
                 }
                 if (edit.kind() == EditPlan.Kind.FOLEY) {
                     errors.add(name + " Foley belongs to an action"); // never on a place without an action
+                } else if (!input.candidates().getOrDefault(EditInput.EDIT_POINTS, List.of()).contains(edit.soundId())) {
+                    errors.add(name + " was not offered for edit points");
                 }
             }
             if (edit.offsetSamples() < 0 || edit.lengthSamples() < 1
                     || edit.offsetSamples() + edit.lengthSamples() > sound.lengthSamples()) {
                 errors.add(name + " range");
             }
-            if (!(edit.gainDb() >= sound.minGainDb() && edit.gainDb() <= sound.maxGainDb())) {
+            if (edit.gainDb() < sound.minGainDb() || edit.gainDb() > sound.maxGainDb()) {
                 errors.add(name + " gain");
             }
             if (edit.fadeMs() < 0 || edit.fadeMs() > MAX_FADE_MS) {

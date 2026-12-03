@@ -24,8 +24,9 @@ import com.aistudio.production.worker.WorkerPorts;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The local Worker (V2-05C), OFF by default. Only {@code mode=FAKE} exists: the CLI children are the bundled fake, so
- * no subscription CLI, account or paid call can run. A request is carried only if it was created with FAKE suppliers
+ * The local Worker (V2-05C), OFF by default. Only {@code mode=FAKE} runs: the CLI children are the bundled fake, so
+ * no subscription CLI, account or paid call can run. {@code mode=REAL} judges every precondition of a real run
+ * ({@link RealCliGate}) and refuses to start; this build has no real CLI executor. A request is carried only if it was created with FAKE suppliers
  * while this was on (its grant is FAKE); real and fake work never mix. Not started inside admin, worker or rollback
  * command runs.
  */
@@ -34,10 +35,16 @@ import tools.jackson.databind.json.JsonMapper;
 class LocalWorkerConfiguration {
     @Bean
     LocalWorkerGrants localWorkerGrants(LocalWorkerMapper mapper,
+            org.springframework.jdbc.core.JdbcTemplate jdbc, Environment environment,
             @Value("${ai-studio.local-worker.mode:}") String mode,
             @Value("${ai-studio.local-worker.failure-retries:0}") int failureRetries) {
+        if ("REAL".equals(mode)) {
+            // design 2-1, 3-5: every precondition is judged; this build has no real executor, so this never passes
+            var report = RealCliGate.evaluate(RealCliFacts.read(jdbc, environment, false));
+            throw new IllegalStateException("Real subscription CLI runs are not allowed: " + report.unmet());
+        }
         if (!"FAKE".equals(mode)) {
-            throw new IllegalStateException("ai-studio.local-worker.mode must be FAKE; real CLI runs are not approved");
+            throw new IllegalStateException("ai-studio.local-worker.mode must be FAKE or REAL");
         }
         return new LocalWorkerGrants(mapper, failureRetries);
     }
@@ -45,13 +52,13 @@ class LocalWorkerConfiguration {
     @Bean
     LocalWorkerHub localWorkerHub(LocalWorkerMapper mapper, ProductionExecutor executor, WorkerPorts.Files files,
             ManualWorkerExchange exchanges, WorkerStageAdoption adoption, DiscoveryExecutionPort discovery,
-            PlanningExecutionPort planning, JsonMapper json,
-            @Value("${ai-studio.local-worker.failure-retries:0}") int failureRetries,
+            PlanningExecutionPort planning, JsonMapper json, com.aistudio.production.edit.EditTasks edits,
+            @Value("${ai-studio.production.worker.exchange-root}") String exchangeRoot,
             @Value("${ai-studio.local-worker.quiet:PT45S}") Duration quiet) {
         var flow = new UserWorkerFlow(executor, files, exchanges, adoption, executor::selectWorker, discovery, planning,
                 json, Instant::now, duration -> Thread.sleep(duration.toMillis()));
-        return new LocalWorkerHub(mapper, executor, files, flow, executor::selectWorker, failureRetries, quiet,
-                Clock.systemUTC());
+        return new LocalWorkerHub(mapper, executor, files, flow, executor::selectWorker, edits,
+                Path.of(exchangeRoot).toAbsolutePath().normalize(), json, quiet, Clock.systemUTC());
     }
 
     @Bean

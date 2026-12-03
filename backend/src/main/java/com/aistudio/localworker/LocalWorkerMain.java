@@ -123,6 +123,9 @@ public final class LocalWorkerMain {
         }
         String token = task.path("token").asString();
         String name = task.path("requestFile").asString();
+        if ("EDIT".equals(task.path("kind").asString(""))) {
+            return edit(task, token, name);
+        }
         if (!name.matches("[0-9]+-[0-9]+-[0-9]+\\.json")) {
             client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_NAME"));
             return true;
@@ -172,6 +175,63 @@ public final class LocalWorkerMain {
             }
             publish(exchange.resolve("draftScript").resolve(name), draftEnvelope);
             publish(exchange.resolve("resultScript").resolve(name), reviewEnvelope);
+            client.call("submitted", Map.of("token", token));
+            return true;
+        } finally {
+            renewals.shutdownNow();
+        }
+    }
+
+    /**
+     * An edit task (design 7-4): Claude alone writes the edit plan for the request file; the backend reads the plan
+     * file itself, validates it and applies it.
+     */
+    private boolean edit(JsonNode task, String token, String name) throws IOException, InterruptedException {
+        if (!name.matches("[0-9]+-[0-9]+\\.json")) {
+            client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_NAME"));
+            return true;
+        }
+        int revision = Integer.parseInt(name.substring(name.indexOf('-') + 1, name.length() - 5));
+        byte[] requestBytes;
+        try {
+            requestBytes = read(exchange.resolve("editRequest").resolve(name));
+        } catch (IOException e) {
+            client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_MISSING"));
+            return true;
+        }
+        String sha = LocalWorkerProtocol.sha256(requestBytes);
+        if (!sha.equals(task.path("requestSha256").asString())) {
+            client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_MISMATCH"));
+            return true;
+        }
+        var cancelled = new AtomicBoolean();
+        ScheduledExecutorService renewals = Executors.newSingleThreadScheduledExecutor();
+        renewals.scheduleAtFixedRate(() -> {
+            try {
+                if (client.call("renew", Map.of("token", token)).path("cancelled").asBoolean(false)) {
+                    cancelled.set(true);
+                }
+            } catch (Exception e) {
+                cancelled.set(true);
+            }
+        }, 5, 5, TimeUnit.SECONDS);
+        try {
+            Map<String, Object> job = new java.util.LinkedHashMap<>();
+            job.put("role", "CLAUDE");
+            job.put("kind", "EDIT");
+            job.put("request", new String(requestBytes, StandardCharsets.UTF_8));
+            job.put("inputSha256", sha);
+            job.put("revision", revision);
+            if (!client.call("begin", Map.of("token", token, "role", "CLAUDE")).path("allowed").asBoolean(false)) {
+                return true;
+            }
+            CliRunner.Result result = runner.run(cli, json.writeValueAsBytes(job), cancelled::get);
+            client.call("ended", Map.of("token", token, "role", "CLAUDE", "exit", result.exit().name(), "pid",
+                    result.pid()));
+            if (result.exit() != CliRunner.Exit.OK) {
+                return true;
+            }
+            publish(exchange.resolve("editResult").resolve(name), result.output());
             client.call("submitted", Map.of("token", token));
             return true;
         } finally {

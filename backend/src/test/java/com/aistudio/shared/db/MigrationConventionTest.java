@@ -52,7 +52,8 @@ class MigrationConventionTest {
             // V21: 운영 미적용 상태에서 II-RV-05(V20 데이터 업그레이드) 보완(2026-12-02). 이전 값 c4f6d7c6…3c31
             Map.entry("V21__attempt_pipeline_connection.sql",
                     "654d6e698d839c342635c8a57c2e9442b12b3fa782b6880b9c5a82104e359e42"),
-            Map.entry("V22__local_worker_automation.sql", "b5dbcf32489b625ff861834c8223d69d36d09ae185b6de3188c8e97466f9424b"));
+            Map.entry("V22__local_worker_automation.sql", "b5dbcf32489b625ff861834c8223d69d36d09ae185b6de3188c8e97466f9424b"),
+            Map.entry("V23__edit_director.sql", "9f42d183972d05fe4627a69a2c836cb6fc9b2a8ea92dff2b9609ac0e493ce3fc"));
 
     /** V1은 ADR-014 이전 기준선이므로 collation 규칙 검사에서 제외한다 (수정 금지). */
     private static final List<String> COLLATION_RULE_EXEMPT = List.of("V1__initial_baseline.sql");
@@ -167,6 +168,12 @@ class MigrationConventionTest {
                         binaryColumnsFound.add(qualified);
                     } else if (collation.equals("ascii_bin")) {
                         assertThat(qualified).isIn("production_media_item.target_key",
+                                // V23 (V2-05C): hashes and ids compared byte for byte
+                                "production_edit_task.input_sha256", "production_edit_task.plan_sha256",
+                                "app_installation.installation_id", "app_installation.boot_id",
+                                "operating_pc_registration.installation_id", "operating_pc_registration.secret_sha256",
+                                "subscription_check.account_sha256", "subscription_check.cli_sha256",
+                                "subscription_check.arguments_sha256",
                                 "production_media_item.input_sha256", "production_media_item.execution_proof_sha256",
                                 "production_media_asset.role", "production_media_asset.relative_path",
                                 "production_media_asset.sha256", "production_media_asset.final_role",

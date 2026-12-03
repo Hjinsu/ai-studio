@@ -27,6 +27,7 @@ public class LocalWorkerGrants {
         for (var stage : LocalWorkerHub.FILE_STAGES) {
             mapper.addTask(requestId, stage.name(), failureLimit);
         }
+        mapper.addTask(requestId, "EDIT", failureLimit);
     }
 
     /** null without a grant: the request is carried only by the user-run Worker. */

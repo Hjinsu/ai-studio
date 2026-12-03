@@ -104,6 +104,8 @@ class LocalWorkerE2eIT {
         registry.add("ai-studio.production.media.storage-root", () -> media);
         registry.add("ai-studio.production.worker.exchange-root", () -> exchange().toString());
         registry.add("ai-studio.production.research.verified-documents-root", () -> documents);
+        String sounds = library().toString();
+        registry.add("ai-studio.production.media.audio-library-root", () -> sounds);
         Path characters = temp("ai-studio-lw-characters-");
         List<Map<String, Object>> entries = new ArrayList<>();
         for (ProductionSpec.View view : VIEWS) {
@@ -134,6 +136,84 @@ class LocalWorkerE2eIT {
         } catch (IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
+    }
+
+    /** Test sounds: one frequency per sound so the final audio shows which one played where. */
+    record TestSound(String id, String category, double hz, String material, double seconds) {}
+
+    static final List<TestSound> SOUNDS = List.of(new TestSound("metal-clank", "FOLEY", 5000, "METAL", 0.6),
+            new TestSound("paper-flop", "FOLEY", 7500, "PAPER", 0.6), new TestSound("wood-knock", "FOLEY", 2500, "WOOD", 0.6),
+            new TestSound("glass-break", "SFX", 9000, "GLASS", 0.6), new TestSound("calm-bed", "BGM", 220, null, 6.0));
+    static final int IMPACT = 4800;
+
+    /** A rights-recorded library with sound-features-1: hits are silent for 0.1 s, then a decaying tone. */
+    private static Path library() throws IOException {
+        Path dir = temp("ai-studio-lw-sounds-");
+        var json = JsonMapper.builder().build();
+        List<Map<String, Object>> entries = new ArrayList<>();
+        List<Map<String, Object>> features = new ArrayList<>();
+        for (TestSound sound : SOUNDS) {
+            int samples = (int) (sound.seconds() * 48_000);
+            short[] pcm = new short[samples];
+            for (int i = 0; i < samples; i++) {
+                if (sound.material() == null) {
+                    pcm[i] = (short) (Math.sin(2 * Math.PI * sound.hz() * i / 48_000) * 4000);
+                } else if (i >= IMPACT) {
+                    double t = (i - IMPACT) / 48_000.0;
+                    pcm[i] = (short) (Math.sin(2 * Math.PI * sound.hz() * t) * 26_000 * Math.exp(-t * 9));
+                }
+            }
+            byte[] wav = wav(pcm);
+            String file = sound.id() + ".wav";
+            Files.write(dir.resolve(file), wav);
+            Map<String, Object> rights = new LinkedHashMap<>();
+            rights.put("source", "local test synthesis");
+            rights.put("provider", "ai-studio-test");
+            rights.put("license", "CC0-1.0");
+            rights.put("evidenceRef", "generated-in-test");
+            rights.put("verifiedBy", "local-worker-e2e");
+            rights.put("verifiedAt", "2026-12-03T00:00:00Z");
+            rights.put("commercialUse", true);
+            rights.put("publish", true);
+            rights.put("redistribution", true);
+            rights.put("conditions", "");
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("id", sound.id());
+            entry.put("category", sound.category());
+            entry.put("tags", List.of(sound.material() == null ? "calm" : "impact"));
+            entry.put("mood", "calm");
+            entry.put("durationMs", (int) (sound.seconds() * 1000));
+            entry.put("loopable", false);
+            entry.put("file", file);
+            entry.put("sha256", sha256(wav));
+            entry.put("bytes", wav.length);
+            entry.put("sourceUrl", "https://example.org/test-sounds/" + sound.id());
+            entry.put("editAllowed", true);
+            entry.put("attribution", "");
+            entry.put("rights", rights);
+            entries.add(entry);
+            if (sound.material() != null) {
+                features.add(Map.of("sha256", sha256(wav), "actions", List.of("FALL_IMPACT", "HIT"), "materials",
+                        List.of(sound.material()), "impactSample", IMPACT, "checkedBy", "local-worker-e2e"));
+            }
+        }
+        Files.writeString(dir.resolve("library.json"), json.writeValueAsString(Map.of("schemaVersion", 1, "libraryId",
+                "lw-test-sounds", "sounds", entries)));
+        Files.writeString(dir.resolve("sound-features-1.json"), json.writeValueAsString(Map.of("schema",
+                "sound-features-1", "sounds", features)));
+        return dir;
+    }
+
+    private static byte[] wav(short[] pcm) {
+        var out = java.nio.ByteBuffer.allocate(44 + pcm.length * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        out.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(36 + pcm.length * 2)
+                .put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16).putShort((short) 1).putShort((short) 1)
+                .putInt(48_000).putInt(96_000).putShort((short) 2).putShort((short) 16)
+                .put("data".getBytes(StandardCharsets.US_ASCII)).putInt(pcm.length * 2);
+        for (short value : pcm) {
+            out.putShort(value);
+        }
+        return out.array();
     }
 
     /** The server-held copies the fake research cites, as an operator imports them for a local run. */
@@ -254,7 +334,8 @@ class LocalWorkerE2eIT {
         assertThat(jdbc.queryForList("SELECT DISTINCT CONCAT(role, ':', state, ':', exit_class) FROM worker_run WHERE "
                 + "production_request_id = ?", String.class, id)).containsExactlyInAnyOrder("CLAUDE:ADOPTED:OK",
                         "CODEX:ADOPTED:OK");
-        assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT job_id) FROM worker_run WHERE production_request_id = ?",
+        assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT job_id) FROM worker_run WHERE production_request_id = ? "
+                + "AND exchange_kind = 'STAGE'",
                 Integer.class, id)).isEqualTo(4); // DISCOVER, RESEARCH, SCRIPT, SCENES
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_script_approval WHERE production_request_id = ?",
                 Integer.class, id)).isEqualTo(1);
@@ -266,8 +347,12 @@ class LocalWorkerE2eIT {
         assertThat(hub.open()).isZero();
 
         assumeTrue(FFMPEG != null, "real FFmpeg media environment not configured");
-        for (int i = 0; i < 6 && "RUNNING".equals(requestStatus(id)); i++) {
-            executor.runOnce("local-worker-e2e-media");
+        // RENDER waits for Claude's edit plan from the local Worker, then renders it
+        Instant end = Instant.now().plus(Duration.ofMinutes(4));
+        while ("RUNNING".equals(requestStatus(id)) && Instant.now().isBefore(end)) {
+            if (!executor.runOnce("local-worker-e2e-media")) {
+                Thread.sleep(300);
+            }
         }
         assertThat(requestStatus(id)).as(describe(id)).isEqualTo("SUCCEEDED");
         JsonNode media = body(PATH + "/" + id + "/media");
@@ -288,8 +373,167 @@ class LocalWorkerE2eIT {
             Files.createDirectories(Path.of(out));
             Files.write(Path.of(out).resolve("v2-05c-local-worker.mp4"), content);
         }
+        verifyEdit(id, content);
+        BigDecimal cost = new BigDecimal(body(PATH + "/" + id).path("recognizedKrw").asString());
+        assertThat(cost).isEqualByComparingTo(jdbc.queryForObject("SELECT SUM(r.recognized_cost_krw) FROM "
+                + "provider_operation o JOIN budget_reservation r ON r.id = o.reservation_id WHERE "
+                + "o.production_request_id = ?", BigDecimal.class, id));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation o JOIN budget_reservation r ON "
+                + "r.id = o.reservation_id WHERE o.production_request_id = ? AND (o.status <> 'SETTLED' OR "
+                + "o.applied_at IS NULL OR r.reserved_remaining_krw <> 0)", Integer.class, id)).isZero();
         await(() -> "COMPLETED".equals(jdbc.queryForObject("SELECT state FROM request_automation_grant WHERE "
                 + "production_request_id = ?", String.class, id)), Duration.ofSeconds(20), () -> describe(id));
+    }
+
+    /**
+     * The applied edit plan is what the MP4 holds: the measured actions got their material's sound at the measured
+     * hit, shots without an action got none, and the picture of a shot starts where the plan's used part starts.
+     */
+    private void verifyEdit(long id, byte[] mp4) throws Exception {
+        assertThat(jdbc.queryForList("SELECT state FROM production_edit_task WHERE production_request_id = ?",
+                String.class, id)).containsExactly("APPLIED");
+        assertThat(jdbc.queryForList("SELECT CONCAT(role, ':', state, ':', exit_class) FROM worker_run WHERE "
+                + "production_request_id = ? AND exchange_kind = 'EDIT'", String.class, id))
+                .containsExactly("CLAUDE:ADOPTED:OK");
+        assertThat(jdbc.queryForObject("SELECT attempts FROM production_step WHERE production_request_id = ? AND "
+                + "stage = 'RENDER'", Integer.class, id)).isEqualTo(1); // waiting for the edit cost no attempt
+        JsonNode edit = json.readTree(jdbc.queryForObject("SELECT a.lineage_json FROM production_media_asset a JOIN "
+                + "production_media_item i ON i.id = a.item_id WHERE i.production_request_id = ? AND a.role = 'MP4' "
+                + "AND a.state = 'FINAL'", String.class, id)).path("edit");
+        assertThat(edit.path("planSha256").asString()).isEqualTo(jdbc.queryForObject("SELECT plan_sha256 FROM "
+                + "production_edit_task WHERE production_request_id = ?", String.class, id));
+        List<String> refined = new ArrayList<>();
+        edit.path("events").forEach(e -> {
+            if ("REFINED".equals(e.path("status").asString())) {
+                refined.add(e.path("material").asString() + "@" + e.path("shotId").asString());
+            }
+        });
+        assertThat(refined).as(edit.path("events").toString()).hasSize(2)
+                .anyMatch(e -> e.startsWith("METAL@")).anyMatch(e -> e.startsWith("PAPER@"));
+        Map<String, JsonNode> placements = new LinkedHashMap<>();
+        edit.path("placements").forEach(pl -> placements.put(pl.path("soundId").asString(), pl));
+        assertThat(placements.keySet()).as(edit.toString()).containsExactlyInAnyOrder("metal-clank", "paper-flop",
+                "calm-bed");
+        short[] audio = audio(mp4);
+        for (var sound : List.of(SOUNDS.get(0), SOUNDS.get(1))) {
+            JsonNode placed = placements.get(sound.id());
+            int hit = (int) (placed.path("startSample").asLong() + IMPACT - placed.path("offsetSamples").asLong());
+            double at = tone(audio, hit, 2_400, sound.hz());
+            double before = tone(audio, hit - 9_600, 2_400, sound.hz());
+            System.out.println("placed " + sound.id() + " event " + placed.path("eventId").asString() + " start "
+                    + placed.path("startSample").asLong() + " hit sample " + hit + " (" + hit / 48 + " ms) energy "
+                    + at + " before " + before);
+            assertThat(at).as(sound.id() + " at its hit").isGreaterThan(20 * Math.max(before, 1e-3));
+        }
+        // shots without a measured action carry no Foley: no metal or paper tone anywhere outside the two hits
+        JsonNode input = json.readTree(jdbc.queryForObject("SELECT input_json FROM production_edit_task WHERE "
+                + "production_request_id = ?", String.class, id));
+        Map<String, JsonNode> uses = new LinkedHashMap<>();
+        edit.path("shots").forEach(shot -> uses.put(shot.path("shotId").asString(), shot));
+        double loudest = Math.min(tone(audio, hitOf(placements.get("metal-clank")), 2_400, 5000),
+                tone(audio, hitOf(placements.get("paper-flop")), 2_400, 7500));
+        boolean compared = false;
+        for (JsonNode shot : input.path("shots")) {
+            String shotId = shot.path("id").asString();
+            boolean action = refined.stream().anyMatch(e -> e.endsWith("@" + shotId));
+            int from = shot.path("startFrame").asInt() * 1_600;
+            int to = shot.path("endFrame").asInt() * 1_600;
+            if (!action) {
+                for (int at = from; at + 2_400 <= to; at += 2_400) {
+                    assertThat(tone(audio, at, 2_400, 5000)).as("metal in " + shotId).isLessThan(loudest / 20);
+                    assertThat(tone(audio, at, 2_400, 7500)).as("paper in " + shotId).isLessThan(loudest / 20);
+                }
+            }
+            int use = uses.get(shotId).path("useStartFrame").asInt();
+            if (!compared && !action && use >= 6 && shot.path("transitionIn").asInt() == 0
+                    && shot.path("transitionOut").asInt() == 0) {
+                int t = shot.path("startFrame").asInt() + 5;
+                byte[] shown = frame(mp4, t);
+                byte[] planned = frame(clip(id, shotId), use + 5);
+                byte[] unedited = frame(clip(id, shotId), 5);
+                double toPlanned = difference(shown, planned);
+                double toUnedited = difference(shown, unedited);
+                System.out.println("shot " + shotId + " uses clip from " + use + ": frame difference to planned "
+                        + toPlanned + ", to unedited " + toUnedited);
+                assertThat(toPlanned).isLessThan(toUnedited).isLessThan(8);
+                compared = true;
+            }
+        }
+        assertThat(compared).as("a shot without action whose used part starts later").isTrue();
+    }
+
+    private static int hitOf(JsonNode placed) {
+        return (int) (placed.path("startSample").asLong() + IMPACT - placed.path("offsetSamples").asLong());
+    }
+
+    /** Goertzel power of one frequency over a window, per sample. */
+    private static double tone(short[] pcm, int from, int length, double hz) {
+        double w = 2 * Math.PI * hz / 48_000;
+        double c = 2 * Math.cos(w);
+        double s1 = 0;
+        double s2 = 0;
+        for (int i = Math.max(0, from); i < Math.min(pcm.length, from + length); i++) {
+            double s0 = pcm[i] / 32768.0 + c * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        return (s1 * s1 + s2 * s2 - c * s1 * s2) / length;
+    }
+
+    private Path clip(long id, String shot) {
+        String relative = jdbc.queryForObject("SELECT a.relative_path FROM production_media_asset a JOIN "
+                + "production_media_item i ON i.id = a.item_id WHERE i.production_request_id = ? AND "
+                + "a.role = 'NORMALIZED_VIDEO' AND a.state = 'FINAL' AND i.target_key LIKE ?", String.class, id,
+                "video:" + shot + "@%");
+        return Path.of(context().getEnvironment().getProperty("ai-studio.production.media.storage-root"))
+                .resolve(relative);
+    }
+
+    @Autowired org.springframework.context.ApplicationContext appContext;
+
+    private org.springframework.context.ApplicationContext context() {
+        return appContext;
+    }
+
+    private static short[] audio(byte[] mp4) throws Exception {
+        Path file = Files.createTempFile("lw-final-", ".mp4");
+        Files.write(file, mp4);
+        byte[] raw = ffmpeg(List.of("-v", "error", "-i", file.toString(), "-vn", "-ac", "1", "-ar", "48000", "-f",
+                "s16le", "pipe:1"));
+        short[] out = new short[raw.length / 2];
+        java.nio.ByteBuffer.wrap(raw).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(out);
+        return out;
+    }
+
+    private static byte[] frame(byte[] mp4, int index) throws Exception {
+        Path file = Files.createTempFile("lw-frame-", ".mp4");
+        Files.write(file, mp4);
+        return frame(file, index);
+    }
+
+    private static byte[] frame(Path video, int index) throws Exception {
+        return ffmpeg(List.of("-v", "error", "-i", video.toString(), "-an", "-vf", "select=eq(n\\," + index
+                + "),scale=96:160:flags=area,format=gray", "-frames:v", "1", "-f", "rawvideo", "pipe:1"));
+    }
+
+    private static double difference(byte[] a, byte[] b) {
+        assertThat(a).hasSize(96 * 160);
+        assertThat(b).hasSize(96 * 160);
+        long sum = 0;
+        for (int i = 0; i < a.length; i++) {
+            sum += Math.abs((a[i] & 255) - (b[i] & 255));
+        }
+        return (double) sum / a.length;
+    }
+
+    private static byte[] ffmpeg(List<String> arguments) throws Exception {
+        String suffix = System.getProperty("os.name").startsWith("Windows") ? ".exe" : "";
+        List<String> command = new ArrayList<>(List.of(Path.of(FFMPEG).resolve("ffmpeg" + suffix).toString()));
+        command.addAll(arguments);
+        Process process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        byte[] out = process.getInputStream().readAllBytes();
+        assertThat(process.waitFor()).isZero();
+        return out;
     }
 
     private long request() throws Exception {

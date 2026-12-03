@@ -11,7 +11,13 @@ import org.apache.ibatis.annotations.Update;
 interface LocalWorkerMapper {
     record Grant(long requestId, String mode, String state, String reason, int version) {}
 
-    record Task(long id, long requestId, String task, int failureNo, int waitNo, int failureLimit, int version) {}
+    record Task(long id, long requestId, String task, int failureNo, int waitNo, int failureLimit, int approvedRetries,
+            int version) {
+        /** Confirmed failures beyond the frozen limit and the runs a person allowed: the task waits for a person. */
+        boolean exhausted() {
+            return failureNo > failureLimit + approvedRetries;
+        }
+    }
 
     @Insert("""
             INSERT INTO request_automation_grant(production_request_id, mode, state, started_by)
@@ -77,7 +83,7 @@ interface LocalWorkerMapper {
 
     @Select("""
             SELECT id, production_request_id AS requestId, task, failure_no AS failureNo, wait_no AS waitNo,
-                   failure_limit AS failureLimit, version
+                   failure_limit AS failureLimit, approved_retries AS approvedRetries, version
             FROM worker_task WHERE production_request_id = #{requestId} AND task = #{task}
             """)
     Task task(long requestId, String task);
@@ -90,22 +96,53 @@ interface LocalWorkerMapper {
     int countFailure(long id, int version);
 
     @Insert("""
-            INSERT INTO worker_run(production_request_id, worker_task_id, job_id, exchange_attempt, lease_epoch, role,
-                                   worker_instance, state)
-            VALUES (#{requestId}, #{taskId}, #{jobId}, #{attempt}, #{epoch}, #{role}, #{instance}, 'AUTHORIZED')
+            INSERT INTO worker_run(production_request_id, worker_task_id, exchange_kind, job_id, exchange_attempt,
+                                   lease_epoch, role, worker_instance, state)
+            VALUES (#{requestId}, #{taskId}, #{kind}, #{jobId}, #{attempt}, #{epoch}, #{role}, #{instance}, 'AUTHORIZED')
             """)
-    int authorize(long requestId, long taskId, long jobId, int attempt, long epoch, String role, String instance);
+    int authorize(long requestId, long taskId, String kind, long jobId, int attempt, long epoch, String role,
+            String instance);
 
     @Update("""
             UPDATE worker_run SET state = #{to}, exit_class = COALESCE(#{exit}, exit_class), updated_at = UTC_TIMESTAMP(6)
-            WHERE job_id = #{jobId} AND exchange_attempt = #{attempt} AND lease_epoch = #{epoch} AND role = #{role}
-              AND state = #{from}
+            WHERE exchange_kind = #{kind} AND job_id = #{jobId} AND exchange_attempt = #{attempt}
+              AND lease_epoch = #{epoch} AND role = #{role} AND state = #{from}
             """)
-    int move(long jobId, int attempt, long epoch, String role, String from, String to, String exit);
+    int move(String kind, long jobId, int attempt, long epoch, String role, String from, String to, String exit);
+
+    @Select("""
+            SELECT COUNT(DISTINCT lease_epoch) FROM worker_run
+            WHERE exchange_kind = #{kind} AND job_id = #{jobId} AND exchange_attempt = #{attempt}
+            """)
+    int claims(String kind, long jobId, int attempt);
 
     /** Runs left open by an earlier backend process. */
     @Update("UPDATE worker_run SET state = 'CANCELLED', updated_at = UTC_TIMESTAMP(6) WHERE state = 'AUTHORIZED'")
     int cancelAuthorized();
+
+    @Select("""
+            SELECT id, production_request_id AS requestId, task, failure_no AS failureNo, wait_no AS waitNo,
+                   failure_limit AS failureLimit, approved_retries AS approvedRetries, version
+            FROM worker_task WHERE production_request_id = #{requestId} ORDER BY id
+            """)
+    List<Task> tasks(long requestId);
+
+    /** A person allows one more run of a paused task; the failure counter is kept. */
+    @Update("""
+            UPDATE worker_task SET approved_retries = approved_retries + 1, version = version + 1
+            WHERE id = #{id} AND version = #{version}
+            """)
+    int approveRetry(long id, int version);
+
+    record Run(String kind, long jobId, int attempt, String role, String state, String exitClass,
+            java.time.LocalDateTime updatedAt) {}
+
+    @Select("""
+            SELECT exchange_kind AS kind, job_id AS jobId, exchange_attempt AS attempt, role, state,
+                   exit_class AS exitClass, updated_at AS updatedAt
+            FROM worker_run WHERE production_request_id = #{requestId} ORDER BY id DESC LIMIT 12
+            """)
+    List<Run> runs(long requestId);
 
     @Select("SELECT DISTINCT production_request_id FROM worker_run WHERE state IN ('STARTING', 'RUNNING')")
     List<Long> unconfirmedRequests();
@@ -117,8 +154,8 @@ interface LocalWorkerMapper {
     int unconfirm(long requestId);
 
     @Select("""
-            SELECT state FROM worker_run WHERE job_id = #{jobId} AND exchange_attempt = #{attempt}
-              AND lease_epoch = #{epoch} AND role = #{role}
+            SELECT state FROM worker_run WHERE exchange_kind = #{kind} AND job_id = #{jobId}
+              AND exchange_attempt = #{attempt} AND lease_epoch = #{epoch} AND role = #{role}
             """)
-    String runState(long jobId, int attempt, long epoch, String role);
+    String runState(String kind, long jobId, int attempt, long epoch, String role);
 }
