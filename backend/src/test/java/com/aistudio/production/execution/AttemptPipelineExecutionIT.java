@@ -345,6 +345,64 @@ class AttemptPipelineExecutionIT {
         assertThat(open(late)).isZero();
     }
 
+    @Test
+    void aOneBytePartialDoesNotPreventRedeliveryOfTheSameAttempt() throws Exception {
+        long id = request("3000", spec(null));
+        suppliers.interruptWrite = true;
+        run();
+        assertThat(steps(id)).containsEntry("TTS", "RECOVERY_REQUIRED");
+        assertThat(suppliers.sent).containsExactly("tts");
+        var deadline = deadline(id);
+        var partial = narrationPartial(id);
+        assertThat(java.nio.file.Files.size(partial)).isEqualTo(1);
+
+        suppliers.interruptWrite = false;
+        suppliers.polls = op -> suppliers.executed(op, "tts");
+        long operation = jdbc.queryForObject("SELECT id FROM provider_operation WHERE production_request_id = ?", Long.class, id);
+        long step = jdbc.queryForObject("SELECT production_step_id FROM provider_operation WHERE id = ?", Long.class, operation);
+        var delivery = (Observation.Produced) suppliers.executed(operation, "tts");
+        assertThatThrownBy(() -> attempts.recoverFiles(new StepOwner(id, step, "stale", 1), operation, delivery.payloads()))
+                .hasMessageContaining("lease is not current");
+        assertThat(java.nio.file.Files.size(partial)).isEqualTo(1);
+        due(id);
+        stopBeforeUse();
+        assertThat(deadline(id)).isEqualTo(deadline);
+        assertThat(recognized(id)).isEqualByComparingTo("100");
+        var receipt = jdbc.queryForMap("SELECT id, receipt_event_id, receipt_outcome FROM provider_operation "
+                + "WHERE production_request_id = ?", id);
+        assertThat(receipt).containsEntry("receipt_outcome", "RESULT_ADOPTED");
+        var pcm = java.nio.file.Files.readAllBytes(storedFile(id));
+
+        due(id);
+        run();
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(suppliers.sent.stream().filter("tts"::equals)).hasSize(1);
+        assertThat(jdbc.queryForMap("SELECT id, receipt_event_id, receipt_outcome FROM provider_operation WHERE id = ?",
+                receipt.get("id"))).isEqualTo(receipt);
+        assertThat(java.nio.file.Files.readAllBytes(storedFile(id))).isEqualTo(pcm);
+        assertThat(recognized(id)).isEqualByComparingTo("640");
+    }
+
+    @Test
+    void completePartialsLeftBeforeDatabaseRegistrationCanBeRedelivered() throws Exception {
+        long id = request("3000", spec(null));
+        jdbc.execute("CREATE OR REPLACE TRIGGER trg_test_no_stage BEFORE INSERT ON production_media_asset FOR EACH ROW "
+                + "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test stop before registration'");
+        try {
+            run();
+        } finally {
+            jdbc.execute("DROP TRIGGER trg_test_no_stage");
+        }
+        assertThat(java.nio.file.Files.size(narrationPartial(id))).isGreaterThan(1);
+        assertThat(recognized(id)).isZero();
+        suppliers.polls = op -> suppliers.executed(op, "tts");
+        due(id);
+        run();
+        assertThat(steps(id)).containsEntry("IMAGE", "SUCCEEDED");
+        assertThat(suppliers.sent.stream().filter("tts"::equals)).hasSize(1);
+        assertThat(recognized(id)).isEqualByComparingTo("640");
+    }
+
     /** A receipt whose files were stored but not yet applied is finished from the stored files, without any supplier. */
     @Test
     void aSettledReceiptIsReusedAfterAStopBetweenSettlementAndItsUse() throws Exception {
@@ -592,6 +650,16 @@ class AttemptPipelineExecutionIT {
         return mediaRoot().resolve(jdbc.queryForObject("SELECT a.relative_path FROM production_media_asset a JOIN "
                 + "production_media_item i ON i.id = a.item_id WHERE i.production_request_id = ? AND a.role = 'PCM_AUDIO' "
                 + "AND a.state = 'FINAL'", String.class, id));
+    }
+
+    private java.nio.file.Path narrationPartial(long id) {
+        var relative = jdbc.queryForObject("""
+                SELECT CONCAT('workspace/', r.channel_id, '/', r.content_id, '/', r.run_id, '/attempts/',
+                              i.id, '/', i.attempt_no, '/SOURCE_AUDIO.partial')
+                FROM production_media_item i JOIN production_request r ON r.id = i.production_request_id
+                WHERE r.id = ? AND i.kind = 'TTS'
+                """, String.class, id);
+        return mediaRoot().resolve(relative);
     }
 
     private java.nio.file.Path mediaRoot() {
@@ -889,6 +957,7 @@ class AttemptPipelineExecutionIT {
         private int frames;
         private boolean stopBeforeReview;
         private boolean failWrites;
+        private boolean interruptWrite;
         private long writeDelayMs;
 
         void reset() {
@@ -903,6 +972,7 @@ class AttemptPipelineExecutionIT {
             frames = 150;
             stopBeforeReview = false;
             failWrites = false;
+            interruptWrite = false;
             onReview = () -> { };
         }
 
@@ -937,6 +1007,26 @@ class AttemptPipelineExecutionIT {
                         }
                         pause(writeDelayMs);
                         writeDelayMs = 0;
+                        if (interruptWrite) {
+                            return new java.io.InputStream() {
+                                private boolean started;
+
+                                @Override
+                                public int read(byte[] buffer) throws java.io.IOException {
+                                    if (started) {
+                                        throw new java.io.IOException("the download broke off after one byte");
+                                    }
+                                    started = true;
+                                    buffer[0] = content[0];
+                                    return 1;
+                                }
+
+                                @Override
+                                public int read() {
+                                    throw new UnsupportedOperationException();
+                                }
+                            };
+                        }
                         return new java.io.ByteArrayInputStream(content);
                     });
         }

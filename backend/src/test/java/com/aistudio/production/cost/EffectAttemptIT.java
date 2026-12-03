@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -39,12 +40,14 @@ import com.aistudio.audit.AuditService.Actor;
 import com.aistudio.budget.BudgetControlService;
 import com.aistudio.budget.BudgetPolicyService;
 import com.aistudio.channel.ChannelService;
+import com.aistudio.content.command.CanonicalJson;
 import com.aistudio.production.contract.EffectKey;
 import com.aistudio.production.contract.ProductionCostPort;
 import com.aistudio.production.contract.ProductionCostPort.Evidence;
 import com.aistudio.production.contract.ProductionCostPort.Outcome;
 import com.aistudio.production.contract.ProductionCostPort.PricedRequest;
 import com.aistudio.production.contract.ProductionCostPort.StepOwner;
+import com.aistudio.production.contract.ProductionSpec;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.cost.EffectAttemptService.Call;
 import com.aistudio.production.cost.EffectAttemptService.Kind;
@@ -100,6 +103,24 @@ class EffectAttemptIT {
             control.setSpending(true, "attempt test", control.get().version(),
                     Actor.admin(ApiTestSupport.admin(accounts, jdbc).id()));
         }
+    }
+
+    @Test
+    void preReferenceVideoInputDoesNotOverwriteOrResendAnExistingReceipt() throws Exception {
+        StepOwner owner = owner();
+        var target = new Target("video:A", 1, 1);
+        var shot = new ProductionSpec.Shot("A", List.of("S1"), "a field", "slow push", List.of(), List.of(), 0);
+        String image = "e".repeat(64);
+        // videoInput at eb335d4, before reference hashes became part of the video identity.
+        String oldInput = CanonicalJson.sha256(Map.of("kind", "video", "prompt", shot.videoPrompt(),
+                "mustNot", shot.mustNot(), "image", image, "seconds", 5));
+        String newInput = ProductionSpec.videoInput(shot, image, 5, List.of());
+        assertThat(newInput).isNotEqualTo(oldInput);
+        Result receipt = execute(owner, target, oldInput, executed());
+        attempts.apply(owner, receipt.operationId());
+        assertThatThrownBy(() -> execute(owner, target, newInput, executed())).isInstanceOf(ApiException.class);
+        assertThat(execute(owner, target, oldInput, executed())).isEqualTo(receipt);
+        assertThat(sends.get()).isEqualTo(1);
     }
 
     @Test

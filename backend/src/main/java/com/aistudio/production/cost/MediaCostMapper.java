@@ -66,6 +66,9 @@ interface MediaCostMapper {
             """)
     List<Asset> assets(long itemId);
 
+    @Select("SELECT EXISTS(SELECT 1 FROM production_media_asset WHERE item_id = #{itemId} AND attempt_no = #{attemptNo})")
+    boolean registered(long itemId, int attemptNo);
+
     @Insert("""
             INSERT INTO production_media_asset(item_id, role, attempt_no, writer_epoch, relative_path,
                     mime_type, byte_length, sha256, lineage_json, rights_json, state, created_at)

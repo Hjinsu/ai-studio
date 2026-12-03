@@ -1,6 +1,7 @@
 package com.aistudio.production.cost;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -119,27 +120,33 @@ class AttemptFiles {
             return State.FAILED;
         }
         try {
-            var assets = media.assets(item.id());
-            if (assets.isEmpty() && payloads != null && !item.expired()) {
-                stage(owner, item, payloads);
-                assets = media.assets(item.id());
-            }
-            if (!roles(item).equals(assets.stream().map(MediaCostMapper.Asset::role).collect(Collectors.toSet()))) {
-                return media.read(item.id()).expired() ? State.FAILED : State.PENDING;
-            }
             var store = store();
-            for (var asset : assets) {
-                if (!attempt(item).relativePath(asset.role()).equals(asset.relativePath())) {
-                    return State.FAILED;
-                }
-                store.commit(attempt(item), asset.role(), identity(asset));
-            }
-            return State.READY;
-        } catch (IOException e) {
-            return item.expired() ? State.FAILED : State.PENDING;
+            return store.tryWithStagingLock(attempt(item), () -> adoptLocked(owner, item, payloads, store))
+                    .orElse(State.PENDING);
+        } catch (IOException | UncheckedIOException e) {
+            return media.read(item.id()).expired() ? State.FAILED : State.PENDING;
         } catch (IllegalArgumentException unusable) {
             return State.FAILED;
         }
+    }
+
+    private State adoptLocked(StepOwner owner, MediaCostMapper.Item item, List<Payload> payloads,
+            WorkspaceMediaStore store) throws IOException {
+        var assets = media.assets(item.id());
+        if (assets.isEmpty() && payloads != null) {
+            stage(owner, item, payloads, store);
+            assets = media.assets(item.id());
+        }
+        if (!roles(item).equals(assets.stream().map(MediaCostMapper.Asset::role).collect(Collectors.toSet()))) {
+            return media.read(item.id()).expired() ? State.FAILED : State.PENDING;
+        }
+        for (var asset : assets) {
+            if (!attempt(item).relativePath(asset.role()).equals(asset.relativePath())) {
+                return State.FAILED;
+            }
+            store.commit(attempt(item), asset.role(), identity(asset));
+        }
+        return State.READY;
     }
 
     /** @return the bundle hash when adopted, null when the set changed or the attempt failed */
@@ -207,33 +214,56 @@ class AttemptFiles {
         }
     }
 
-    private void stage(StepOwner owner, MediaCostMapper.Item item, List<Payload> payloads) throws IOException {
-        if (payloads.size() != roles(item).size()
-                || !roles(item).equals(payloads.stream().map(Payload::role).collect(Collectors.toSet()))) {
-            throw new IllegalArgumentException("Incomplete media bundle");
+    private boolean canStage(StepOwner owner, MediaCostMapper.Item item) {
+        var request = costs.lockRequest(owner.requestId());
+        if (!costs.owns(owner.requestId(), owner.leaseOwner(), owner.leaseEpoch())) {
+            throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The step lease is not current.");
         }
-        var store = store();
+        var current = media.lock(owner.requestId(), owner.stepId(), item.id());
+        return current != null && "PROVEN".equals(current.state()) && Objects.equals(current.operationId(), item.operationId())
+                && attempt(current).equals(attempt(item)) && !current.expired() && !request.cancelled()
+                && !media.registered(item.id(), item.attemptNo());
+    }
+
+    private void stage(StepOwner owner, MediaCostMapper.Item item, List<Payload> payloads, WorkspaceMediaStore store)
+            throws IOException {
+        var attempt = attempt(item);
+        boolean writable = transactions.execute(() -> {
+            if (!canStage(owner, item)) {
+                return false;
+            }
+            if (payloads.size() != roles(item).size()
+                    || !roles(item).equals(payloads.stream().map(Payload::role).collect(Collectors.toSet()))) {
+                throw new IllegalArgumentException("Incomplete media bundle");
+            }
+            for (Payload payload : payloads) {
+                MediaMetadata.require(payload, json);
+            }
+            try {
+                for (Payload payload : payloads) {
+                    store.discardUnregisteredPartial(attempt, payload.role());
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            return true;
+        });
+        if (!writable) {
+            return;
+        }
         List<MediaStore.FileIdentity> identities = new ArrayList<>();
         for (Payload payload : payloads) {
-            MediaMetadata.require(payload, json);
             try (var stream = payload.content().open()) {
-                identities.add(store.stage(attempt(item), payload.role(), stream, payload.byteLimit()));
+                identities.add(store.stage(attempt, payload.role(), stream, payload.byteLimit()));
             }
         }
         transactions.run(() -> {
-            costs.lockRequest(owner.requestId());
-            if (!costs.owns(owner.requestId(), owner.leaseOwner(), owner.leaseEpoch())) {
-                throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The step lease is not current.");
-            }
-            if (!media.assets(item.id()).isEmpty()) {
-                return; // another recovery staged the same delivery
-            }
-            if (media.read(item.id()).expired()) {
-                return; // the download ended after the fixed deadline
+            if (!canStage(owner, item)) {
+                return; // The download ended after cancellation or the fixed deadline.
             }
             for (int i = 0; i < payloads.size(); i++) {
                 Payload payload = payloads.get(i);
-                media.stage(item.id(), payload.role(), owner.leaseEpoch(), attempt(item).relativePath(payload.role()),
+                media.stage(item.id(), payload.role(), owner.leaseEpoch(), attempt.relativePath(payload.role()),
                         payload.mimeType(), identities.get(i).bytes(), identities.get(i).sha256(), payload.lineageJson(),
                         payload.rightsJson());
             }

@@ -9,11 +9,29 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.aistudio.production.contract.ProductionSpec.Reference;
+import com.aistudio.production.contract.ProductionSpec.View;
 import com.aistudio.shared.api.ApiException;
 
 import tools.jackson.databind.json.JsonMapper;
 
 class CharacterReferencesTest {
+    @Test
+    void aPreFileReferenceKeepsItsIdentityButCannotBeReadAsANewReference(@TempDir Path root) throws Exception {
+        var json = JsonMapper.builder().build();
+        register(root, "1.0");
+        var library = new CharacterReferences(root.toString(), json);
+        var current = library.load().getFirst();
+        var old = json.readValue("""
+                {"characterId":"NOVA","version":"1.0","view":"SIDE","sha256":"%s","approved":true}
+                """.formatted(current.sha256()), Reference.class);
+        assertThat(old.file()).isNull();
+        assertThat(old.version()).isEqualTo("1.0");
+        assertThat(old.view()).isEqualTo(View.SIDE);
+        assertThat(old.sha256()).isEqualTo(current.sha256());
+        assertThatThrownBy(() -> library.read(old)).hasMessageContaining("missing or changed");
+    }
+
     /** A new version becomes the one new requests freeze; what earlier requests froze keeps its own file. */
     @Test
     void aNewVersionIsUsedByNewRequestsOnly(@TempDir Path root) throws Exception {

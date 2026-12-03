@@ -15,6 +15,20 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05B-IMPL-FIX3 · IMPLEMENTED · 독립 검증 전 (2026-12-03 KST)
+
+- **담당과 범위**: Codex, `feat/v2-05b-fake-core`, 기준 `67ab807`, 3차 리뷰 `48f87f3`. 변경은 `AttemptFiles`, `MediaCostMapper`, `WorkspaceMediaStore`, 관련 테스트 네 파일 및 이 상태·배정 기록이다.
+- **III-RV-01**: 파일을 쓰다 중단되거나 파일 쓰기 후 DB 등록이 롤백되면 고정 `.partial`이 남아 같은 시도의 `CREATE_NEW`를 막았다. 동일 시도의 저장소 잠금으로 검사·정리·쓰기·DB 등록을 직렬화한다. 요청 행을 잠근 상태에서 현재 lease, PROVEN 상태, 미취소·기한 내, DB에 등록된 자산 부재를 확인한 뒤 해당 role의 partial만 정리한다. 다운로드 동안 요청 행 잠금을 해제하고 등록 직전에 조건을 재검사한다. FINAL·receipt·비용·원래 기한을 보존한다.
+- **기존 진행 요청**: 구형 참조 JSON의 버전·방향·해시는 읽히지만 `file`은 null이라 참조 사용이 거절된다. 참조 없는 샷도 새 영상 입력 해시와 기존 값이 달라 이미 발급된 operation의 재개는 충돌한다. 원래 해시의 receipt 재사용과 중복 발송 차단을 검증했다. 운영 V19~V21 미적용 기록과 알려진 v2-media-3 시험이 가짜 공급자 격리 DB였다는 기록에 근거해 구형 개발 요청 변환은 추가하지 않았다. 보존할 활성 요청이 발견되면 DB·파일·receipt를 보존하고 해당 버전과의 재개 호환성을 격리 복제본에서 먼저 확인한다.
+- **옛 V21 적용 DB**: 운영 미적용 근거는 이 문서의 구현 이력과 `origin/main`의 V21 이력 부재다. 운영 DB와 기존 격리 DB에는 접속하지 않았다. 옛 V21 성공 체크섬은 `1362780466`, 수정본은 `286377727`이다. 양쪽은 같은 최종 DDL을 목표로 하나 수정본만 V20 revision의 `exchange_ref`, `reviewer`, `policy_version`을 backfill한다.
+  - **폐기 가능한 격리 DB**: 옛 인스턴스를 건드리지 않고 새 격리 DB에서 V1~V21을 적용한다. 구형 데이터 회귀에는 V20 복제본 또는 검증된 fixture를 쓴다.
+  - **보존이 필요한 DB**: DB와 파일을 먼저 백업하고 격리 복제본에서 Flyway 이력의 성공·체크섬, V21 DDL·제약·트리거, 빈 `exchange_ref` 등 V20 revision 데이터, 승인·receipt·원장을 확인한다. 옛 V21 성공 및 스키마 일치가 확인돼도 체크섬 정합과 데이터 보정을 별도 검증한다. 데이터 보정이 필요하면 기존 적용 이력을 유지하고 승인된 후속 migration 경로를 검토한다. 실패 이력 또는 일부 DDL만 적용됐다면 승인된 V20 백업 복원 경로를 우선 검토한다. `repair`는 backfill을 실행하지 않으며, 기록 정합 조치도 복제본 검증과 별도 승인 뒤에만 적용한다.
+- **실행 결과**: 기준 코드에서 `aOneBytePartialDoesNotPreventRedeliveryOfTheSameAttempt`가 재전달 뒤 미정산 상태(KRW 0)로 실패했다. 별도 Windows JVM 두 개는 동일 시도 쓰기 중 두 번째 JVM의 잠금 획득과 삭제가 차단되고 첫 JVM이 원래 2바이트를 쓰는 것을 확인했다.
+  - JDK 21에서 `gradlew.bat :backend:test --tests '*WorkspaceMediaStoreTest' --tests '*CharacterReferencesTest' --tests '*ProductionSpecTest' --tests '*MigrationConventionTest'`로 17건 통과. 기존 FINAL, 쓰는 중인 partial, 다른 요청·시도 파일과 구형 참조 JSON을 검증했다.
+  - `gradlew.bat :backend:integrationTest --tests '*AttemptPipelineExecutionIT' --tests '*EffectAttemptIT' --tests '*AttemptProductionE2eIT' --tests '*DatabaseUpgradeIT' --tests '*ScriptApprovalIT' --no-build-cache`를 새 임시 MariaDB 11.8(loopback 3348)·FFmpeg 환경에서 실행했다. 58건 통과. 1바이트 중단과 DB 등록 전 롤백의 재전달, 만료 lease·만료 기한 차단, 원래 receipt 및 정산 재사용, 가짜 공급자 1회 dispatch, 기존 대본 승인과 V20 업그레이드를 포함한다. bootJar 빌드도 통과했다.
+  - 임시 DB에서 옛 V21을 적용한 뒤 수정본 Flyway 검증으로 `CHECKSUM_MISMATCH`를 재현했다. 양쪽 DB의 revision·spending hold·media item·media asset 테이블 DDL도 일치했다. 기존 DB의 repair·clean·체크섬 변경은 실행하지 않았다.
+- **다음**: FIX3 HEAD 독립 검증과 사용자 승인. 운영 기본값, 유료 공급자, 구독 Worker, NOVA 원본·UI 및 V2-05C 제품 통합에 변경 없음.
+
 ### V2-05B-IMPL-FIX2 · IMPLEMENTED · 재검토 전 (2026-12-02 KST)
 
 - **브랜치**: `feat/v2-05b-fake-core`(기준 `7dde3f8`). Codex 2차 구현 리뷰(`9c3f991`) II-RV-01~05 수정, NOVA 1.1 등록, 실제 브라우저 시험.
@@ -23,7 +37,7 @@
   - II-RV-02 `939f3de`: 정산 뒤 파일 유실. 내용이 다르거나 시도 폴더는 있는데 파일이 없으면 확정 유실, 저장소에 닿지 않으면 최초 24시간 기한까지 대기한다. 확정 유실은 receipt·비용을 유지하고 item만 FAILED, `MEDIA_RESULT_UNRECOVERABLE` 보류로 사람이 결정한다(승인하면 새 예약으로 재생성). 취소는 파일 검증 없이 종료한다.
   - II-RV-03 `939f3de`: 기한이 지난 뒤 도착하거나 기한을 넘겨 끝난 다운로드는 채택하지 않는다(기한 시각 자체 포함). 기한 안에 staging한 파일과 발급된 receipt는 계속 쓴다.
   - II-RV-04 `939f3de`: `subtitlesEnabled=true` 채널의 `v2-media-3` 접수를 `POLICY_VIOLATION`으로 거부한다. 다른 파이프라인은 바꾸지 않았다.
-  - II-RV-05 `e0cf9c4`: V21이 기존 revision에 `v20:<id>`를 채운 뒤 고유 키를 만든다. V21은 운영 미적용이라 직접 고치고 해시를 재등록했다. **옛 V21을 적용한 격리 DB는 `flyway repair`(checksum 갱신)가 필요하다**(스키마는 같음). UI 시험 DB(3318)의 checksum 한 행을 갱신했다.
+  - II-RV-05 `e0cf9c4`: V21이 기존 revision에 `v20:<id>`를 채운 뒤 고유 키를 만든다. V21은 운영 미적용이라 직접 고치고 해시를 재등록했다. UI 시험 DB(3318)의 checksum 한 행을 갱신했다. 기존 격리 DB 처리 기준은 위 FIX3 기록을 따른다.
 - **NOVA 1.1**(`9f4c2c1`): manifest `docs/guides/nova-1.1-references.json`. 원본 `%USERPROFILE%\AI-Studio-Assets\characters\nova\1.1`(무수정), 등록 `C:\Users\rlead\AI-Studio-UI-Test\characters\nova\1.1`. 신규 요청의 기본이며 1.0 기록은 유지한다. 다른 PC 등록은 `CHARACTER_LIBRARY_GUIDE.md` §0. 원본 특이점: 226×433 저해상도·회색 배경, `back_three_quarter.png` 왼쪽 끝에 이웃 그림 조각, 통합 시트는 JPG.
 - **실제 앱**: 요청 4(격리 DB 3318, 보호 실행기 `S:`, Edge, 가짜 공급자)가 대본 보류·화면 승인·제작·재생·다운로드까지 통과. H.264 1080×1920 30fps 38.77초, AAC 48kHz 2ch, 디코딩 오류 0, 다운로드 해시=저장 해시, 확정 ₩1,680=원장 합계, 남은 예약 0. 6개 샷 모두 NOVA 1.1 파일·해시가 이미지·클립 계보에 남았다. 이전 요청 1~3은 STANDIN 1.0 그대로다. 증거 `C:\Users\rlead\AI-Studio-UI-Test\evidence\nova-1.1-1`. 가짜 제작의 성공은 실제 AI 품질 검증이 아니다.
 - **테스트**: 단위 479(실패 0, skip 2: Linux 전용 1, 수동 도구 1), 보호 렌더 `RealComposerFfmpegTest` 7/7, 통합 378(실패 0, skip 1: Live Edge; `ProductMediaIT` 20/20 포함). 첫 전체 실행은 fixture 경로를 잘못 줘 단위 2·통합 20건이 `MEDIA_FIXTURE_UNAVAILABLE`로 실패했고 경로를 고쳐 전체를 재실행했다. 프론트 lint·typecheck·test 113·build, OpenAPI lint(오류 0, 경고 2)·생성 타입, gitleaks 0건.
