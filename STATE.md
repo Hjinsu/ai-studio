@@ -15,6 +15,30 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL6-FIX · RV-01~03 수정 · IMPLEMENTED (2026-12-03 KST, 집 PC)
+
+- 브랜치 `integ/v2-05c-legacy-billing`(worktree `../ai-studio-v2-05c-legacy-integ`), 기준 `d2a9cca`(제품 코드 `a1a69bf`). 리뷰 보고서 `docs/reviews/V2-05C_IMPL6_CLAUDE_REVIEW.md`(브랜치 `review/v2-05c-impl6-claude`)의 RV-01~03만 고쳤다. 승인 제품 브랜치·main에는 병합하지 않았다. 스키마·migration·OpenAPI·프런트 변경 없음.
+- RV-01(청구 증거 우선): `NanoBananaSceneImages.poll()`은 Billing Events로 청구가 확인되면 파일을 읽기 전에 항상 `Produced`(청구액·증거)를 반환한다. 증거는 기존 `AttemptFiles.prove`로 한 번 기록되고 24시간 복구 기한이 그때 고정된다. 파일 결과는 `FalQueueSupplier.referenceOutput()`이 분류한다.
+  - 다시 받을 수 있음(결과·파일 읽기 미완료, 5xx, 응답 유실, 로컬 인코딩 실패): 묶음 없음(null). 기존 계약대로 PENDING을 유지하고, 기한이 지나면 FAILED가 된다.
+  - 쓸 수 없음(PNG 아님, 720×1280 미만, 손상, 결과 404·파일 404/410(만료), 이미지 수 1이 아님, 승인되지 않은 호스트): 빈 묶음. 기존 계약대로 즉시 `EXECUTED_FAILED`로 청구액을 한 번 정산하고 `MEDIA_EXECUTED_FAILED` 사람 판단으로 넘긴다.
+  - 결정이 끝난 작업은 다시 조회하거나 내려받지 않는다. 재조회 때 증거 해시가 같아 이중 기록·이중 정산이 없고 재발송도 없다. 새 비용 처리 경로는 만들지 않았다.
+- RV-02(채택 이미지 재사용): 시도 입력을 가격이 빠진 장면 이미지 정체성(`SceneImage`: 샷·프롬프트·참조 해시)으로 바꿨다. 가격 버전은 공급자 입력과 발송 기록에만 들어간다. `AttemptMediaWork`는 대상마다 가격을 정한다.
+  - 이미 발송되었거나 종결된 시도: 그 예약(통화·최대액)을 그대로 쓴다(`EffectAttemptService.reserved`). 견적·예약·발송은 새로 하지 않는다.
+  - 새 발송(첫 시도·승인된 재생성): `prepare()`가 현재 가격·권리·자격·참조 파일·환율을 다시 검증한다. 재시도 승인은 같은 입력을 요구하므로 가격이 갱신되어도 승인된 재생성이 막히지 않는다.
+  - 이후 필수 비용 계산의 Nano 최대액은 승인 단가 기준 추정이다(견적 만료로 막히지 않음).
+  - 재사용 이미지는 Wan 시작 전에 저장 파일 검증 읽기를 거친다. 변조되면 `MEDIA_INPUT_INTEGRITY`로 보류한다.
+- RV-03(동결 가격 버전): Nano 발송은 dispatch를 확정하는 같은 트랜잭션에서 V2-04 `production_provider_binding`에 모드·경로·가격 버전을 기록한다. 복구된 결과 계보는 이 값을 쓴다. 기록이 없으면 결과를 채택하지 않고 기한까지 대기한다. 정산액은 청구 행 기준이라 변하지 않는다.
+- 변경 파일: `FalQueueSupplier`(`referenceOutput`·`ReferenceOutput`, 다운로드 공통부 분리, LEGACY `download()` 동작 동일), `MediaSuppliers.referenceImageEstimate`, `NanoBananaSceneImages`, `AttemptMediaWork`(대상별 `Pricing`, Nano 시작 프레임 검증 읽기), `EffectAttemptService`(`Call.price`·`DispatchPrice`·`Reserved`, `reserved()`·`dispatchedPriceVersion()`, dispatch 트랜잭션의 binding 기록). 테스트: `NanoBananaSceneImagesTest`(8→12), 신규 `NanoBananaRecoveryIT` 7건.
+- 수정 전후: 신규 `NanoBananaRecoveryIT` 7건을 수정 전 코드(`d2a9cca`를 저장소 밖에 추출)에서 실행하면 7/7 실패한다(`EFFECT_UNKNOWN`, 증거 미기록, 가격 변경 시 IMAGE `RECOVERY_REQUIRED`, 재발송 0, 변조 미검출). 수정 후에는 7/7 통과한다.
+- 증거·정산 검증(IT): 다운로드 실패 후 4회 조회 동안 증거 해시와 복구 기한이 그대로였고 인식 비용 0, POST 1이었다. 재전달되면 0.067 USD(100.5원)를 한 번 정산하고 합계 640.5원이었다. 이후 조회에서는 다운로드·발송·정산이 없었다. 형식 불량·크기 미달·손상·파일 만료·결과 만료는 각각 200.5원(나레이션+청구액)으로 한 번 정산되고 `MEDIA_EXECUTED_FAILED`였으며, 재실행해도 다운로드·POST가 늘지 않았다. 기한이 지난 경우도 200.5원 한 번이다.
+- 재사용 검증(IT): 채택 후 가격 버전 변경·견적 만료에서 IMAGE `SUCCEEDED`, USD 시도 1건, POST 1, 640.5원이었고 재사용 이미지가 Wan 시작 프레임이었다. 대기 중 SKU 변경 후 복구된 결과의 계보와 binding은 발송 당시 버전이었고 예약은 0.08 USD였다. 검수 탈락 뒤 재생성은 새 가격(0.09 USD 예약, binding 새 버전)으로 1회 발송되었고 합계 751원이었다. 만료 SKU의 새 요청은 `PROVIDER_PRICE_EXPIRED`로 발송하지 않았다. 변조된 저장 이미지는 `MEDIA_INPUT_INTEGRITY`로 막혔다.
+- 테스트(JDK 21, 임시 MariaDB 127.0.0.1:3307, 작업 DB 3306 미사용, 한글 경로 worktree, FFmpeg 9.1·V2-04 fixture·글꼴):
+  - 단위 87/87: `NanoBananaSceneImagesTest` 12, `SupplierContractTest` 22, `PaidOperationPolicyTest` 18, `RealBundlesTest` 4, `RealPaidItemsTest` 6, `RealProductionContractsTest` 4, `FakeProviderHttpTest` 1, `WorkspaceMediaStoreTest` 3, `MediaStagesTest` 9, `MoneyTest` 4, `AttemptShotMergeTest` 1, `JavaArgumentFileTest` 3.
+  - 통합 113/113: `NanoBananaRecoveryIT` 7, `NanoBananaAttemptIT` 4, `EffectAttemptIT` 22, `AttemptPipelineExecutionIT` 25(고정 기한·receipt 재사용), `AttemptPipelineRequestIT` 4, `AttemptProductionE2eIT` 3(Fake E2E), `ProductionCostIT` 9(LEGACY 복구), `ProductionPortsIT` 11, `ProductMediaIT` 20, `LocalWorkerE2eIT` 1, `LocalWorkerFailureIT` 5, `ProductionGrantsIT` 2.
+  - 전체 스위트와 프런트는 실행하지 않았다(표적 실행 지시). gitleaks 변경 파일 검출 없음. CI는 이 브랜치 push에서 실행되지 않는다(`gh` 미설치로 Draft PR 미생성).
+- 독립 리뷰 범위: `d2a9cca..`(이 커밋). 특히 `EffectAttemptService.permit`의 binding 기록, `reserved()` 재사용 조건(발송 또는 종결된 시도만), `NanoBananaSceneImages.poll/files`의 분류, `AttemptMediaWork.sceneImage`를 본다.
+- 잔여: 발송 전 예약만 된 시도(reserve 후 dispatch 전 중단)에서 가격이 바뀌면 기존 공통 동작대로 `RESOURCE_CONFLICT`(MEDIA_INTERRUPTED)가 난다. 이번 RV 범위 밖이며 보고만 한다. Codex 독립 리뷰, 사용자 승인, 운영 Nano SKU 등록·실제 소액 청구 대조, REAL 구성은 별도 승인 대상이다. 승인 상태는 바꾸지 않았다.
+
 ### V2-05C-IMPL6 종료 · 한글 경로 수정 · LEGACY 통합 준비 · IMPLEMENTED (2026-12-03 KST, 집 PC)
 
 - 푸시: `codex/v2-05c-takeover`에 `ea412b4`(Nano 연결)와 `6fad178`(한글 경로 수정)을 올렸다. 통합 검증 브랜치는 `integ/v2-05c-legacy-billing`(worktree `../ai-studio-v2-05c-legacy-integ`)이고, 병합 커밋은 `a1a69bf`(= `6fad178` + `origin/feat/v2-05-legacy-cost-safety` `6d5ba55`)다. 승인 제품 브랜치·`v2/integration`·main에는 병합하지 않았다.
