@@ -72,21 +72,24 @@ ai-studio.local-worker.mode=FAKE
    - 클립 프레임에서 측정한 행동 사건(`motion-events-1`)
    - 음원 후보
    - 승인 대본의 장면 문장
-   - 편집 지침 팩(`edit-director-guidance-1`)
-2. **Claude 편집**: Worker가 Claude 역할만 실행해 `editResult/<작업>-<차수>-<실행 회차>.json`을 공개한다. Claude가 정하는 것은 다음이다.
+   - 편집 지침 팩(`edit-director-guidance-2`). 고정한 편집 Skill 원본에서 추출한 원칙과 출처별 고지를 담는다. `edit/manifest.json`의 파일 SHA-256과 다르면 RENDER가 보류된다(`MEDIA_EDIT_GUIDANCE`).
+2. **Claude 편집**: Worker가 Claude 역할을 실행한다. Claude가 정하는 것은 다음이다.
    - 샷별 사용 구간
    - 색·프레이밍 프리셋
    - 고정된 전환의 모양
    - 사건별 효과음 후보 선택
    - 배경음과 더킹
-3. **검증·채택**: 백엔드가 파일을 직접 읽는다. 알 수 없는 필드가 하나라도 있으면 거부하고, 서버 규칙을 통과한 계획만 한 번 채택한다.
+3. **Codex 검수(IMPL8)**: Claude가 정상 종료한 뒤에만 서버가 Codex 시작을 허가한다. Codex는 계획을 고치지 않고 판정만 돌려준다.
+   - 판정: `PASS`·`REVISE`·`BLOCK`, 고정 항목 9개(`NARRATION_TIMELINE`, `CUT_FRAMES`, `TRANSITIONS`, `ASSET_IDS`, `RIGHTS`, `ACTION_SOUND`, `SOUND_TIMING`, `SCHEMA`, `RENDERABLE`)의 `PASS`/`FAIL`, 지적 목록.
+   - Worker는 계획을 `editResult/<작업>-<차수>-<실행 회차>.json`에, 판정을 같은 이름의 `editReview/…json`(`edit-review-1`)에 공개한다. 판정 파일에는 Worker가 계산한 계획 파일 바이트의 SHA-256, 요청·차수·입력 해시가 들어간다.
+4. **검증·채택**: 백엔드가 두 파일을 직접 읽는다. 알 수 없는 필드가 하나라도 있으면 거부한다. 서버 규칙을 통과하고, Codex 판정이 이 계획 바이트·차수·입력에 묶인 완전한 `PASS`일 때만 한 번 채택한다.
    - 서버 규칙: 제시된 후보만 사용, 구간·음량·전환 규칙, 입력 해시 일치.
-   - 거부된 계획은 실패로 한 번 센다. 상한 안이면 같은 입력으로 다음 차수를 발행하고, 상한을 넘으면 사람 확인 대기가 된다.
-4. **렌더**: 계획의 사용 구간·프리셋·전환 모양을 V2-05B의 단일 영상 그래프에 넣는다(로컬 손실 인코딩 횟수는 그대로다). 효과음 위치는 서버가 계산한다(설계 §7-5).
+   - `REVISE`·`BLOCK`, 다른 계획의 판정, 판정 누락·모순은 거부다. 거부된 계획은 실패로 한 번 센다. 상한 안이면 같은 입력으로 다음 차수를 발행하고 거부 사유를 Claude에게 데이터(`feedback`)로 준다. 상한을 넘으면 사람 확인 대기가 된다. 무제한 수정 반복은 없다.
+5. **렌더**: 계획의 사용 구간·프리셋·전환 모양을 V2-05B의 단일 영상 그래프에 넣는다(로컬 손실 인코딩 횟수는 그대로다). 효과음 위치는 서버가 계산한다(설계 §7-5).
    - 잘린 행동과 전환의 약한 쪽에는 효과음을 넣지 않는다.
    - 음원의 측정된 충격 샘플을 사건 프레임에 맞춘다.
    - 믹스·2단계 라우드니스(−16 LUFS)·QC는 기존 그대로다.
-5. **QC**: MP4 계보의 편집 계획 해시가 현재 채택본과 같아야 통과한다. 매니페스트에 편집 계획·사건·배치·사용 음원의 권리 기록이 남는다.
+6. **QC**: MP4 계보의 편집 계획 해시가 현재 채택본과 같아야 통과한다. 매니페스트에 편집 계획·사건·배치·사용 음원의 권리 기록이 남는다.
 
 **행동·재질 기반 Foley**
 
@@ -156,3 +159,19 @@ WHERE o.production_request_id = ?
 ## V2-05C-IMPL7 집 PC 운영
 
 실제 운영 등록과 승인 절차는 [집 PC 운영 Worker 가이드](OPERATING_WORKER_HOME_PC.md)를 따른다. 회사 PC에서는 이 문서의 FAKE 및 격리 시험 절차를 사용한다.
+
+## Skill 지침 팩 (IMPL8)
+
+외부 Skill은 설치·실행하지 않는다. 고정한 원본에서 필요한 지침만 추출한 AI Studio 지침 팩을 앱에 넣는다(ADR-082, V2-05C W3).
+
+| 팩 | 쓰는 곳 | 원본(커밋) | 파일 |
+|---|---|---|---|
+| `yt-agent-guidance-1+a2feb21` | 새 `v2-media-3` 요청의 SCRIPT 동결 지시문(채널 전략 아래) | Jakeschincariol/youtube-agent-skill `a2feb2104981…` v1.0.0, MIT | `content-intelligence/youtube-agent/` |
+| `edit-director-guidance-2` | 편집 요청 | iamaanahmad/agents-video-editing-skills `981466bd…`, agenticluke/claude-skill-video-editing-plus `51d66619…`, MIT | `edit/` |
+
+- `manifest.json`에 원본 저장소, 전체 커밋, 원본 파일 경로와 전체 git blob, 라이선스, 추출하지 않은 내용, 번들 파일의 SHA-256(LF 정규화 UTF-8)을 적는다. 하나라도 다르거나 고지(`NOTICE*`)가 없으면 쓰지 않는다.
+  - SCRIPT: 요청 생성이 거부된다(`WORKER_GUIDANCE_INTEGRITY`).
+  - 편집: RENDER가 보류된다(`MEDIA_EDIT_GUIDANCE`).
+- 지침을 바꾸면 버전을 올리고 manifest를 다시 만든다. 이미 만든 요청은 동결된 지시문을 그대로 쓴다.
+- Worker는 요청 파일의 `instructions`·`guidance`가 함께 적힌 SHA-256과 다르면 CLI를 실행하지 않는다(`REQUEST_FILE_MISMATCH`).
+- yt-package·yt-seo(METADATA 게시 자료)는 고정만 하고 추출하지 않았다.

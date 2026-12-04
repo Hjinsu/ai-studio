@@ -15,6 +15,46 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL8 · Claude·Codex 실제 Skill 실행 경로 · IMPLEMENTED (2026-12-04 KST, 회사 PC, Claude Code)
+
+**상태: IMPLEMENTED(Fake·L0 범위).** 독립 검증·사용자 제품 승인 대기. 실제 구독 실행(L1/L2 REAL)은 열지 않았다. IMPL6·IMPL7 승인 상태는 바꾸지 않았다.
+
+- 브랜치 `feat/v2-05c-real-skill-execution`(Codex 중단분 인수, 기준 `3687d9c`). 체크포인트 `27a90bc`(지침 팩), `84b7274`(Codex EditPlan 검수), 이 기록 커밋.
+- **Skill 원본**(설치·실행 없음, ADR-082·W3). 고정 커밋에서 받아 설계의 git blob과 대조했다(YouTube 5/5, 편집 3/3).
+  - YouTube Agent: `Jakeschincariol/youtube-agent-skill` `a2feb2104981a375ffd4f87ee04f4f5344ac43c6`, v1.0.0, MIT → `backend/src/main/resources/content-intelligence/youtube-agent/`(`script.md`, `NOTICE`, `manifest.json`).
+  - 편집: `iamaanahmad/agents-video-editing-skills` `981466bd…`(audio-mixing, video-qa), `agenticluke/claude-skill-video-editing-plus` `51d66619…`(skill/SKILL.md), MIT → `backend/src/main/resources/edit/`(`edit-director-guidance-2.md`, `NOTICE-video-editing`, `manifest.json`).
+  - `GuidancePacks`가 manifest(전체 커밋·blob, 라이선스, 파일 SHA-256)와 다르거나 고지가 없으면 팩을 쓰지 않는다.
+- **Claude YouTube 지침 연결**: 새 `v2-media-3` 요청의 SCRIPT 동결 지시문에만 `script.md`를 넣는다. 위치는 채널 전략 아래이고, 버전 `…+yt-agent-guidance-1+a2feb21`이 동결 해시에 포함된다. DISCOVER·RESEARCH·SCENES와 기존 요청은 그대로다. 장면 프롬프트·캐릭터 동작·재질·타임라인은 기존 SCENES 계약(`scenes-plan-2`, SoundEvent)을 그대로 쓴다.
+- **Codex 대본·장면 검수**: 기존 계약(`script-verdict-1`, 제한된 REVISE, 보류)을 그대로 쓴다. 변경은 REAL 어댑터의 역할별 지시문뿐이다.
+- **Claude 편집 Skill**: `edit-director-guidance-2` = 기존 `-1` + 추출 원칙. 명령·자막·−14 LUFS는 제외하고 −16 LUFS를 유지한다.
+- **Codex EditPlan 검수(신규)**:
+  - EDIT 교환이 Claude → Codex 두 역할이 됐다. 같은 claim·lease·L1/L2·begin/ended·실패 계산을 쓰고, Codex는 Claude 정상 종료 뒤에만 시작한다.
+  - Codex는 판정만 낸다(`PASS|REVISE|BLOCK`, 고정 9항목, 지적). Worker가 계획 바이트 SHA-256에 묶은 `edit-review-1`을 `editReview/`에 쓴다.
+  - 서버 검증과 그 계획에 묶인 완전한 PASS가 모두 있어야 채택한다.
+  - 거부되면 같은 입력의 다음 차수에 사유를 `feedback`으로 주고, 한도를 넘으면 사람 대기가 된다.
+- **실행 안전성**: IMPL7 계약(등록·기동 확인·L1/L2·철회·만료·해시·서명 loopback·lease·Job Object·환경 허용 목록·감사)은 바꾸지 않았다.
+  - 추가: Worker는 요청 파일의 `instructions`/`guidance`가 적힌 SHA-256과 다르면 CLI를 실행하지 않는다.
+  - Claude `is_error` 결과(사용량 한도 포함)는 결과가 아니라 실패다.
+- **API·DB·OpenAPI**: 변경 없음(migration 없음). loopback claim 응답에 선택 필드 `feedback`, Worker 옵션 `--fake-edit-verdict`, 설정 `ai-studio.local-worker.fake-edit-verdict`가 추가됐다.
+- **시험**(격리 MariaDB 11.8.2 127.0.0.1:3307, scratch, 종료함; FFmpeg 9.1; Git 밖 V2-04 fixture):
+  - 신규 단위: `SkillGuidanceTest` 4, `EditReviewTest` 5, `SubscriptionCliTest` +4(총 8). 모두 통과.
+  - 신규 통합: `LocalWorkerEditReviewIT` 4/4. PASS 1회 채택·응답 유실 재전송, REVISE→feedback→BLOCK→사람 대기, 다른 계획 판정·판정 누락 거부, 실행 중 grant 철회 시 Codex 시작 거부·채택 없음.
+  - 회귀 통합: `LocalWorkerE2eIT` 1/1(DISCOVER→MP4, Codex PASS 판정 파일과 계획 바이트 일치 확인), `LocalWorkerFailureIT` 5/5, `RealWorkerApprovalsIT` 1/1, `OperatingWorkerApprovalIT` 2/2, `AttemptPipelineRequestIT` 4/4, `AttemptPipelineExecutionIT` 25/25, `AttemptProductionE2eIT` 3/3, `ScriptApprovalIT` 6/6.
+  - 전체 단위 561: 실패 3, 건너뜀 2. **실패 3건은 기준 `3687d9c`에서도 같다**(별도 체크아웃으로 확인): `UserWorkerFlowTest.scriptRoundTrip…`(ALREADY_APPLIED), `MigrationConventionTest` 2건(V24·V25 미등록, `operating_pc_registration.environment_sha256` collation). `DatabaseUpgradeIT` 3건도 V24·V25 기대값 미갱신으로 실패한다. IMPL7 잔여이며 IMPL8에서 고치지 않았다.
+- **실제 구독 실행 전 차단**:
+  - 설계 §3-5 D3: 추가 과금 차단 근거와 사용자 수용.
+  - §4-6 Windows 격리 근거.
+  - CLI 사용량 한도·크레딧 응답 형식의 공식 확인(지금은 일반 실패로 센다).
+  - 실제 CLI 경로·해시 등록(집 PC).
+  - 이미지·영상 첨부 지원 미확인(§7-2). 편집 입력은 JSON만이다.
+  - 위 IMPL7 잔여 시험 실패 수정.
+- **IMPL9 전 필수**: IMPL6(PR #10)·IMPL7·IMPL8 독립 검증과 제품 승인, 위 시험 실패 해소, 브랜치 통합 순서 결정.
+- **독립 검증 대상**: `3687d9c..HEAD`.
+  - `GuidancePacks`와 두 manifest·NOTICE(원본 blob 대조 포함), `WorkerInstructions.freezeAttempts/youtubeAgent`, `EditDirector.guidance`
+  - `LocalWorkerHub`(EDIT 역할·`submittedEdit`·`feedback`), `EditReview`, `EditTasks.feedback`
+  - `LocalWorkerMain.edit/guidanceIntact/reviewEnvelope`, `SubscriptionCli.instructions`, `FakeCli`
+- **재개 방법**: 격리 MariaDB 3307과 `AI_STUDIO_IT_DB_*`, `AI_STUDIO_TEST_FFMPEG_DIR`·`FIXTURE_ROOT`·`FONT`를 설정한다. 그다음 `./gradlew :backend:integrationTest --tests '*LocalWorkerEditReviewIT' --tests '*LocalWorkerE2eIT' --tests '*LocalWorkerFailureIT'`를 실행한다.
+
 ### V2-05C-IMPL7 · 운영 Worker 실행 승인 구현 (2026-12-04 KST, Codex)
 
 **상태: IMPLEMENTED · 독립 검증 및 사용자 제품 승인 대기.**
