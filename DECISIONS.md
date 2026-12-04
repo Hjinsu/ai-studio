@@ -665,3 +665,9 @@ V10의 `ck_pd_response`는 DISCOVER 응답 존재와 유료 provider_operation �
 **대안(권장하지 않음)**: (a) 보류 API 재사용: 미정산 상태의 보류 기록과 결정표 E를 바꿔야 한다. (b) 관리자 CLI 하위 명령: OpenAPI 변경은 없지만 웹 세션·CSRF 권한 모델 밖이다. (c) 자동 재조회: 관리자 판단 없이 잘못된 증거 사례를 자동 정산한다.
 
 관리자 조회는 발송 시각이 포함된 범위에서 유일한 Billing Events 행을 찾는다. 공급자 큐 결과가 만료됐어도 청구를 조회할 수 있으며, 최초 미디어 복구 기한은 그대로 유지한다. [fal Billing Events](https://fal.ai/docs/platform-apis/v1/models/billing-events)
+
+### V2-05C-IMPL7 · 운영 Worker 승인 경계
+
+- 적용 기준은 [V2-05C 설계 §2-1, §3-3, §3-5, §4-6](https://github.com/Hjinsu/ai-studio/blob/c1501b0/docs/v2/V2-05C_LOCAL_WORKER_AND_EDIT_DIRECTOR_DESIGN.md)이다. 등록, 환경 확인, 기동 확인, 요청 작업 승인, 유료 발송 승인은 독립 조건이다.
+- 운영 등록 만료의 기본값을 두지 않았다. 등록 시 합의된 명시 만료 시각을 제공한다. 동일 Windows 프로필 복제 위험과 운영 만료 정책은 D7에서 확정한다.
+- 실제 구독 실행의 §3-5 D3 및 §4-6 근거가 아직 없다. 운영 L1/L2 및 유료 발송을 해제하는 정책 변경은 이 브랜치에 포함하지 않는다. 기동 확인을 요청별 실행 권한으로 해석하지 않는다.

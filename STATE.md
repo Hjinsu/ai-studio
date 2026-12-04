@@ -15,6 +15,16 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL7 · 운영 PC 등록 및 시작 확인 (2026-12-04 KST, Codex)
+
+브랜치 `feat/v2-05c-production-worker`, 기준 `15850564490b3574726bcf24bac299eb8daad513`. IMPL6 독립 검증·제품 승인은 PR #10에서 별도로 남아 있다.
+
+- 관리자 CLI `register-worker-pc`·`revoke-worker-pc`와 운영 Worker 시작 확인 API/화면을 구현했다. 지정된 운영 설치만 등록할 수 있으며 DPAPI 파일을 현재 Windows 계정에 묶는다. V24에는 등록 시 확인한 실행 환경의 SHA-256만 추가한다.
+- 실행 경로·해시, Java 21, FFmpeg/ffprobe 보호 실행 준비, 교환 및 scratch 쓰기, 음원과 캐릭터 카탈로그 읽기 조건을 검증한다. 시작 확인은 관리자 세션과 CSRF를 요구하며 boot ID에 묶인다. 철회 및 다른 기동의 확인은 기존 기동의 권한을 해제한다.
+- 기존 Fake 자동 진행, lease와 loopback 핸드셰이크를 재사용한다. 현재 제품의 REAL 실행기는 닫혀 있다. 설계 §3-5 D3의 허용·과금 차단·권한 증거가 확정되지 않아 운영 L1/L2 정책 입력, 요청별 승인과 REAL begin/heartbeat/채택 연결은 남아 있다. 시작 확인을 작업 승인으로 사용하지 않는다.
+- 기존 보안 기술 부채: 프런트엔드 잠금 및 설치의 `cross-spawn@7.0.6` (eslint@10.15.0)은 개발 의존성 경로에 있으며 보안 감사에서 critical로 보고됐다. 프런트엔드 설치·빌드·테스트 및 CI 도구 경로가 점검 대상이다. 운영 배포 전에 수정 버전과 의존 경로를 검증하고 별도 변경으로 갱신한다.
+- 구현자 검증: 백엔드 단위·OpenAPI 계약 20/20 및 격리 MariaDB 통합 10/10. 통합 대상은 운영 등록·시작 2, Fake 제작 E2E 1, Fake Worker 실패·재시작 5, 운영 DB 권한 2다. Flyway V24는 임시 DB에만 적용하고 서버를 종료했다. 프런트 typecheck·lint·build, Vitest 117/117, 운영 Worker Edge E2E 3/3(라이트·다크·모바일, 응답 유실 재조회) 및 생성 타입 일치·gitleaks 통과. 신규 브랜치 원격 CI와 독립 검증은 미실행.
+
 ### V2-05C-IMPL6-FIX4 · RV4-01 관리자 종결 경로 (2026-12-04 KST, Codex)
 
 **상태: IMPLEMENTED · Claude 독립 검증 및 사용자 제품 승인 대기.**

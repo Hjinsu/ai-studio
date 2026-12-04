@@ -1171,6 +1171,42 @@ paths:
       parameters: [{"name":"contentId","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Id"}},{"name":"revisionNo","in":"path","required":true,"schema":{"type":"integer","minimum":1}}]
       tags: ["contents"]
 
+  /api/v1/operating-worker:
+    get:
+      operationId: getOperatingWorkerStatus
+      summary: Read the registered environment and this boot's start confirmation
+      tags: [Production]
+      security:
+        - sessionCookie: []
+      responses:
+        '200': { $ref: '#/components/responses/OperatingWorkerStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/operating-worker/start-confirmation:
+    post:
+      operationId: confirmOperatingWorkerStart
+      summary: Confirm the current boot of the registered operating worker
+      tags: [Production]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [bootId]
+              properties:
+                bootId: { type: string, format: uuid }
+      responses:
+        '200': { $ref: '#/components/responses/OperatingWorkerStatus' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /api/v1/production-requests:
     get:
       tags: [Production]
@@ -1703,6 +1739,17 @@ components:
       schema: { $ref: '#/components/schemas/IdempotencyKey' }
 
   responses:
+    OperatingWorkerStatus:
+      description: Environment verification and start confirmation for this backend boot
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [bootId, environmentReady, startConfirmed]
+            properties:
+              bootId: { type: string, format: uuid }
+              environmentReady: { type: boolean }
+              startConfirmed: { type: boolean }
     ProductionMediaBinary:
       description: Complete media asset
       headers:

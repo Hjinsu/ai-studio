@@ -35,12 +35,12 @@ import tools.jackson.databind.json.JsonMapper;
 class LocalWorkerConfiguration {
     @Bean
     LocalWorkerGrants localWorkerGrants(LocalWorkerMapper mapper,
-            org.springframework.jdbc.core.JdbcTemplate jdbc, Environment environment,
+            org.springframework.jdbc.core.JdbcTemplate jdbc, Environment environment, OperatingWorkerApproval approval,
             @Value("${ai-studio.local-worker.mode:}") String mode,
             @Value("${ai-studio.local-worker.failure-retries:0}") int failureRetries) {
         if ("REAL".equals(mode)) {
             // design 2-1, 3-5: every precondition is judged; this build has no real executor, so this never passes
-            var report = RealCliGate.evaluate(RealCliFacts.read(jdbc, environment, false));
+            var report = RealCliGate.evaluate(RealCliFacts.read(jdbc, environment, approval.status().startConfirmed()));
             throw new IllegalStateException("Real subscription CLI runs are not allowed: " + report.unmet());
         }
         if (!"FAKE".equals(mode)) {

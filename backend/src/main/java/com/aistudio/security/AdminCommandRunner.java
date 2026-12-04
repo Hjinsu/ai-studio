@@ -42,6 +42,7 @@ public class AdminCommandRunner implements ApplicationRunner, ExitCodeGenerator 
     private final PasswordPrompt prompt;
     private final PrintStream out;
     private int exitCode = EXIT_ERROR;
+    private com.aistudio.production.localworker.OperatingWorkerApproval operatingWorker;
 
     /**
      * Spring Bean 생성 경로(유일하게 주입에 쓰이는 생성자). 생성자가 둘이라 명시하지 않으면 Spring이 기본 생성자를 찾다
@@ -49,8 +50,10 @@ public class AdminCommandRunner implements ApplicationRunner, ExitCodeGenerator 
      * 거부한다. PasswordPrompt Bean은 운영 코드에 정의하지 않는다(테스트 컨텍스트에서만 숨김 입력 대체용).
      */
     @Autowired
-    public AdminCommandRunner(AdminAccountService accounts, ObjectProvider<PasswordPrompt> prompt) {
+    public AdminCommandRunner(AdminAccountService accounts, ObjectProvider<PasswordPrompt> prompt,
+            com.aistudio.production.localworker.OperatingWorkerApproval operatingWorker) {
         this(accounts, prompt.getIfAvailable(PasswordPrompt::systemConsole), System.out);
+        this.operatingWorker = operatingWorker;
     }
 
     AdminCommandRunner(AdminAccountService accounts, PasswordPrompt prompt, PrintStream out) {
@@ -109,6 +112,9 @@ public class AdminCommandRunner implements ApplicationRunner, ExitCodeGenerator 
             return EXIT_REJECTED;
         }
         String command = commands.get(1);
+        if ("register-worker-pc".equals(command) || "revoke-worker-pc".equals(command)) {
+            return manageOperatingPc(command, logins.getFirst());
+        }
         if (!command.equals("create") && !command.equals("reset-password")) {
             out.println("알 수 없는 명령: " + command);
             return EXIT_REJECTED;
@@ -144,6 +150,32 @@ public class AdminCommandRunner implements ApplicationRunner, ExitCodeGenerator 
             if (confirm != null) {
                 Arrays.fill(confirm, '\0');
             }
+        }
+    }
+
+    private int manageOperatingPc(String command, String login) {
+        char[] password = prompt.read("Administrator password: ");
+        if (password == null) {
+            out.println("An interactive password prompt is required");
+            return EXIT_REJECTED;
+        }
+        try {
+            var actor = accounts.verifyOperatingWorkerAdministrator(login, password);
+            if ("register-worker-pc".equals(command)) {
+                operatingWorker.register(actor);
+            } else {
+                operatingWorker.revoke(actor);
+            }
+            out.println("Operating worker registration command completed");
+            return EXIT_OK;
+        } catch (AdminAccountService.AdminCommandRejected | IllegalStateException rejected) {
+            out.println(rejected.getMessage());
+            return EXIT_REJECTED;
+        } catch (java.io.IOException | java.security.NoSuchAlgorithmException unavailable) {
+            out.println("Unable to protect or store the operating worker activation file");
+            return EXIT_ERROR;
+        } finally {
+            Arrays.fill(password, '\0');
         }
     }
 
