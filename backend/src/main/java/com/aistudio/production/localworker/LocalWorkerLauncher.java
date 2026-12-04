@@ -156,8 +156,7 @@ public class LocalWorkerLauncher implements SmartLifecycle {
         if (argfile == null) {
             argfile = java.nio.file.Files.createTempFile("ai-studio-local-worker-", ".args");
             argfile.toFile().deleteOnExit();
-            String quoted = classPath().replace("\\", "\\\\").replace("\"", "\\\"");
-            java.nio.file.Files.writeString(argfile, "-cp \"" + quoted + "\"\n", StandardCharsets.UTF_8);
+            com.aistudio.localworker.JavaArgumentFile.writeClassPath(argfile, classPath());
         }
         return argfile;
     }

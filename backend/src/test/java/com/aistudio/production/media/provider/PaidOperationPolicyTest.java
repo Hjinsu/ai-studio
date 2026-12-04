@@ -191,13 +191,14 @@ class PaidOperationPolicyTest {
 
     @ParameterizedTest
     @ValueSource(ints = {400, 429, 500, 200})
-    void failuresRetainTheApprovalInTheirProof(int status) {
+    void riskApprovalDoesNotTurnAnUnknownResponseIntoProof(int status) {
         var http = new ScriptedHttp().reply(status, "malformed");
         var supplier = new GeminiTtsSupplier(tts(ACCEPTED), narration(), http, () -> GEMINI_KEY, JSON, CLOCK);
         var quote = supplier.quote();
         assertThat(quote.validUntil()).isEqualTo(ACCEPTED.acceptedUntil());
-        var result = ((Completed) supplier.submit(permit(quote, narration()), narration())).result();
-        assertThat(result.proof().evidenceReference()).contains(ACCEPTED.decisionRef());
+        assertThat(supplier.submit(permit(quote, narration()), narration()))
+                .isInstanceOf(ProductionMediaSupplier.Unknown.class);
+        assertThat(http.calls).hasSize(1);
     }
 
     // ---------------------------------------------------------------- Wan clip length

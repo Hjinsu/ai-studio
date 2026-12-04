@@ -3,7 +3,6 @@ package com.aistudio.localworker;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -74,8 +73,7 @@ class CliRunnerTest {
     private List<String> java(String main) throws IOException {
         Path argfile = temp.resolve("cp.args");
         if (!Files.exists(argfile)) {
-            String cp = System.getProperty("java.class.path").replace("\\", "\\\\").replace("\"", "\\\"");
-            Files.writeString(argfile, "-cp \"" + cp + "\"\n", StandardCharsets.UTF_8);
+            JavaArgumentFile.writeClassPath(argfile, System.getProperty("java.class.path"));
         }
         String java = ProcessHandle.current().info().command().orElseThrow();
         return List.of(java, "@" + argfile, main);

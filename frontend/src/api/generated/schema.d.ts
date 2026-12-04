@@ -948,6 +948,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/production-requests/{id}/operations/{operationId}/charge-verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+                operationId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify the provider charge for an unowned Nano image proof
+         * @description Requires an administrator and CSRF protection. A uniquely verified charge settles the operation as EXECUTED_FAILED. The stored proof and recovery deadline remain immutable. The command does not retrieve media or dispatch a provider job.
+         */
+        post: operations["verifyProductionOperationCharge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/production-requests/{id}/planning": {
         parameters: {
             query?: never;
@@ -3906,6 +3929,44 @@ export interface operations {
         };
         responses: {
             200: components["responses"]["ProductionRequestDetail"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    verifyProductionOperationCharge: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 원장 event_key로 사용. 같은 키·같은 내용은 같은 결과, 다른 내용은 409 RESOURCE_CONFLICT. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+                operationId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    storedProofSha256: string;
+                    providerRequestId: string;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Charge settled or the existing verified settlement replayed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

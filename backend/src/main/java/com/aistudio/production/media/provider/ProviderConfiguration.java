@@ -33,7 +33,7 @@ class ProviderConfiguration {
         var approved = properties.skus().stream().map(ProviderProperties.Sku::approved).toList();
         if (!fake) {
             return new MediaSuppliers(approved, new ProviderHttp.Jdk(), () -> System.getenv(properties.geminiKeyEnv()),
-                    () -> System.getenv(properties.falKeyEnv()), json, Clock.systemUTC());
+                    () -> System.getenv(properties.falKeyEnv()), () -> System.getenv("FAL_BILLING_KEY"), json, Clock.systemUTC());
         }
         Path clip = fakeVideo.isBlank() ? null : Path.of(fakeVideo);
         if (clip == null || !(Files.isRegularFile(clip) || Files.isDirectory(clip))) {

@@ -78,8 +78,7 @@ class SubscriptionCliTest {
     @Test
     void protectedExecutableConsumesThePromptFromStandardInput() throws Exception {
         Path argfile = root.resolve("java.args");
-        String classpath = System.getProperty("java.class.path").replace("\\", "\\\\").replace("\"", "\\\"");
-        Files.writeString(argfile, "-cp \"" + classpath + "\"\n");
+        JavaArgumentFile.writeClassPath(argfile, System.getProperty("java.class.path"));
         var javaBin = ProcessHandle.current().info().command().orElseThrow();
         var runner = new CliRunner(60_000);
         var cli = new SubscriptionCli(JsonMapper.builder().build(), pin("claude.exe"), pin("codex.exe"), pin("node.exe"),
