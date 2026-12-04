@@ -1,0 +1,67 @@
+{
+  "schema": "guidance-pack-1",
+  "id": "edit-director",
+  "version": "edit-director-guidance-2",
+  "use": {
+    "EDIT": [
+      "edit-director-guidance-2.md"
+    ]
+  },
+  "sources": [
+    {
+      "repository": "https://github.com/iamaanahmad/agents-video-editing-skills",
+      "commit": "981466bde5d5044d08cb5af391770bfd16f9c4e4",
+      "license": "MIT (+ NOTICE.md, Digital Samba MIT)",
+      "files": [
+        {
+          "path": "skills/audio-mixing/SKILL.md",
+          "blob": "029406afa211b8c298df12f0df36a4f67c4a8026"
+        },
+        {
+          "path": "skills/video-qa/SKILL.md",
+          "blob": "58a0713f07c740f7a421189e61f3160da23803e9"
+        },
+        {
+          "path": "LICENSE",
+          "blob": "dbc49afd464dc2fab5115e6bb90b5231529d24d3"
+        },
+        {
+          "path": "NOTICE.md",
+          "blob": "ceaa5a2ced5182e6355df4dcdcf7ff6382293643"
+        }
+      ]
+    },
+    {
+      "repository": "https://github.com/agenticluke/claude-skill-video-editing-plus",
+      "commit": "51d66619b38ee8bde53f222a50afb29e4a4d1014",
+      "license": "MIT (+ UPSTREAM_LICENSE MIT)",
+      "files": [
+        {
+          "path": "skill/SKILL.md",
+          "blob": "dfc209e7286b4918684cf796e824328c8d94458f"
+        },
+        {
+          "path": "LICENSE",
+          "blob": "7d5d2825be083d829315cfc6dd3e984889e437e4"
+        },
+        {
+          "path": "UPSTREAM_LICENSE",
+          "blob": "b832b6f642312312367c07688dc7426db40a82ed"
+        }
+      ]
+    }
+  ],
+  "extracted": {
+    "edit-director-guidance-2.md": "edit-director-guidance-1 unchanged, plus workflow, mixing and final-check principles from the three skills"
+  },
+  "notExtracted": [
+    "shell, FFmpeg and Remotion commands, scripts and tool calls",
+    "captions, on-screen text, titles and branding",
+    "-14 LUFS and other loudness numbers (the server keeps -16 LUFS, W5)",
+    "reframing, padding, generated assets and lip sync"
+  ],
+  "files": {
+    "edit-director-guidance-2.md": "369635b03556a88d401444e3a264fda7f4a002d404b32f8d656825108131ae55",
+    "NOTICE-video-editing": "1dfdc32f59e6cba4b37df0406c0b3bd354dc39a8658e3fef7914e207a6175513"
+  }
+}

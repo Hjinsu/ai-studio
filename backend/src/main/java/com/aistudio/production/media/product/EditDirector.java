@@ -1,7 +1,5 @@
 package com.aistudio.production.media.product;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -23,7 +21,7 @@ import com.aistudio.production.edit.EditTimeline;
  */
 final class EditDirector {
     static final String SCHEMA = "edit-request-1";
-    static final String GUIDANCE = "edit-director-guidance-1";
+    static final String GUIDANCE = "edit-director-guidance-2";
 
     /** Everything Claude sees and everything the plan is bound to. Its canonical hash is the edit input hash. */
     record Request(String schema, long requestId, String guidanceVersion, String guidanceSha256, String guidance,
@@ -37,14 +35,13 @@ final class EditDirector {
 
     private EditDirector() {}
 
+    /** The edit guidance text, only from a pack that matches its manifest (pinned sources, notices, hashes). */
     static String guidance() {
-        try (InputStream in = EditDirector.class.getResourceAsStream("/edit/" + GUIDANCE + ".md")) {
-            if (in == null) {
-                throw MediaFailure.blocked("MEDIA_EDIT_GUIDANCE", "The edit guidance pack is missing");
-            }
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw MediaFailure.blocked("MEDIA_EDIT_GUIDANCE", "The edit guidance pack is unreadable");
+        try {
+            return com.aistudio.production.content.GuidancePacks.load(
+                    com.aistudio.production.content.GuidancePacks.EDIT_DIRECTOR).file(GUIDANCE + ".md");
+        } catch (com.aistudio.production.content.GuidancePacks.Invalid invalid) {
+            throw MediaFailure.blocked("MEDIA_EDIT_GUIDANCE", "The edit guidance pack is missing or changed");
         }
     }
 
