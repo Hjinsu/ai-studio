@@ -56,6 +56,17 @@ class LocalWorkerServerTest {
     }
 
     @Test
+    void aRealSessionNegotiatesOnlyTheServerModeWithoutStartingAnyChild() throws IOException {
+        try (var real = new LocalWorkerServer(hub, JsonMapper.builder().build(), System::currentTimeMillis, "REAL")) {
+            port = real.start();
+            real.expect(secret);
+            assertThat(call("session", instance, key, ++seq, now(), "{}", host(), null))
+                    .startsWith("HTTP/1.1 200").contains("\"roleMode\":\"REAL\"");
+            assertThat(call("claim", instance, key, ++seq, now(), "{}", host(), null)).contains("\"task\":null");
+        }
+    }
+
+    @Test
     void theStartSecretOpensOneSessionOnly() throws IOException {
         call("session", instance, key, ++seq, now(), "{}", host(), null);
         String other = UUID.randomUUID().toString();

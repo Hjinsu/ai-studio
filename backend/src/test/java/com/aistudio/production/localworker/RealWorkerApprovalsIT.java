@@ -1,0 +1,302 @@
+package com.aistudio.production.localworker;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+
+import com.aistudio.ApiTestSupport;
+import com.aistudio.TestDatabases;
+import com.aistudio.audit.AuditService;
+import com.aistudio.audit.AuditService.Actor;
+import com.aistudio.channel.ChannelService;
+import com.aistudio.production.contract.PlanningJson;
+import com.aistudio.production.contract.ProductionCostPort.StepOwner;
+import com.aistudio.production.contract.ProductionStage;
+import com.aistudio.production.contract.WorkerExchange.Identity;
+import com.aistudio.production.edit.EditTasks;
+import com.aistudio.production.execution.ProductionExecutor;
+import com.aistudio.production.media.storage.MediaProfileMapper;
+import com.aistudio.production.worker.UserWorkerFlow;
+import com.aistudio.production.worker.WorkerPorts;
+import com.aistudio.security.AdminAccountService;
+import com.aistudio.shared.db.BudgetControlLock;
+import com.aistudio.shared.db.LockRetryingTransactions;
+
+import tools.jackson.databind.json.JsonMapper;
+
+@Tag("integration")
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Import(RealWorkerApprovalsIT.Fixtures.class)
+class RealWorkerApprovalsIT {
+    private static final TestDatabases.TestDatabase DB = TestDatabases.create();
+    private static final String EVIDENCE = "e".repeat(64);
+    private static final String BASE = "/api/v1/operating-worker";
+    private static final AtomicBoolean READY = new AtomicBoolean();
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        DB.register(registry);
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class Fixtures {
+        @Bean
+        @Primary
+        RealWorkerApprovals fixtureApproval(JdbcTemplate jdbc, BudgetControlLock control,
+                LockRetryingTransactions transactions, LocalWorkerMapper mapper, MediaProfileMapper profiles,
+                AuditService audit, JsonMapper json) {
+            return new RealWorkerApprovals(jdbc, control, transactions, mapper, profiles, audit, json, READY::get);
+        }
+    }
+
+    @Autowired JdbcTemplate jdbc;
+    @Autowired RealWorkerApprovals approvals;
+    @Autowired LocalWorkerMapper mapper;
+    @Autowired MediaProfileMapper profiles;
+    @Autowired ChannelService channels;
+    @Autowired AdminAccountService accounts;
+    @Autowired MockMvc mvc;
+    @Autowired JsonMapper json;
+    @Autowired BudgetControlLock control;
+    @Autowired LockRetryingTransactions transactions;
+    @TempDir java.nio.file.Path exchange;
+    private Runnable beforeAdoption = () -> {};
+
+    @Test
+    void approvalFromOneTrialToUserStartedAutomationNeverLaunchesASubscriptionProcess() throws Exception {
+        var admin = ApiTestSupport.admin(accounts, jdbc);
+        var actor = Actor.admin(admin.id());
+        Instant expiry = Instant.now().plusSeconds(3600).truncatedTo(ChronoUnit.SECONDS);
+        String enableL1 = body(Map.of("version", 0, "level", "L1", "readinessSha256", EVIDENCE,
+                "expiresAt", expiry.toString()));
+        mvc.perform(post(BASE + "/execution-policy").with(user("viewer")).with(csrf())
+                .contentType("application/json").content(enableL1)).andExpect(status().isForbidden());
+        mvc.perform(post(BASE + "/execution-policy").with(ApiTestSupport.as(admin))
+                .contentType("application/json").content(enableL1)).andExpect(status().isConflict());
+        var installation = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO app_installation(id, environment, installation_id) VALUES (1,'PRODUCTION',?)", installation);
+        jdbc.update("""
+                INSERT INTO operating_pc_registration(installation_id, secret_sha256, registered_by, expires_at, environment_sha256)
+                VALUES (?, ?, ?, ?, ?)
+                """, installation, EVIDENCE, admin.id(), java.sql.Timestamp.from(expiry), EVIDENCE);
+        jdbc.update("UPDATE worker_automation_feature SET readiness_sha256 = ? WHERE id = 1", EVIDENCE);
+        mvc.perform(post(BASE + "/execution-policy").with(ApiTestSupport.as(admin))
+                .contentType("application/json").content(enableL1)).andExpect(status().isConflict());
+        READY.set(true); // fixture replaces only the PC/subscription probes; no launcher bean is enabled
+        mvc.perform(post(BASE + "/execution-policy").with(ApiTestSupport.as(admin))
+                .contentType("application/json").content(enableL1))
+                .andExpect(status().isOk()).andExpect(ApiTestSupport.matchesContract());
+
+        String enableL2 = body(Map.of("version", 1, "level", "L2", "readinessSha256", EVIDENCE,
+                "expiresAt", expiry.toString()));
+        mvc.perform(post(BASE + "/execution-policy").with(ApiTestSupport.as(admin))
+                .contentType("application/json").content(enableL2)).andExpect(status().isConflict());
+        long trial = request(actor);
+        long other = request(actor);
+        String grant = body(Map.of("task", "DISCOVER", "featureVersion", 1, "expiresAt", expiry.toString()));
+        for (long id : new long[] {trial, trial, other}) {
+            mvc.perform(post(BASE + "/requests/" + id + "/single-trial").with(ApiTestSupport.as(admin))
+                    .contentType("application/json").content(grant))
+                    .andExpect(id == other ? status().isConflict() : status().isNoContent());
+        }
+        assertThat(permitted(trial, "SCRIPT")).isFalse();
+        assertThat(permitted(trial, "DISCOVER")).isTrue();
+        assertThat(permitted(other, "DISCOVER")).isFalse();
+
+        var hub = fixtureHub();
+        String instance = UUID.randomUUID().toString();
+        String token = (String) hub.claim(instance).get("token");
+        assertThat(hub.begin(instance, token, "CODEX")).isFalse();
+        assertThat(hub.begin(instance, token, "CLAUDE")).isTrue();
+        assertThat(hub.begin(instance, token, "CLAUDE")).isFalse(); // lost begin response cannot start twice
+        assertThat(permitted(trial, "DISCOVER")).isFalse(); // scope is now bound to the first exchange/epoch
+        hub.ended(instance, token, "CLAUDE", "OK");
+        assertThat(hub.begin(instance, token, "CODEX")).isTrue();
+        hub.ended(instance, token, "CODEX", "OK");
+        assertThat(hub.submitted(instance, token)).isEqualTo("ADOPTED");
+        assertThat(mapper.read(trial).state()).isEqualTo("COMPLETED");
+
+        mvc.perform(post(BASE + "/execution-policy").with(ApiTestSupport.as(admin))
+                .contentType("application/json").content(enableL2))
+                .andExpect(status().isOk()).andExpect(ApiTestSupport.matchesContract());
+        assertThat(permitted(other, "DISCOVER")).isFalse(); // requests already waiting never inherit approval
+        long started = request(actor);
+        transactions.run(() -> {
+            control.shared();
+            approvals.grantUserStart(started, admin.id());
+        });
+        assertThat(permitted(started, "DISCOVER")).isTrue();
+        assertThat(permitted(started, "SELECT")).isTrue();
+        assertThat(permitted(started, "IMAGE")).isFalse();
+        String offered = (String) hub.claim(instance).get("token");
+        jdbc.update("UPDATE request_automation_grant SET expires_at = UTC_TIMESTAMP(6) WHERE production_request_id = ?", started);
+        assertThat(hub.begin(instance, offered, "CLAUDE")).isFalse();
+        assertThat(hub.renew(instance, offered)).isTrue();
+        jdbc.update("UPDATE request_automation_grant SET expires_at = ? WHERE production_request_id = ?",
+                java.sql.Timestamp.from(expiry), started);
+
+        assertThat(hub.begin(instance, offered, "CLAUDE")).isTrue();
+        try (var parallel = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var revoked = parallel.submit(() -> approvals.revoke(actor, started));
+            revoked.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        assertThat(hub.renew(instance, offered)).isTrue();
+        hub.ended(instance, offered, "CLAUDE", "OK");
+        assertThat(hub.begin(instance, offered, "CODEX")).isFalse();
+        assertThat(mapper.read(started).state()).isEqualTo("REVOKED");
+        hub.closeAll();
+
+        long racing = request(actor);
+        transactions.run(() -> {
+            control.shared();
+            approvals.grantUserStart(racing, admin.id());
+        });
+        String resultToken = (String) hub.claim(instance).get("token");
+        assertThat(hub.begin(instance, resultToken, "CLAUDE")).isTrue();
+        hub.ended(instance, resultToken, "CLAUDE", "OK");
+        assertThat(hub.begin(instance, resultToken, "CODEX")).isTrue();
+        hub.ended(instance, resultToken, "CODEX", "OK");
+        var pending = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        beforeAdoption = () -> {
+            pending.countDown();
+            try {
+                assertThat(release.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(interrupted);
+            }
+        };
+        try (var parallel = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var submitting = parallel.submit(() -> hub.submitted(instance, resultToken));
+            try {
+                assertThat(pending.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                parallel.submit(() -> approvals.revoke(actor, racing)).get(10, java.util.concurrent.TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+            }
+            assertThat(submitting.get(10, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo("REJECTED");
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM production_step WHERE production_request_id=? AND stage='DISCOVER'",
+                String.class, racing)).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_event WHERE action = 'REAL_WORKER_RUN_AUTHORIZED'
+                """, Integer.class)).isEqualTo(5);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM audit_event WHERE action = 'REAL_WORKER_RUN_DENIED'
+                """, Integer.class)).isEqualTo(4);
+        hub.closeAll();
+        READY.set(false);
+    }
+
+    private LocalWorkerHub fixtureHub() throws Exception {
+        var executor = mock(ProductionExecutor.class);
+        var files = mock(WorkerPorts.Files.class);
+        var flow = mock(UserWorkerFlow.class);
+        var edits = mock(EditTasks.class);
+        when(edits.claimable("REAL")).thenReturn(java.util.List.of());
+        when(executor.openWorker(anyLong(), any(), any())).thenAnswer(call -> transactions.execute(() -> {
+            long id = call.getArgument(0);
+            String holder = call.getArgument(1);
+            Predicate<ProductionStage> permit = call.getArgument(2);
+            control.exclusive();
+            mapper.lockRequest(id);
+            if (!permit.test(ProductionStage.DISCOVER)) {
+                return Optional.empty();
+            }
+            long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id=? AND stage='DISCOVER'",
+                    Long.class, id);
+            jdbc.update("""
+                    UPDATE production_request SET lease_owner=?, lease_until=UTC_TIMESTAMP(6)+INTERVAL 3 MINUTE,
+                        lease_epoch=lease_epoch+1 WHERE id=?
+                    """, holder, id);
+            long epoch = jdbc.queryForObject("SELECT lease_epoch FROM production_request WHERE id=?", Long.class, id);
+            return Optional.of(new WorkerPorts.Session(new StepOwner(id, step, holder, epoch), ProductionStage.DISCOVER, 1, "3000"));
+        }));
+        when(files.read(any(), any())).thenReturn("{}");
+        when(flow.prepare(any())).thenAnswer(call -> {
+            WorkerPorts.Session session = call.getArgument(0);
+            var owner = session.owner();
+            return new UserWorkerFlow.Prepared(session, new Identity(1, owner.stepId(), owner.requestId(),
+                    owner.stepId(), session.stage(), 1, owner.leaseEpoch(), EVIDENCE, null), "fixture.json", "{}");
+        });
+        when(flow.adoptPublished(any(), any(), any())).thenAnswer(call -> {
+            beforeAdoption.run();
+            try {
+                return transactions.execute(() -> {
+                    UserWorkerFlow.Prepared prepared = call.getArgument(0);
+                    call.<Runnable>getArgument(1).run();
+                    jdbc.update("UPDATE production_step SET status='SUCCEEDED' WHERE id=?", prepared.session().owner().stepId());
+                    call.<Runnable>getArgument(2).run();
+                    return new UserWorkerFlow.Outcome(UserWorkerFlow.Status.ADOPTED, ProductionStage.DISCOVER, "fixture", null);
+                });
+            } catch (IllegalStateException denied) {
+                return new UserWorkerFlow.Outcome(UserWorkerFlow.Status.REJECTED, ProductionStage.DISCOVER, "fixture", null);
+            }
+        });
+        return new LocalWorkerHub(mapper, executor, files, flow, owner -> false, edits, exchange, json,
+                Duration.ofSeconds(45), Clock.systemUTC(), transactions, control, "REAL", approvals);
+    }
+
+    private boolean permitted(long requestId, String task) {
+        return transactions.execute(() -> {
+            control.shared();
+            mapper.lockRequest(requestId);
+            return approvals.permitted(requestId, task, null, null, null, null);
+        });
+    }
+
+    private long request(Actor actor) {
+        var channel = channels.create(ApiTestSupport.uniqueKey("approval"), "en", "UTC", null, actor).channel();
+        long config = jdbc.queryForObject("SELECT MAX(id) FROM channel_config WHERE channel_id=?", Long.class, channel.id());
+        String key = UUID.randomUUID().toString();
+        jdbc.update("""
+                INSERT INTO production_request(channel_id, channel_config_id, requested_by, content_type, pipeline_version,
+                    request_key, request_hash, limit_krw, created_at)
+                VALUES (?, ?, ?, 'SHORTS', 'v2-media-3', ?, ?, 3000, UTC_TIMESTAMP(6))
+                """, channel.id(), config, actor.userId(), key, EVIDENCE);
+        long id = jdbc.queryForObject("SELECT id FROM production_request WHERE request_key=?", Long.class, key);
+        jdbc.update("INSERT INTO production_step(production_request_id, stage) VALUES (?, 'DISCOVER'), (?, 'IMAGE')", id, id);
+        assertThat(profiles.insert(id, PlanningJson.encode(Map.of("supplierMode", "REAL")))).isEqualTo(1);
+        return id;
+    }
+
+    private String body(Map<String, Object> values) {
+        return json.writeValueAsString(values);
+    }
+}

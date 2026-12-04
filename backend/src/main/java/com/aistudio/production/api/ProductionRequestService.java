@@ -245,9 +245,9 @@ class ProductionRequestService {
                         throw new IllegalStateException("Cannot freeze the request media profile");
                     }
                     var grants = localWorker.getIfAvailable();
-                    if (attempts && attemptFakeSuppliers && grants != null) {
-                        // V2-05C: the start of a FAKE request is the approval of its automatic progress.
-                        grants.grantFake(request.id(), actorId);
+                    if (attempts && grants != null && profile instanceof RealMediaProfile frozen
+                            && (attemptFakeSuppliers || frozen.supplierMode() == RealMediaProfile.SupplierMode.REAL)) {
+                        grants.grantAtStart(request.id(), actorId, attemptFakeSuppliers);
                     }
                 }
                 return new Created(request, false);

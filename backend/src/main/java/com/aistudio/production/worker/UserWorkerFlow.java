@@ -156,6 +156,10 @@ public class UserWorkerFlow {
 
     /** Adopts the draft and review files of a prepared request once both exist; null while one is missing. */
     public Outcome adoptPublished(Prepared prepared) {
+        return adoptPublished(prepared, () -> {}, () -> {});
+    }
+
+    public Outcome adoptPublished(Prepared prepared, Runnable guard, Runnable onAdopted) {
         String draftFile;
         String reviewFile;
         try {
@@ -165,7 +169,7 @@ public class UserWorkerFlow {
             return null;
         }
         return adopt(prepared.session(), prepared.canonicalInput(), prepared.session().stage(), prepared.name(),
-                draftFile, reviewFile);
+                draftFile, reviewFile, guard, onAdopted);
     }
 
     /** A result whose lease ended before it arrived is kept as evidence and never adopted. */
@@ -184,11 +188,11 @@ public class UserWorkerFlow {
     }
 
     private Outcome adopt(Session session, String fixed, ProductionStage stage, String name, String draftFile,
-            String reviewFile) {
+            String reviewFile, Runnable guard, Runnable onAdopted) {
         try {
             WorkerExchange.Draft draft = WorkerEnvelopes.draft(draftFile, json);
             WorkerExchange.Review review = WorkerEnvelopes.review(reviewFile, json);
-            boolean applied = adoption.adopt(session.owner(), fixed, draft, review);
+            boolean applied = adoption.adopt(session.owner(), fixed, draft, review, guard, onAdopted);
             String state = adoption.unfinishedScript(session.owner(), stage);
             if (state != null) {
                 return new Outcome("REVISION_REQUIRED".equals(state) ? Status.REVISION_REQUIRED

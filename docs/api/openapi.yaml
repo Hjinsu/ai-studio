@@ -1207,6 +1207,80 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/execution-policy:
+    get:
+      operationId: getRealWorkerPolicy
+      summary: Read the REAL Worker execution policy
+      tags: [Production]
+      security: [{sessionCookie: []}]
+      responses:
+        '200': { $ref: '#/components/responses/RealWorkerPolicy' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: setRealWorkerPolicy
+      summary: Set an independently verified REAL Worker policy or turn execution off
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, level]
+              properties:
+                version: { type: integer, minimum: 0 }
+                level: { type: string, enum: [OFF, L1, L2] }
+                readinessSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+                expiresAt: { type: string, format: date-time }
+      responses:
+        '200': { $ref: '#/components/responses/RealWorkerPolicy' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/requests/{id}/single-trial:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    post:
+      operationId: grantRealWorkerSingleTrial
+      summary: Grant one trial exchange for an existing REAL request and one task
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [task, featureVersion, expiresAt]
+              properties:
+                task: { type: string, enum: [DISCOVER, RESEARCH, SCRIPT, SCENES, EDIT] }
+                featureVersion: { type: integer, minimum: 0 }
+                expiresAt: { type: string, format: date-time }
+      responses:
+        '204': { description: The one trial grant was recorded or replayed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/requests/{id}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    post:
+      operationId: revokeRealWorkerRequest
+      summary: Permanently revoke the request's REAL Worker grant
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        '204': { description: No active REAL Worker grant remains for the request }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/production-requests:
     get:
       tags: [Production]
@@ -1739,6 +1813,19 @@ components:
       schema: { $ref: '#/components/schemas/IdempotencyKey' }
 
   responses:
+    RealWorkerPolicy:
+      description: Policy version, level and unexpired state
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [level, version, policySha256, expiresAt, active]
+            properties:
+              level: { type: string, enum: [OFF, L1, L2] }
+              version: { type: integer }
+              policySha256: { type: [string, 'null'] }
+              expiresAt: { type: [string, 'null'], format: date-time }
+              active: { type: boolean }
     OperatingWorkerStatus:
       description: Environment verification and start confirmation for this backend boot
       content:

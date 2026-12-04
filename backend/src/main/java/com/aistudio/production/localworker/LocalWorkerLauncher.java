@@ -43,28 +43,40 @@ public class LocalWorkerLauncher implements SmartLifecycle {
     });
     private volatile boolean running;
     private Process worker;
+    private final java.util.function.BooleanSupplier allowed;
+    private boolean recovered;
     private OutputStream pipe;
     private int restarts;
 
-    LocalWorkerLauncher(LocalWorkerHub hub, LocalWorkerServer server, Path exchangeRoot, List<String> workerOptions) {
+    LocalWorkerLauncher(LocalWorkerHub hub, LocalWorkerServer server, Path exchangeRoot, List<String> workerOptions, java.util.function.BooleanSupplier allowed) {
         this.hub = hub;
         this.server = server;
         this.exchangeRoot = exchangeRoot;
         this.workerOptions = List.copyOf(workerOptions);
+        this.allowed = allowed;
     }
 
     @Override
     public synchronized void start() {
         try {
-            hub.recoverOnStart();
-            int port = server.start();
+            server.start();
             running = true;
-            launch(port);
+            if (allowed.getAsBoolean()) {
+                startWorker();
+            }
             ticks.scheduleWithFixedDelay(this::watch, 5, 5, TimeUnit.SECONDS);
-            log.info("Local Worker (FAKE) listening on 127.0.0.1:{}", port);
+            log.info("Local Worker listening on 127.0.0.1:{}", server.port());
         } catch (IOException e) {
             throw new IllegalStateException("The local Worker cannot start", e);
         }
+    }
+
+    private void startWorker() throws IOException {
+        if (!recovered) {
+            hub.recoverOnStart();
+            recovered = true;
+        }
+        launch(server.port());
     }
 
     private void launch(int port) throws IOException {
@@ -97,7 +109,20 @@ public class LocalWorkerLauncher implements SmartLifecycle {
     private synchronized void watch() {
         try {
             hub.expireQuiet();
-            if (running && worker != null && !worker.isAlive()) {
+            if (!running) {
+                return;
+            }
+            if (!allowed.getAsBoolean()) {
+                if (worker != null && worker.isAlive() && pipe != null) {
+                    pipe.close();
+                }
+                return;
+            }
+            if (worker == null) {
+                startWorker();
+                return;
+            }
+            if (!worker.isAlive()) {
                 if (++restarts > 20) {
                     log.error("Local Worker ended {} times; it is not started again until the backend restarts",
                             restarts);
@@ -105,7 +130,7 @@ public class LocalWorkerLauncher implements SmartLifecycle {
                     return;
                 }
                 log.warn("Local Worker process ended with {}; starting a new instance", worker.exitValue());
-                launch(server.port());
+                startWorker();
             }
         } catch (RuntimeException | IOException e) {
             log.warn("Local Worker supervision failed", e);

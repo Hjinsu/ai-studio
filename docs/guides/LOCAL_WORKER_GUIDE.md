@@ -14,7 +14,7 @@
 | 채택 | 백엔드 | 백엔드가 결과 파일을 **직접 읽어** 기존 규칙으로 한 번만 채택한다. Worker의 보고는 근거가 아니다 |
 | TTS부터 QC까지 | 앱 실행기 | 기존 V2-05B 경로(가짜 공급자) |
 
-- **이 빌드에는 fake 모드만 있다.** Claude·Codex 역할은 내장 fake CLI(`FakeCli`)가 맡는다. 실제 `claude -p`, `codex exec`, 유료 API는 실행 경로 자체가 없다. 실제 구독 CLI(L1·L2)는 설계 §3-3·§3-5의 조건과 별도 승인 뒤의 작업이다.
+- **개발과 시험은 FAKE 모드로 진행한다.** Claude·Codex 역할은 내장 fake CLI(`FakeCli`)가 맡는다. 실제 `claude -p`, `codex exec`, 유료 API는 실행 경로 자체가 없다. 실제 구독 CLI(L1·L2)는 설계 §3-3·§3-5의 조건과 별도 승인 뒤의 작업이다.
 
 ## 2. 켜는 방법 (개발 PC)
 
@@ -117,7 +117,7 @@ ai-studio.local-worker.mode=FAKE
 ## 7. 실제 구독 CLI 보호 장치
 
 - **Windows Job Object**: CLI 자식은 일시정지 상태로 생성되며 생성 시점부터 Job에 들어간다(메모리 2 GiB, KILL_ON_JOB_CLOSE). 환경 블록은 허용 목록만이고, 입출력은 작업 폴더 파일이다. 시간 초과·취소·출력 상한이면 Job 전체를 종료한다. Job이 비었는지 확인하지 못하면 `UNCONFIRMED`로 보고하고, 요청은 `PAUSED:WORKER_UNCONFIRMED`가 되어 자동으로 다시 실행하지 않는다.
-- **실제 모드 조건**(`ai-studio.local-worker.mode=REAL`): 다음을 모두 판정하고, 하나라도 없으면 기동을 거부하며 없는 목록을 보여 준다.
+- **실제 모드 조건**(`ai-studio.local-worker.mode=REAL`): 다음을 모두 판정하고, 하나라도 없으면 REAL 자식 시작을 대기한다.
   - 실제 실행기 존재
   - 사용자 승인 스위치
   - DB 환경 `PRODUCTION`과 설치 ID 일치
@@ -126,7 +126,7 @@ ai-studio.local-worker.mode=FAKE
   - Claude·Codex 구독 확인 기록(사용 크레딧 OFF, 자동 충전 OFF, 키 없음, Codex 잔액 0, 설치된 CLI 해시)
   - 금지 환경 변수 없음
   - 절대 경로의 Claude 실행 파일·Codex 진입점·Node 런타임 해시 고정(`cli.claude-*`, `cli.codex-*`, `cli.codex-node-*`)
-- **이 빌드에는 실제 실행기가 없으므로 REAL 모드는 항상 거부된다.** 운영 PC 등록과 기동 확인은 아래 IMPL7 절차를 따른다.
+- REAL 실행 경로는 기본 비활성이며 운영 환경·기동·실행 정책·요청 승인 조건을 모두 검증한다. 집 PC 절차는 [운영 PC 가이드](OPERATING_WORKER_HOME_PC.md)를 따른다.
 
 ## 8. Nano 이미지 청구 증거 소속 불일치 복구
 
@@ -149,17 +149,10 @@ WHERE o.production_request_id = ?
 ## 9. 아직 없는 것
 
 - 실제 Vision 행동 추정(유료), 기존 155개 음원의 `sound-features-1.json`(청취·측정)
-- 실제 구독 CLI 실행기, 구독 확인 입력 기능 및 운영 L1/L2 요청별 승인
+- 실제 구독 실행과 운영 활성화 검증, 구독 확인 입력 화면
 - 품질 수정 루프의 교환 번호 분리(설계 §4-4). 지금은 기존 step 시도 상한 3을 따른다.
 - 비용 화면의 "구독 실행은 원장 미기록" 구분 표시
 
-## 운영 PC 등록과 이번 기동 확인 (IMPL7)
+## V2-05C-IMPL7 집 PC 운영
 
-운영 설치를 구분하는 `app_installation` 행은 관리자가 별도로 프로비저닝한다. `environment=PRODUCTION`과 `ai-studio.installation-id`가 일치해야 등록된다. 개발 데이터베이스에 운영 표식을 복제해 복구하지 않는다.
-
-등록용 JDBC 권한은 일반 백엔드와 분리한다. 등록에는 `operating_pc_registration`의 INSERT와 기존 조회·감사 권한을, 철회에는 해당 테이블의 `revoked_at` UPDATE와 설치의 `boot_id` UPDATE를 부여한 일회성 유지관리 연결을 사용한다. 운영 백엔드는 등록 해시를 읽고 기동 ID만 갱신한다.
-
-- 설정은 운영 PC에 맞게 절대 경로로 구성한다. `ai-studio.local-worker.cli.{claude,codex,codex-node}-{path,sha256}`, `ai-studio.production.media.{ffmpeg,ffprobe}-{path,sha256}`, Worker 교환 경로, media scratch 경로, 캐릭터 및 음원 루트를 사용한다.
-- `ai-studio.local-worker.activation-file`은 운영 Windows 계정의 보호된 디렉터리에 있는 새 파일 경로다. `ai-studio.local-worker.registration-expires-at`에 합의된 UTC 만료 시각(ISO-8601)을 지정한다. 등록 및 갱신 시 기존 유효 등록은 먼저 철회한다. 활성화 파일을 Git, 백업 번들 또는 다른 PC에 복제하지 않는다.
-- `java -jar backend.jar admin register-worker-pc --login <admin>`은 숨은 비밀번호 입력 뒤 운영 설치와 환경을 검증하고 등록한다. `admin revoke-worker-pc --login <admin>`으로 철회한다. 등록 명령 결과이 불명확할 때는 DB 등록 상태와 보호 파일을 확인한 뒤 재시도한다.
-- 관리자 콘솔 **시스템 → 운영 Worker**에서 해당 backend 기동을 확인한다. 작업 실행 및 유료 공급자 발송에는 각각 별도 승인이 필요하다. REAL은 계속 차단된다.
+실제 운영 등록과 승인 절차는 [집 PC 운영 Worker 가이드](OPERATING_WORKER_HOME_PC.md)를 따른다. 회사 PC에서는 이 문서의 FAKE 및 격리 시험 절차를 사용한다.

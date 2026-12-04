@@ -65,6 +65,13 @@ public class WorkerStageAdoption {
 
     @Transactional
     public boolean adopt(StepOwner owner, String fixedInput, WorkerExchange.Draft draft, WorkerExchange.Review review) {
+        return adopt(owner, fixedInput, draft, review, () -> {}, () -> {});
+    }
+
+    @Transactional
+    public boolean adopt(StepOwner owner, String fixedInput, WorkerExchange.Draft draft, WorkerExchange.Review review,
+            Runnable guard, Runnable onAdopted) {
+        guard.run();
         var identity = review.identity();
         if (!PlanningJson.matches(fixedInput, identity.inputSha256())) {
             throw new IllegalArgumentException("Worker input does not match the issued input");
@@ -73,6 +80,7 @@ public class WorkerStageAdoption {
             boolean attempts = requests.lock(owner.requestId()).attempts();
             if (attempts && identity.stage() == ProductionStage.SCRIPT) {
                 reviewScript(owner, identity, fixedInput, draft.payload(), body);
+                onAdopted.run();
                 return;
             }
             // Names the first path that breaks the stage contract; the canonical checks below stay unchanged.
@@ -89,6 +97,7 @@ public class WorkerStageAdoption {
             if (changed != 1) {
                 throw new IllegalStateException("Worker stage could not finish");
             }
+            onAdopted.run();
         });
     }
 

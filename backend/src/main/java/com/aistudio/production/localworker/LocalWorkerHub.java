@@ -57,9 +57,9 @@ public class LocalWorkerHub {
      * RENDER is held and its task state is the guard. Runs are keyed by (kind, job, attempt, epoch, role).
      */
     record Claimed(String token, String instance, String kind, Prepared prepared, long requestId, String task, long jobId,
-            int attempt, long epoch, String name, Instant created, Instant renewed) {
+            int attempt, long epoch, String name, Instant created, Instant renewed, Integer approvalVersion) {
         Claimed renew(Instant now) {
-            return new Claimed(token, instance, kind, prepared, requestId, task, jobId, attempt, epoch, name, created, now);
+            return new Claimed(token, instance, kind, prepared, requestId, task, jobId, attempt, epoch, name, created, now, approvalVersion);
         }
 
         List<String> roles() {
@@ -79,6 +79,9 @@ public class LocalWorkerHub {
     private final WorkerPorts.Files files;
     private final UserWorkerFlow flow;
     private final UserWorkerFlow.Selection selection;
+    private final com.aistudio.production.execution.ProductionExecutor executor;
+    private final String mode;
+    private final RealWorkerApprovals approvals;
     private final com.aistudio.shared.db.LockRetryingTransactions transactions;
     private final com.aistudio.shared.db.BudgetControlLock control;
     private final EditTasks edits;
@@ -91,12 +94,15 @@ public class LocalWorkerHub {
     private final Map<String, Claimed> claimed = new LinkedHashMap<>();
     private final Map<String, String> lastAdoptedEdit = new LinkedHashMap<>();
 
-    LocalWorkerHub(LocalWorkerMapper mapper, WorkerPorts.Sessions sessions, WorkerPorts.Files files,
+    LocalWorkerHub(LocalWorkerMapper mapper, com.aistudio.production.execution.ProductionExecutor executor, WorkerPorts.Files files,
             UserWorkerFlow flow, UserWorkerFlow.Selection selection, EditTasks edits, Path exchange, JsonMapper json,
             Duration quiet, Clock clock, com.aistudio.shared.db.LockRetryingTransactions transactions,
-            com.aistudio.shared.db.BudgetControlLock control) {
+            com.aistudio.shared.db.BudgetControlLock control, String mode, RealWorkerApprovals approvals) {
         this.mapper = mapper;
-        this.sessions = sessions;
+        this.sessions = executor;
+        this.executor = executor;
+        this.mode = mode;
+        this.approvals = approvals;
         this.files = files;
         this.flow = flow;
         this.selection = selection;
@@ -117,8 +123,8 @@ public class LocalWorkerHub {
      * been running cannot be proven ended, so it is marked unconfirmed and its request waits for a person.
      */
     synchronized void recoverOnStart() {
-        mapper.cancelAuthorized();
-        for (long request : mapper.unconfirmedRequests()) {
+        mapper.cancelAuthorized(mode);
+        for (long request : mapper.unconfirmedRequests(mode)) {
             transactions.run(() -> {
                 lockRequest(request);
                 mapper.unconfirm(request);
@@ -152,14 +158,14 @@ public class LocalWorkerHub {
             }
         }
         mapper.completeEnded();
-        for (long taskId : edits.claimable()) {
+        for (long taskId : edits.claimable(mode)) {
             Map<String, Object> task = openEdit(taskId, instance);
             if (task != null) {
                 return task;
             }
         }
         long after = 0;
-        for (var page = mapper.candidates(after); !page.isEmpty(); page = mapper.candidates(after)) {
+        for (var page = mapper.candidates(after, mode); !page.isEmpty(); page = mapper.candidates(after, mode)) {
             after = page.getLast();
             for (long requestId : page) {
                 for (int step = 0; step < 4; step++) { // SELECT runs here and the next stage may follow
@@ -187,6 +193,9 @@ public class LocalWorkerHub {
 
     private Map<String, Object> openEdit(long taskId, String instance) {
         EditTasks.Task task = edits.read(taskId);
+        if (!modeMatches(task.requestId())) {
+            return null;
+        }
         var row = mapper.task(task.requestId(), EDIT);
         if (row == null || row.exhausted()) {
             mapper.pause(task.requestId(), "WORKER_FAILED");
@@ -201,11 +210,15 @@ public class LocalWorkerHub {
             log.warn("Edit request of request {} could not be published: {}", task.requestId(), e.getMessage());
             return null;
         }
-        mapper.authorize(task.requestId(), row.id(), EDIT, task.id(), task.revision(), epoch, "CLAUDE", instance);
+        Integer approvalVersion = offer(task.requestId(), EDIT, row.id(), EDIT, task.id(), task.revision(), epoch,
+                instance, List.of("CLAUDE"));
+        if (real() && approvalVersion == null) {
+            return null;
+        }
         Instant now = clock.instant();
         String token = HexFormat.of().formatHex(bytes(24));
         var claim = new Claimed(token, instance, EDIT, null, task.requestId(), EDIT, task.id(), task.revision(),
-                epoch, name, now, now);
+                epoch, name, now, now, approvalVersion);
         claimed.put(token, claim);
         return editOffer(claim, request);
     }
@@ -225,7 +238,9 @@ public class LocalWorkerHub {
         String holder = "local-worker-" + instance;
         java.util.Optional<WorkerPorts.Session> opened;
         try {
-            opened = sessions.open(requestId, holder);
+            opened = real() ? executor.openWorker(requestId, holder, stage ->
+                    approvals.permitted(requestId, stage.name(), null, null, null, null))
+                    : sessions.open(requestId, holder);
         } catch (WorkerInstructions.StrategyChanged unavailable) {
             mapper.pause(requestId, "INSTRUCTIONS_UNAVAILABLE");
             return null;
@@ -237,7 +252,10 @@ public class LocalWorkerHub {
         boolean keep = false;
         try {
             if (session.stage() == ProductionStage.SELECT) {
-                if (!selection.select(session.owner())) {
+                boolean selected = real() ? executor.selectWorker(session.owner(),
+                        () -> approvals.permitted(requestId, "SELECT", null, null, null, null))
+                        : selection.select(session.owner());
+                if (!selected) {
                     return null;
                 }
                 throw new Repeat();
@@ -257,21 +275,23 @@ public class LocalWorkerHub {
                 mapper.pause(requestId, "INSTRUCTIONS_UNAVAILABLE");
                 return null;
             }
-            Outcome already = flow.adoptPublished(prepared);
+            Outcome already = real() ? null : flow.adoptPublished(prepared);
             if (already != null) {
                 log.info("Local Worker found the published result of request {} {} and applied it: {}", requestId,
                         session.stage(), already.status());
                 return null;
             }
             var id = prepared.identity();
-            for (String role : List.of("CLAUDE", "CODEX")) {
-                mapper.authorize(requestId, task.id(), STAGE, id.jobId(), id.attempt(), id.epoch(), role, instance);
+            Integer approvalVersion = offer(requestId, session.stage().name(), task.id(), STAGE, id.jobId(),
+                    id.attempt(), id.epoch(), instance, List.of("CLAUDE", "CODEX"));
+            if (real() && approvalVersion == null) {
+                return null;
             }
             byte[] request = files.read(WorkerPorts.Kind.REQUEST, id).getBytes(StandardCharsets.UTF_8);
             String token = HexFormat.of().formatHex(bytes(24));
             Instant now = clock.instant();
             claimed.put(token, new Claimed(token, instance, STAGE, prepared, requestId, session.stage().name(),
-                    id.jobId(), id.attempt(), id.epoch(), prepared.name(), now, now));
+                    id.jobId(), id.attempt(), id.epoch(), prepared.name(), now, now, approvalVersion));
             keep = true;
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("token", token);
@@ -291,6 +311,30 @@ public class LocalWorkerHub {
         }
     }
 
+    private boolean real() {
+        return "REAL".equals(mode);
+    }
+
+    private boolean modeMatches(long requestId) {
+        var grant = mapper.read(requestId);
+        return grant != null && mode.equals(grant.mode());
+    }
+
+    private Integer offer(long requestId, String task, long taskId, String kind, long job, int attempt, long epoch,
+            String instance, List<String> roles) {
+        return transactions.execute(() -> {
+            lockRequest(requestId);
+            if (!modeMatches(requestId) || (real() && !approvals.permitted(requestId, task, null, job, attempt, epoch))) {
+                return null;
+            }
+            Integer version = real() ? approvals.scope(requestId).version() : null;
+            for (String role : roles) {
+                mapper.authorize(requestId, taskId, kind, job, attempt, epoch, role, instance, version);
+            }
+            return real() ? version : 0;
+        });
+    }
+
     private byte[] bytes(int length) {
         byte[] out = new byte[length];
         random.nextBytes(out);
@@ -305,10 +349,19 @@ public class LocalWorkerHub {
         }
         return transactions.execute(() -> {
             lockRequest(c.requestId());
-            if (!runnable(c) || ("CODEX".equals(role) && !"EXITED_OK".equals(state(c, "CLAUDE")))) {
-                return false;
+            boolean allowed = runnableLocked(c)
+                    && (!"CODEX".equals(role) || "EXITED_OK".equals(state(c, "CLAUDE")));
+            if (real()) {
+                Integer issued = mapper.approvalVersion(c.kind(), c.jobId(), c.attempt(), c.epoch(), role);
+                allowed = allowed && java.util.Objects.equals(c.approvalVersion(), issued)
+                        && "AUTHORIZED".equals(state(c, role))
+                        && approvals.bindSingle(c.requestId(), issued, c.jobId(), c.attempt(), c.epoch());
             }
-            return move(c, role, "AUTHORIZED", "STARTING", null) == 1;
+            allowed = allowed && move(c, role, "AUTHORIZED", "STARTING", null) == 1;
+            if (real()) {
+                approvals.auditRun(c.requestId(), c.task(), role, allowed);
+            }
+            return allowed;
         });
     }
 
@@ -360,7 +413,8 @@ public class LocalWorkerHub {
     }
 
     private String submittedStage(Claimed c) {
-        Outcome outcome = flow.adoptPublished(c.prepared());
+        Outcome outcome = real() ? flow.adoptPublished(c.prepared(), () -> guardAdoption(c), () -> recordAdopted(c))
+                : flow.adoptPublished(c.prepared());
         if (outcome == null) {
             fail(c, Failure.RESULT_INVALID);
             return "RESULT_INVALID";
@@ -370,8 +424,9 @@ public class LocalWorkerHub {
             fail(c, Failure.REJECTED);
             return "REJECTED";
         }
-        mark(c, "EXITED", "PUBLISHED");
-        mark(c, "PUBLISHED", "ADOPTED");
+        if (!real()) {
+            recordAdopted(c);
+        }
         release(c);
         log.info("Local Worker result of request {} {} applied: {}", c.requestId(), c.task(), outcome.status());
         return outcome.status().name();
@@ -396,9 +451,16 @@ public class LocalWorkerHub {
             return rejectEdit(c, task, String.join("; ", errors));
         }
         if (!edits.apply(task.id(), plan, () -> {
+            if (real()) {
+                guardAdoption(c);
+            }
+        }, () -> {
             if (move(c, "CLAUDE", "EXITED", "PUBLISHED", null) != 1
                     || move(c, "CLAUDE", "PUBLISHED", "ADOPTED", null) != 1) {
                 throw new IllegalStateException("Edit run no longer eligible for adoption");
+            }
+            if (real()) {
+                approvals.completeSingle(c.requestId(), c.approvalVersion(), c.task());
             }
         })) {
             mark(c, "EXITED", "SUPERSEDED");
@@ -496,7 +558,7 @@ public class LocalWorkerHub {
             for (String role : c.roles()) {
                 uncertain |= move(c, role, "STARTING", "UNCONFIRMED", null) > 0;
             }
-            if (EDIT.equals(c.kind()) && runnable(c) && "EXITED_OK".equals(state(c, "CLAUDE"))) {
+            if (EDIT.equals(c.kind()) && runnableLocked(c) && "EXITED_OK".equals(state(c, "CLAUDE"))) {
                 // A child ran and exited, but its result was not confirmed adopted.
                 // Retain the evidence and require a person before another execution.
                 uncertain = true;
@@ -524,8 +586,42 @@ public class LocalWorkerHub {
     }
 
     private boolean runnable(Claimed c) {
+        if (!real()) {
+            return runnableLocked(c);
+        }
+        return transactions.execute(() -> {
+            lockRequest(c.requestId());
+            return runnableLocked(c);
+        });
+    }
+
+    private void guardAdoption(Claimed c) {
+        lockRequest(c.requestId());
+        if (!runnableLocked(c)) {
+            throw new IllegalStateException("The Worker execution approval is no longer valid");
+        }
+    }
+
+    private void recordAdopted(Claimed c) {
+        if (real()) {
+            for (String role : c.roles()) {
+                if (move(c, role, "EXITED", "PUBLISHED", null) != 1
+                        || move(c, role, "PUBLISHED", "ADOPTED", null) != 1) {
+                    throw new IllegalStateException("The Worker execution is no longer eligible for adoption");
+                }
+            }
+            approvals.completeSingle(c.requestId(), c.approvalVersion(), c.task());
+        } else {
+            mark(c, "EXITED", "PUBLISHED");
+            mark(c, "PUBLISHED", "ADOPTED");
+        }
+    }
+
+    private boolean runnableLocked(Claimed c) {
         var grant = mapper.read(c.requestId());
-        if (grant == null || !"ACTIVE".equals(grant.state())) {
+        if (grant == null || !mode.equals(grant.mode()) || !"ACTIVE".equals(grant.state())
+                || (real() && !approvals.permitted(c.requestId(), c.task(), c.approvalVersion(),
+                        c.jobId(), c.attempt(), c.epoch()))) {
             return false;
         }
         if (EDIT.equals(c.kind())) {

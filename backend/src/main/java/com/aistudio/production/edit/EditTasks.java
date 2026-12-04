@@ -86,19 +86,23 @@ public class EditTasks {
     }
 
     /** Edit tasks the Worker may take: issued, their request carried by an active grant and waiting in RENDER. */
-    public List<Long> claimable() {
+    public List<Long> claimable(String mode) {
         return jdbc.queryForList("""
                 SELECT t.id FROM production_edit_task t
                 JOIN request_automation_grant g ON g.production_request_id = t.production_request_id
                 JOIN production_request r ON r.id = t.production_request_id
                 JOIN production_step s ON s.production_request_id = r.id AND s.stage = 'RENDER'
-                WHERE t.state = 'ISSUED' AND g.state = 'ACTIVE' AND r.cancel_requested_at IS NULL
+                WHERE t.state = 'ISSUED' AND g.state = 'ACTIVE' AND g.mode = ? AND r.cancel_requested_at IS NULL
+                  AND (g.mode = 'FAKE' OR (g.expires_at > UTC_TIMESTAMP(6)
+                       AND (g.execution_level = 'L2' OR g.authorized_task = 'EDIT')
+                       AND EXISTS (SELECT 1 FROM worker_automation_feature f WHERE f.id = 1
+                                   AND f.version = g.feature_version AND f.expires_at > UTC_TIMESTAMP(6))))
                   AND r.status = 'RUNNING' AND (r.lease_until IS NULL OR r.lease_until <= UTC_TIMESTAMP(6))
                   AND s.status = 'RETRY_WAIT' AND s.last_error_code = ?
                   AND NOT EXISTS (SELECT 1 FROM worker_run w WHERE w.production_request_id = r.id
                                   AND w.state IN ('STARTING', 'RUNNING'))
                 ORDER BY t.id LIMIT 20
-                """, Long.class, PENDING);
+                """, Long.class, mode, PENDING);
     }
 
     /**
@@ -108,8 +112,13 @@ public class EditTasks {
      * @return false when the task is no longer the issued current revision
      */
     public boolean apply(long taskId, EditPlan plan, Runnable recordAdoption) {
+        return apply(taskId, plan, () -> {}, recordAdoption);
+    }
+
+    public boolean apply(long taskId, EditPlan plan, Runnable guard, Runnable recordAdoption) {
         var encoded = PlanningJson.encode(plan);
         return transactions.execute(() -> {
+            guard.run();
             Task task = read(taskId);
             jdbc.queryForObject("SELECT id FROM production_request WHERE id = ? FOR UPDATE", Long.class,
                     task.requestId());

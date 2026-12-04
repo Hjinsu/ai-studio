@@ -15,6 +15,22 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL7 · 운영 Worker 실행 승인 구현 (2026-12-04 KST, Codex)
+
+**상태: IMPLEMENTED · 독립 검증 및 사용자 제품 승인 대기.**
+
+- 구현자 표적 시험은 고유 기준 백엔드 단위·계약 27/27과 통합 28/28을 통과했다. 통합은 `DiscoveryExecutionIT` 17, 운영 등록·기동 2, 운영 권한 2, Fake 제작 E2E 1, Fake 실패·재시작 5, REAL 승인 fixture 1이다. 최신 수정 후 signed session 6건과 REAL 승인·Fake E2E·실패 회귀 7건을 다시 실행했다. 실패·skip 0이다.
+- 명령: `gradlew.bat :backend:test --tests '*LocalWorker*Test' --tests '*RealCliGateTest' --tests '*SubscriptionCliTest' --tests '*CliRunnerTest' --tests '*OpenApiContractTest'` 및 `:backend:integrationTest`에 위 통합 클래스 필터를 적용했다. 격리 MariaDB 11.8에만 V25를 적용했고 사용한 인스턴스를 종료했다.
+- OpenAPI lint(기존 경고 2건), 생성 타입 일치, 프런트 typecheck·lint, staged gitleaks 통과. 새 구현 브랜치는 원격에 푸시한다. 기존 `CI` 워크플로의 push 대상 목록에는 이 브랜치가 없어 새 브랜치 CI를 실행하지 않았다.
+
+브랜치 `feat/v2-05c-production-worker`, 기준 `15850564490b3574726bcf24bac299eb8daad513`, 등록·기동 확인 체크포인트 `dee6de0811f9f5590f5c986c45c949dd237ef392`. 승인된 체크포인트는 원격에 반영했다. IMPL6의 승인·PR #10은 기존 상태를 유지한다.
+
+- 집 PC를 유일한 운영 PC로 확정했다. 회사 PC에서는 개발, Fake 및 루프백 임시 DB만 사용했다. 집 PC에서 생성할 설치 UUID·DPAPI 파일·운영 자격 증명은 운영 가이드에 절차만 남겼다. [집 PC 최초 운영 등록](docs/guides/OPERATING_WORKER_HOME_PC.md)
+- V25는 기존 요청 grant와 Worker 실행에 승인 버전·스코프를 추가하고 REAL 기능 정책을 기본 OFF로 설치한다. L1은 버전별 한 요청·한 작업이며 최초 begin의 교환·시도·lease에 묶인다. 유효한 L1 결과 채택과 별도 L2 정책 승인이 있어야 새 사용자 제작 시작에서 L2 grant를 만든다.
+- 기존 signed loopback과 lease를 재사용한다. 기능 및 요청 철회·만료, 범위, 운영 설치·현재 기동, 포맷·파일 무결성을 확인한다. AUTHORIZED→STARTING은 DB 잠금과 상태 비교로 1회만 허용한다. 최신 권한을 실행 직전에 재확인하고, heartbeat에서 취소하고, 채택 트랜잭션에서 검증한다. 실행 시작과 철회 사이 OS 경계의 불확실성은 기존 종료·미확정 보류 처리로 관리한다.
+- 관리자 정책·단건 승인·철회 API, OpenAPI/생성 타입, 최소 SQL 권한, 감사가 추가됐다. readiness 근거는 앱 계정으로 수정할 수 없다. 운영 실제 구독, 유료 API, 운영 DB 변경 및 REAL 활성화는 수행하지 않았다.
+- 독립 검증 초점은 잠금 순서, L1 단건 소비와 L2 사용자 시작, 부팅과 grant 독립성, 공유 DB의 모드 격리, 결과 채택의 철회 경합, 재시작 안전성이다. 실제 운용은 IMPL6 통합·제품 승인, D3 근거, 별도 사용 승인 이후에만 진행한다.
+
 ### V2-05C-IMPL7 · 운영 PC 등록 및 시작 확인 (2026-12-04 KST, Codex)
 
 브랜치 `feat/v2-05c-production-worker`, 기준 `15850564490b3574726bcf24bac299eb8daad513`. IMPL6 독립 검증·제품 승인은 PR #10에서 별도로 남아 있다.

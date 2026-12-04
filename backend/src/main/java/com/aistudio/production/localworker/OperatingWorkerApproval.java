@@ -161,6 +161,12 @@ public class OperatingWorkerApproval {
         return confirmed;
     }
 
+    boolean confirmedLocked() {
+        var installation = installation();
+        return installation != null && bootId.equals(installation.bootId())
+                && matches(installation, localSecret(), fingerprint(false));
+    }
+
     private Installation installation() {
         String expected = config.getProperty("ai-studio.installation-id");
         return jdbc.query("""

@@ -53,13 +53,15 @@ public final class LocalWorkerMain {
 
     private final RoleRunner roles;
     private final long pollMillis;
+    private final boolean real;
     private final AtomicBoolean stopping = new AtomicBoolean();
 
-    LocalWorkerMain(LocalWorkerClient client, Path exchange, RoleRunner roles, long pollMillis) {
+    LocalWorkerMain(LocalWorkerClient client, Path exchange, RoleRunner roles, long pollMillis, boolean real) {
         this.client = client;
         this.exchange = exchange;
         this.roles = roles;
         this.pollMillis = pollMillis;
+        this.real = real;
     }
 
     public static void main(String[] args) throws Exception {
@@ -80,7 +82,7 @@ public final class LocalWorkerMain {
         var runner = new CliRunner(Long.parseLong(options.getOrDefault("cli-timeout-ms", "120000")));
         var worker = new LocalWorkerMain(client, Path.of(options.get("exchange-root")).toRealPath(),
                 roleRunner(requestedMode, authorizedMode, options, runner),
-                Long.parseLong(options.getOrDefault("poll-ms", "5000")));
+                Long.parseLong(options.getOrDefault("poll-ms", "5000")), "REAL".equals(authorizedMode));
         Thread watch = new Thread(() -> {
             try {
                 while (reader.read() != -1) {
@@ -252,7 +254,7 @@ public final class LocalWorkerMain {
             if (!client.call("begin", Map.of("token", token, "role", "CLAUDE")).path("allowed").asBoolean(false)) {
                 return true;
             }
-            CliRunner.Result result = roles.run("CLAUDE", job, cancelled::get);
+            CliRunner.Result result = runApproved(token, "CLAUDE", job, cancelled);
             client.call("ended", Map.of("token", token, "role", "CLAUDE", "exit", result.exit().name(), "pid",
                     result.pid()));
             if (result.exit() != CliRunner.Exit.OK) {
@@ -278,9 +280,17 @@ public final class LocalWorkerMain {
         if (!client.call("begin", Map.of("token", token, "role", role)).path("allowed").asBoolean(false)) {
             return null;
         }
-        CliRunner.Result result = roles.run(role, job, cancelled::get);
+        CliRunner.Result result = runApproved(token, role, job, cancelled);
         client.call("ended", Map.of("token", token, "role", role, "exit", result.exit().name(), "pid", result.pid()));
         return result.exit() == CliRunner.Exit.OK ? result.output() : null;
+    }
+
+    private CliRunner.Result runApproved(String token, String role, Map<String, ?> job, AtomicBoolean cancelled)
+            throws IOException, InterruptedException {
+        if (real && client.call("renew", Map.of("token", token)).path("cancelled").asBoolean(true)) {
+            return new CliRunner.Result(CliRunner.Exit.CANCELLED, null, -1);
+        }
+        return roles.run(role, job, () -> stopping.get() || cancelled.get());
     }
 
     private static WorkerExchange.Identity identity(JsonNode id) {
