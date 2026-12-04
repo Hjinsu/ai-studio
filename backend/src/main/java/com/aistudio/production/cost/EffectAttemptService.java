@@ -53,7 +53,7 @@ public class EffectAttemptService {
 
     public enum Basis { NEVER_DISPATCHED, PROVIDER_RESULT, BILLING_EVENT, AUTHORITATIVE_NOT_FOUND, DOCUMENTED_REJECTION }
 
-    public enum Status { SETTLED, WAITING, REJECTED, RECOVERY_REQUIRED }
+    public enum Status { SETTLED, WAITING, REJECTED, RECOVERY_REQUIRED, PROOF_UNOWNED }
 
     /** @param generation input generation, 1 for the first input; @param retry attempt of that input, from 1 */
     public record Target(String key, int generation, int retry) {}
@@ -509,7 +509,7 @@ public class EffectAttemptService {
             java.util.List<com.aistudio.production.contract.MediaEffectPort.Payload> payloads) {
         requireAttempt(owner, operationId);
         if (files.proved(operationId) && !owned(owner, operationId)) {
-            return unowned(owner, operationId); // not adopted, staged, failed or settled on a proof of another effect
+            return quarantineUnowned(owner, operationId, Status.RECOVERY_REQUIRED);
         }
         var outcome = files.adopt(owner, operationId, payloads);
         if (outcome == AttemptFiles.State.PENDING) {
@@ -692,12 +692,130 @@ public class EffectAttemptService {
      * is sent again. The effect stays unknown for the administrator's recovery; the proof is kept as it is.
      */
     public Result unowned(StepOwner owner, long operationId) {
-        transactions.run(() -> {
+        return quarantineUnowned(owner, operationId, Status.PROOF_UNOWNED);
+    }
+
+    private Result quarantineUnowned(StepOwner owner, long operationId, Status status) {
+        return transactions.execute(() -> {
+            costs.lockRequest(owner.requestId());
             requireStep(owner);
-            requireAttempt(owner, operationId);
+            var attempt = requireAttempt(owner, operationId);
+            if ("SETTLED".equals(attempt.status())) {
+                return new Result(Status.SETTLED, operationId, Outcome.valueOf(attempt.receiptOutcome()));
+            }
             costs.unknown(operationId);
+            return new Result(status, operationId, null);
         });
-        return new Result(Status.RECOVERY_REQUIRED, operationId, null);
+    }
+
+    public static final String PROOF_UNOWNED = "EFFECT_PROOF_UNOWNED";
+    private static final String ADMIN_CHARGE_PROOF = "; adminChargeVerification";
+
+    public record UnownedCharge(String requestHash, String jobId, DispatchPrice binding,
+            java.time.Instant dispatchedAt, String settledProofSha256) {}
+
+    public UnownedCharge unownedCharge(long requestId, long operationId, String storedSha, String jobId,
+            String route) {
+        return transactions.execute(() -> {
+            var request = costs.lockRequest(requestId);
+            return checkUnownedCharge(request, operationId, storedSha, jobId, route);
+        });
+    }
+
+    private UnownedCharge checkUnownedCharge(Request request, long id, String storedSha, String jobId, String route) {
+        var attempt = mapper.byId(id);
+        if (request == null || attempt == null || attempt.requestId() != request.id()) {
+            throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        var operation = costs.operation(id);
+        var binding = bindings.binding(id);
+        if (!PIPELINE.equals(request.pipelineVersion()) || !attempt.dispatched()
+                || attempt.logicalTarget() == null || !attempt.logicalTarget().startsWith("image:")
+                || !"USD".equals(operation.originalCurrency()) || !jobId.equals(attempt.providerRequestId())
+                || binding == null || !"REAL".equals(binding.mode()) || !route.equals(binding.route())
+                || !storedSha.equals(files.storedProofSha256(attempt))) {
+            throw new ApiException(ErrorCode.RESOURCE_CONFLICT, "The stored proof subject or dispatch binding differs.");
+        }
+        String settledProof = null;
+        if ("SETTLED".equals(attempt.status()) && Outcome.EXECUTED_FAILED.name().equals(attempt.receiptOutcome())
+                && Basis.PROVIDER_RESULT.name().equals(attempt.executionBasis())
+                && operation.receiptEventId() != null && !operation.reservationOpen()
+                && json.readValue(operation.evidenceJson(), ProductionCostService.EvidenceRecord.class)
+                        .evidence().proof().endsWith(ADMIN_CHARGE_PROOF)) {
+            settledProof = attempt.basisSha256();
+        } else {
+            var proof = ownProof(attempt);
+            if (!"UNKNOWN".equals(attempt.status()) || !operation.reservationOpen()
+                    || operation.receiptEventId() != null || attempt.evidenceHash() != null
+                    || attempt.executionBasis() != null
+                    || !PROOF_UNOWNED.equals(mapper.stepError(attempt.stepId()))
+                    || (proof != null && ownsBillingJob(proof.proof(), jobId))) {
+                throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The operation has no unresolved unowned proof.");
+            }
+        }
+        return new UnownedCharge(operation.requestHash(), jobId,
+                new DispatchPrice(binding.mode(), binding.route(), binding.priceVersion()),
+                mapper.dispatchedAt(id), settledProof);
+    }
+
+    public static boolean ownsBillingJob(String proof, String jobId) {
+        return proof != null && proof.startsWith("fal Billing Events; request=" + jobId + ";");
+    }
+
+    public boolean replayChargeCommand(String keyHash, String fingerprint) {
+        String recorded = mapper.chargeCommandFingerprint(keyHash);
+        if (recorded != null && !recorded.equals(fingerprint)) {
+            throw new ApiException(ErrorCode.RESOURCE_CONFLICT,
+                    "The Idempotency-Key was already used with a different request.");
+        }
+        return recorded != null;
+    }
+
+    public void resolveUnownedCharge(long requestId, long id, String storedSha, String reason, Actor actor,
+            String keyHash, String fingerprint, UnownedCharge inspected, Observation.Produced charge) {
+        if (actor.type() != AuditService.ActorType.ADMIN || actor.userId() == null) {
+            throw new ApiException(ErrorCode.FORBIDDEN);
+        }
+        transactions.run(() -> {
+            // Serialize command keys across production requests without holding the lock during provider I/O.
+            control.exclusive();
+            if (!replayChargeCommand(keyHash, fingerprint)) {
+                commitUnownedCharge(requestId, id, storedSha, reason, actor, keyHash, fingerprint, inspected, charge);
+            }
+        });
+    }
+
+    private void commitUnownedCharge(long requestId, long id, String storedSha, String reason, Actor actor,
+            String keyHash, String fingerprint, UnownedCharge inspected, Observation.Produced charge) {
+        var request = costs.lockRequest(requestId);
+        var current = checkUnownedCharge(request, id, storedSha, inspected.jobId(), inspected.binding().route());
+        if (!current.requestHash().equals(inspected.requestHash()) || !current.binding().equals(inspected.binding())
+                || !current.dispatchedAt().equals(inspected.dispatchedAt())) {
+            throw new ApiException(ErrorCode.RESOURCE_CONFLICT, "The operation changed during charge verification.");
+        }
+        if (current.settledProofSha256() != null) {
+            if (charge != null && !current.settledProofSha256().equals(charge.proofSha256())) {
+                throw new ApiException(ErrorCode.RESOURCE_CONFLICT, "A different charge proof was already settled.");
+            }
+            audit.record(actor, "PRODUCTION_EFFECT_CHARGE_REPLAYED", "production_charge_command", keyHash,
+                    Map.of("fingerprint", fingerprint, "operationId", id, "result", "EXECUTED_FAILED"));
+            return;
+        }
+        var operation = costs.operation(id);
+        if (charge == null || !current.jobId().equals(charge.providerRequestId())
+                || !ownsBillingJob(charge.proof(), current.jobId()) || charge.amount() == null
+                || charge.amount().signum() < 0 || charge.amount().compareTo(operation.estimateOriginal()) > 0) {
+            throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "No matching charge within the existing reservation.");
+        }
+        prove(mapper.byId(id), operation, Basis.PROVIDER_RESULT, charge.proofSha256(),
+                new Evidence(Outcome.EXECUTED_FAILED, current.jobId(), operation.originalCurrency(), charge.amount(),
+                        null, null, charge.proof() + ADMIN_CHARGE_PROOF));
+        finish(request, mapper.byId(id));
+        audit.record(actor, "PRODUCTION_EFFECT_CHARGE_VERIFIED", "production_charge_command", keyHash,
+                Map.of("fingerprint", fingerprint, "operationId", id, "storedProofSha256", storedSha,
+                        "newProofSha256", charge.proofSha256(), "providerRequestId", current.jobId(),
+                        "amount", charge.amount().toPlainString(), "currency", operation.originalCurrency(),
+                        "reason", reason, "result", "EXECUTED_FAILED"));
     }
 
     /** An effect of the step that is not settled and applied yet. */

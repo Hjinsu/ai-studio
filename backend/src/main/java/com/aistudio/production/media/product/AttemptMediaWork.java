@@ -172,6 +172,7 @@ public final class AttemptMediaWork implements AttemptStageWork {
         switch (result.status()) {
             case WAITING -> throw new Stop(State.WAITING, "MEDIA_SUPPLIER_QUEUED");
             case RECOVERY_REQUIRED -> throw new Stop(State.UNKNOWN, "EFFECT_UNKNOWN");
+            case PROOF_UNOWNED -> throw new Stop(State.UNKNOWN, EffectAttemptService.PROOF_UNOWNED);
             case REJECTED -> throw new Stop(State.HOLD, "EFFECT_REJECTED");
             case SETTLED -> attempts.apply(owner, result.operationId());
         }

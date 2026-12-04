@@ -336,6 +336,16 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
                 "image/png", delivered.png(), id, Map.of());
     }
 
+    /** An already-dispatched edit can be billed even after its queue result has expired. */
+    public ExecutionProof referenceBilling(JobId job, java.time.Instant dispatchedAt) {
+        if (!ProviderInputs.NANO_BANANA_EDIT.equals(sku.endpoint()) || !"USD".equals(sku.currency())) {
+            throw new IllegalArgumentException("Expected the approved USD image edit route");
+        }
+        String id = own(job);
+        var billed = billing(id, sku.currency(), dispatchedAt);
+        return new ExecutionProof(id, id, billed.amount(), sku.currency(), billed.evidence());
+    }
+
     /** What became of the single output file of an executed reference edit. Reading it is never a paid call. */
     public sealed interface ReferenceOutput {
         record Delivered(byte[] png) implements ReferenceOutput {}
@@ -400,12 +410,25 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
 
     /** fal Platform Billing Events, separate from the inference queue and its terminal states. */
     private Billing billing(String id, String currency) {
+        return billing(id, currency, null);
+    }
+
+    private Billing billing(String id, String currency, java.time.Instant dispatchedAt) {
         if (!"USD".equals(currency)) {
             throw new IllegalStateException("fal billing event currency differs from the frozen quote");
         }
         String endpoint = java.net.URLEncoder.encode(sku.endpoint(), java.nio.charset.StandardCharsets.UTF_8);
+        String window = "";
+        if (dispatchedAt != null) {
+            var start = dispatchedAt.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).minusSeconds(60);
+            var maxEnd = start.plus(89, java.time.temporal.ChronoUnit.DAYS);
+            window = "&start=" + start;
+            if (maxEnd.isBefore(clock.instant())) {
+                window += "&end=" + maxEnd;
+            }
+        }
         URI uri = URI.create("https://api.fal.ai/v1/models/billing-events?endpoint_id=" + endpoint
-                + "&request_id=" + id + "&limit=2");
+                + "&request_id=" + id + "&limit=2" + window);
         ProviderHttp.Reply reply;
         try {
             String key = billingCredential();

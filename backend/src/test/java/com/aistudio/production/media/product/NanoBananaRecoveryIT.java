@@ -154,12 +154,17 @@ class NanoBananaRecoveryIT {
         }
 
         @Bean
-        AttemptStageWork attemptStageWork(EffectAttemptService attempts, ScriptApprovalService scripts,
-                ProductionHolds holds, AttemptMedia media, ExchangeRateService rates) {
+        @org.springframework.context.annotation.Primary
+        NanoBananaSceneImages fixtureNanoImages(EffectAttemptService attempts, ExchangeRateService rates) {
             var mediaSuppliers = new MediaSuppliers(List.of(nano(V1, "0.08", Instant.now().plus(Duration.ofDays(30)))), fal, () -> null, () -> "itkey1234:itsecret5678",
                     () -> "itbill1234:itbilling5678", JsonMapper.builder().build(), Clock.systemUTC());
             MEDIA = mediaSuppliers;
-            var nano = new NanoBananaSceneImages(mediaSuppliers, attempts, rates, (Reference ref) -> files.get(ref.sha256()));
+            return new NanoBananaSceneImages(mediaSuppliers, attempts, rates, (Reference ref) -> files.get(ref.sha256()));
+        }
+
+        @Bean
+        AttemptStageWork attemptStageWork(EffectAttemptService attempts, ScriptApprovalService scripts,
+                ProductionHolds holds, AttemptMedia media, NanoBananaSceneImages nano) {
             return new AttemptMediaWork(attempts, scripts, id -> {
                 ProductionSpec spec = specs.get(id);
                 return new AttemptMediaWork.Plan(SCRIPT, PlanningJson.encode(SCRIPT).hash(), spec,
@@ -466,7 +471,7 @@ class NanoBananaRecoveryIT {
                 due(id);
                 run();
             }
-            assertThat(code(id, "IMAGE")).as(name).isEqualTo("EFFECT_UNKNOWN");
+            assertThat(code(id, "IMAGE")).as(name).isEqualTo("EFFECT_PROOF_UNOWNED");
             assertThat(usdStatus(id)).as(name).isEqualTo("UNKNOWN"); // left to the administrator's recovery
             assertThat(usdSettled(id)).as(name).isZero();
             assertThat(recognized(id)).as(name).isEqualByComparingTo("100"); // narration only
@@ -494,13 +499,209 @@ class NanoBananaRecoveryIT {
         rewriteProof(id, "$.requestHash", "REPEAT('0', 64)");
         due(id);
         run();
-        assertThat(code(id, "IMAGE")).isEqualTo("EFFECT_UNKNOWN");
+        assertThat(code(id, "IMAGE")).isEqualTo("EFFECT_PROOF_UNOWNED");
         assertThat(usdStatus(id)).isEqualTo("UNKNOWN");
         assertThat(usdSettled(id)).isZero();
         assertThat(recognized(id)).isEqualByComparingTo("100");
         assertThat(finalAssets(id)).isZero();
         assertThat(fal.downloads).isEqualTo(downloads);
         assertThat(fal.posts).hasSize(1);
+    }
+
+    private record Quarantined(long requestId, long operationId, String job, String hash) {}
+
+    private Quarantined quarantine(boolean expire) throws Exception {
+        long id = request("3000");
+        fal.fileStatus = 503;
+        run();
+        due(id);
+        plant(proofTamper("$.requestHash", "REPEAT('0', 64)"), "trg_test_proof",
+                () -> plant(expire ? deadlineIn2s() : null, "trg_test_deadline", this::run));
+        due(id);
+        run();
+        assertThat(code(id, "IMAGE")).isEqualTo("EFFECT_PROOF_UNOWNED");
+        assertThat(usdStatus(id)).isEqualTo("UNKNOWN");
+        long op = jdbc.queryForObject("SELECT id FROM provider_operation WHERE production_request_id = ? "
+                + "AND logical_target = 'image:A'", Long.class, id);
+        String job = jdbc.queryForObject("SELECT provider_request_id FROM provider_operation WHERE id = ?", String.class, op);
+        return new Quarantined(id, op, job, (String) item(id, "image:A").get("proof"));
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder verify(
+            Quarantined q, String key, String reason) {
+        return post("/api/v1/production-requests/{id}/operations/{op}/charge-verification",
+                q.requestId(), q.operationId()).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(PlanningJson.encode(Map.of(
+                        "storedProofSha256", q.hash(), "providerRequestId", q.job(), "reason", reason)).json());
+    }
+
+    @Test
+    void chargeVerificationRejectsUnauthorizedAndMismatchedSubjectsWithoutReadingBilling() throws Exception {
+        var q = quarantine(false);
+        int reads = fal.billingCalls;
+        var admin = ApiTestSupport.admin(accounts, jdbc);
+        String key = ApiTestSupport.uniqueKey("charge-verification");
+        mvc.perform(verify(q, key, "review")
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf().asHeader()))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(verify(q, key, "review")
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user("viewer")))
+                .andExpect(status().isForbidden());
+        mvc.perform(verify(q, key, "review")
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user("viewer"))
+                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf().asHeader()))
+                .andExpect(status().isForbidden());
+        var authentication = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(admin,
+                null, List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_ADMIN")));
+        mvc.perform(verify(q, key, "review").with(org.springframework.security.test.web.servlet.request
+                .SecurityMockMvcRequestPostProcessors.authentication(authentication))).andExpect(status().isForbidden());
+        for (var mismatch : List.of(
+                new Quarantined(q.requestId(), q.operationId(), q.job(), "0".repeat(64)),
+                new Quarantined(q.requestId(), q.operationId(), "nano-job-foreign", q.hash()))) {
+            mvc.perform(verify(mismatch, key, "review").with(ApiTestSupport.as(admin))).andExpect(status().isConflict());
+        }
+        long otherRequest = request("3000");
+        jdbc.update("UPDATE production_request SET lease_owner = 'other-fixture', "
+                + "lease_until = UTC_TIMESTAMP(6) + INTERVAL 5 MINUTE WHERE id = ?", otherRequest);
+        var other = new Quarantined(otherRequest, q.operationId(), q.job(), q.hash());
+        mvc.perform(verify(other, key, "review").with(ApiTestSupport.as(admin))).andExpect(status().isNotFound());
+        mvc.perform(verify(q, key, "review").with(ApiTestSupport.as(admin)).content(PlanningJson.encode(Map.of(
+                "storedProofSha256", q.hash(), "providerRequestId", q.job(), "reason", "review", "amount", "0")).json()))
+                .andExpect(status().isBadRequest());
+        jdbc.update("UPDATE production_provider_binding SET supplier_route = 'fal:fal-ai/flux/schnell' WHERE operation_id = ?",
+                q.operationId());
+        mvc.perform(verify(q, key, "review").with(ApiTestSupport.as(admin))).andExpect(status().isConflict());
+        assertThat(fal.billingCalls).isEqualTo(reads);
+        assertThat(usdStatus(q.requestId())).isEqualTo("UNKNOWN");
+        assertThat(usdSettled(q.requestId())).isZero();
+    }
+
+    @Test
+    void administratorVerifiesOnlyUniqueBillingAndNeverAdoptsMediaBeforeOrAfterDeadline() throws Exception {
+        var admin = ApiTestSupport.admin(accounts, jdbc);
+        for (boolean expired : List.of(false, true)) {
+            fal.reset();
+            var q = quarantine(expired);
+            if (expired) {
+                Thread.sleep(2_500);
+            }
+            String key = ApiTestSupport.uniqueKey("charge-verification");
+            var original = item(q.requestId(), "image:A");
+            fal.fileStatus = 200;
+            fal.resultStatus = 404;
+            fal.billingStatus = 503;
+            mvc.perform(verify(q, key, "review").with(ApiTestSupport.as(admin))).andExpect(status().isConflict());
+            fal.billingStatus = 200;
+            String matching = "{\"request_id\":\"" + q.job() + "\",\"endpoint_id\":\""
+                    + ProviderInputs.NANO_BANANA_EDIT + "\",\"cost_estimate_nano_usd\":67000000}";
+            for (String rows : List.of("", matching + "," + matching, matching.replace(ProviderInputs.NANO_BANANA_EDIT,
+                    "fal-ai/flux/schnell"), matching.replace(q.job(), "nano-job-foreign"),
+                    matching.replace("67000000", "80000001"))) {
+                fal.billingRows = rows;
+                mvc.perform(verify(q, key, "review").with(ApiTestSupport.as(admin))).andExpect(status().isConflict());
+                assertThat(usdStatus(q.requestId())).isEqualTo("UNKNOWN");
+                assertThat(usdSettled(q.requestId())).isZero();
+            }
+            fal.billingRows = null;
+            int reads = fal.billingCalls;
+            mvc.perform(verify(q, key, "review").with(ApiTestSupport.as(admin))).andExpect(status().isNoContent())
+                    .andExpect(ApiTestSupport.matchesContract());
+            assertThat(item(q.requestId(), "image:A")).isEqualTo(original);
+            mvc.perform(verify(q, key, "review").with(ApiTestSupport.as(admin))).andExpect(status().isNoContent());
+            mvc.perform(verify(q, key, "different").with(ApiTestSupport.as(admin))).andExpect(status().isConflict());
+            String secondKey = ApiTestSupport.uniqueKey("charge-verification");
+            mvc.perform(verify(q, secondKey, "second review").with(ApiTestSupport.as(admin))).andExpect(status().isNoContent());
+            assertThat(fal.billingCalls).isEqualTo(reads + 1);
+            assertThat(fal.billingUri).contains("&start=");
+            assertResolution(q, admin.id());
+            due(q.requestId());
+            run();
+            assertThat(code(q.requestId(), "IMAGE")).isEqualTo("MEDIA_EXECUTED_FAILED");
+            assertThat(finalAssets(q.requestId())).isZero();
+        }
+    }
+
+    @Test
+    void chargeVerificationRollsBackSettlementWhenAuditInsertFails() throws Exception {
+        var q = quarantine(false);
+        String key = ApiTestSupport.uniqueKey("charge-verification");
+        var admin = ApiTestSupport.admin(accounts, jdbc);
+        jdbc.execute("CREATE TRIGGER trg_test_charge_audit BEFORE INSERT ON audit_event FOR EACH ROW "
+                + "BEGIN IF NEW.action = 'PRODUCTION_EFFECT_CHARGE_VERIFIED' THEN SIGNAL SQLSTATE '45000' "
+                + "SET MESSAGE_TEXT = 'test: stop charge audit'; END IF; END");
+        try {
+            mvc.perform(verify(q, key, "review").with(ApiTestSupport.as(admin))).andExpect(status().isInternalServerError());
+            assertThat(usdStatus(q.requestId())).isEqualTo("UNKNOWN");
+            assertThat(usdSettled(q.requestId())).isZero();
+            assertThat(recognized(q.requestId())).isEqualByComparingTo("100");
+            assertThat(jdbc.queryForObject("SELECT evidence_hash FROM provider_operation WHERE id = ?", String.class,
+                    q.operationId())).isNull();
+        } finally {
+            jdbc.execute("DROP TRIGGER trg_test_charge_audit");
+        }
+        mvc.perform(verify(q, key, "review").with(ApiTestSupport.as(admin))).andExpect(status().isNoContent());
+        assertResolution(q, admin.id());
+    }
+
+    @Test
+    void twoAdministratorCommandsAndWorkerRecoveryCanRaceWithoutDuplicateSettlement() throws Exception {
+        var q = quarantine(false);
+        var admin = ApiTestSupport.admin(accounts, jdbc);
+        var reading = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        fal.onBilling = () -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+                    .isFalse();
+            reading.countDown();
+            try {
+                assertThat(release.await(20, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+        };
+        String first = ApiTestSupport.uniqueKey("charge-verification");
+        String second = ApiTestSupport.uniqueKey("charge-verification");
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(3)) {
+            var a = pool.submit(() -> mvc.perform(verify(q, first, "review").with(ApiTestSupport.as(admin)))
+                    .andReturn().getResponse().getStatus());
+            try {
+                assertThat(reading.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                var b = pool.submit(() -> mvc.perform(verify(q, second, "review").with(ApiTestSupport.as(admin)))
+                        .andReturn().getResponse().getStatus());
+                var worker = pool.submit(() -> {
+                    due(q.requestId());
+                    run();
+                });
+                worker.get(10, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(usdStatus(q.requestId())).isEqualTo("UNKNOWN");
+                release.countDown();
+                assertThat(a.get(10, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(204);
+                assertThat(b.get(10, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(204);
+            } finally {
+                release.countDown();
+                fal.onBilling = null;
+            }
+        }
+        assertResolution(q, admin.id());
+    }
+
+    private void assertResolution(Quarantined q, long adminId) {
+        assertThat(usdSettled(q.requestId())).isEqualTo(1);
+        assertThat(recognized(q.requestId())).isEqualByComparingTo("200.5");
+        assertThat(finalAssets(q.requestId())).isZero();
+        assertThat(fal.downloads).isZero();
+        assertThat(fal.posts).hasSize(1);
+        var receipt = jdbc.queryForMap("SELECT evidence_json, basis_sha256, receipt_outcome "
+                + "FROM provider_operation WHERE id = ?", q.operationId());
+        assertThat(receipt.get("receipt_outcome")).isEqualTo("EXECUTED_FAILED");
+        assertThat(receipt.get("evidence_json").toString()).contains("nanoUSD=67000000", "replySha256=");
+        assertThat(receipt.get("basis_sha256")).isNotEqualTo(q.hash());
+        assertThat(item(q.requestId(), "image:A").get("proof")).isEqualTo(q.hash());
+        assertThat(jdbc.queryForList("SELECT details_json FROM audit_event WHERE action = 'PRODUCTION_EFFECT_CHARGE_VERIFIED' "
+                + "AND actor_user_id = ? AND JSON_VALUE(details_json, '$.operationId') = ?", String.class,
+                adminId, q.operationId())).singleElement().asString().contains(q.hash(),
+                        receipt.get("basis_sha256").toString(), q.job(), "EXECUTED_FAILED", "0.067");
     }
 
     private static String proofTamper(String path, String value) {
@@ -802,6 +1003,9 @@ class NanoBananaRecoveryIT {
         volatile int resultStatus;
         volatile int billingStatus;
         volatile int billingCalls;
+        volatile String billingRows;
+        volatile String billingUri;
+        volatile Runnable onBilling;
         volatile byte[] output;
         /** Runs when a file GET arrives, before it is answered; may throw to stop the process there. */
         volatile Runnable onFileGet;
@@ -814,6 +1018,9 @@ class NanoBananaRecoveryIT {
             resultStatus = 200;
             billingStatus = 200;
             billingCalls = 0;
+            billingRows = null;
+            billingUri = null;
+            onBilling = null;
             output = OUTPUT;
             onFileGet = null;
         }
@@ -836,12 +1043,18 @@ class NanoBananaRecoveryIT {
             }
             if (uri.startsWith("https://api.fal.ai/v1/models/billing-events?")) {
                 billingCalls++;
+                billingUri = uri;
+                var callback = onBilling;
+                if (callback != null) {
+                    callback.run();
+                }
                 if (billingStatus != 200) {
                     return json(billingStatus, "{\"detail\":\"unavailable\"}");
                 }
                 String job = uri.substring(uri.indexOf("request_id=") + "request_id=".length(), uri.indexOf("&limit="));
-                return json(200, "{\"billing_events\":[{\"request_id\":\"" + job + "\",\"endpoint_id\":\""
-                        + ProviderInputs.NANO_BANANA_EDIT + "\",\"cost_estimate_nano_usd\":67000000}],\"has_more\":false}");
+                String rows = billingRows == null ? "{\"request_id\":\"" + job + "\",\"endpoint_id\":\""
+                        + ProviderInputs.NANO_BANANA_EDIT + "\",\"cost_estimate_nano_usd\":67000000}" : billingRows;
+                return json(200, "{\"billing_events\":[" + rows + "],\"has_more\":false}");
             }
             if (uri.startsWith(QUEUE)) {
                 String job = uri.substring(QUEUE.length());

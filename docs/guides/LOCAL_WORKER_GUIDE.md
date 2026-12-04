@@ -128,7 +128,25 @@ ai-studio.local-worker.mode=FAKE
   - 절대 경로의 Claude 실행 파일·Codex 진입점·Node 런타임 해시 고정(`cli.claude-*`, `cli.codex-*`, `cli.codex-node-*`)
 - **이 빌드에는 실제 실행기가 없으므로 REAL 모드는 항상 거부된다.** 등록·구독 확인을 입력하는 관리자 기능은 아직 없다.
 
-## 8. 아직 없는 것
+## 8. Nano 이미지 청구 증거 소속 불일치 복구
+
+IMAGE 단계가 `EFFECT_PROOF_UNOWNED`이면 해당 operation은 UNKNOWN이며 예약은 유지된다. 관리자는 조회 권한으로 제작 요청 ID, 소속 operation ID, 현재 시도의 공급자 job ID, 기존 미디어 증거 SHA-256을 확인한다.
+
+```sql
+SELECT o.id AS operation_id, o.provider_request_id, i.execution_proof_sha256
+FROM provider_operation o
+JOIN production_step s ON s.id = o.production_step_id AND s.production_request_id = o.production_request_id
+JOIN production_media_item i ON i.operation_id = o.id AND i.production_request_id = o.production_request_id
+WHERE o.production_request_id = ?
+  AND s.last_error_code = 'EFFECT_PROOF_UNOWNED'
+  AND o.status = 'UNKNOWN';
+```
+
+`POST /api/v1/production-requests/{id}/operations/{operationId}/charge-verification`에 관리자 세션 쿠키, CSRF 토큰, Idempotency-Key를 사용한다. 본문은 `storedProofSha256`, `providerRequestId`, `reason`이다. 204는 검증된 청구 금액으로 `EXECUTED_FAILED`가 확정됐거나 이미 확정한 결과가 재생됐다는 뜻이다. 409는 주체 불일치, 해당하지 않는 상태, 키 충돌, 확인 가능한 단일 청구 행 부재 또는 예약 한도 초과를 뜻한다.
+
+정산은 최초 복구 기한 전후 모두 파일을 채택하지 않고 기존 증거와 기한을 보존한다. 다음 실행기 순회에서 확정 영수증을 적용하며, 추가 지출이 필요한 재시도는 기존 사람 승인 절차를 따른다.
+
+## 9. 아직 없는 것
 
 - 실제 Vision 행동 추정(유료), 기존 155개 음원의 `sound-features-1.json`(청취·측정)
 - 실제 구독 CLI 실행기, 운영 PC 등록·구독 확인 입력 기능, 운영 시작 확인 화면

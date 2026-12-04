@@ -7,7 +7,10 @@ import java.util.Map;
 
 import org.springframework.stereotype.Component;
 
+import com.aistudio.audit.AuditService.Actor;
+import com.aistudio.audit.AuditService.ActorType;
 import com.aistudio.budget.ExchangeRateService;
+import com.aistudio.production.contract.MediaEffectPort;
 import com.aistudio.production.contract.MediaEffectPort.Payload;
 import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.contract.ProductionCostPort.StepOwner;
@@ -19,6 +22,8 @@ import com.aistudio.production.cost.EffectAttemptService.Observation;
 import com.aistudio.production.media.provider.FalQueueSupplier;
 import com.aistudio.production.media.provider.MediaSuppliers;
 import com.aistudio.production.media.provider.ProviderInputs;
+import com.aistudio.shared.api.ApiException;
+import com.aistudio.shared.api.ErrorCode;
 
 /** The reference-image implementation of the v2-media-3 image slot. */
 @Component
@@ -128,8 +133,46 @@ public final class NanoBananaSceneImages {
         if (!routed(owner, operationId, sku)) {
             return new Observation.Unknown(id, "FAL_ROUTE_UNPROVED"); // not sent on this route: its charge is not this one
         }
+        return charge(id, sku, null);
+    }
+
+    public void resolveUnownedProof(long requestId, long operationId, String storedSha, String jobId,
+            String reason, String key, Actor actor) {
+        if (actor.type() != ActorType.ADMIN || actor.userId() == null) {
+            throw new ApiException(ErrorCode.FORBIDDEN);
+        }
+        String keyHash = PlanningJson.encode(key).hash();
+        String fingerprint = PlanningJson.encode(List.of(requestId, operationId, storedSha, jobId, reason)).hash();
+        if (attempts.replayChargeCommand(keyHash, fingerprint)) {
+            return;
+        }
+        if (suppliers.mode() != com.aistudio.production.contract.RealMediaProfile.SupplierMode.REAL) {
+            throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "The dispatched supplier mode is unavailable.");
+        }
+        var sku = suppliers.sku("fal", ProviderInputs.NANO_BANANA_EDIT).orElseThrow(() ->
+                new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "The Nano image SKU is not approved."));
+        var inspected = attempts.unownedCharge(requestId, operationId, storedSha, jobId, sku.namespace() + ":" + sku.endpoint());
+        Observation.Produced charge = null;
+        if (inspected.settledProofSha256() == null) {
+            try {
+                if (charge(inspected.jobId(), sku, inspected.dispatchedAt()) instanceof Observation.Produced billed) {
+                    charge = billed;
+                }
+            } catch (RuntimeException unavailable) {
+                // A missing or ambiguous provider response cannot change the proof or the reservation.
+            }
+        }
+        attempts.resolveUnownedCharge(requestId, operationId, storedSha, reason, actor, keyHash, fingerprint,
+                inspected, charge);
+    }
+
+    private Observation charge(String id, com.aistudio.production.media.provider.ApprovedSku sku,
+            java.time.Instant dispatchedAt) {
         var supplier = suppliers.referenceImage(null, null);
         var identity = new ProductionMediaSupplier.JobId(sku.namespace(), id);
+        if (dispatchedAt != null) {
+            return billed(id, supplier.referenceBilling(identity, dispatchedAt));
+        }
         var state = supplier.poll(identity).state();
         if (state == ProductionMediaSupplier.JobState.PENDING) {
             return new Observation.Accepted(id, "FAL_PENDING");
@@ -137,7 +180,10 @@ public final class NanoBananaSceneImages {
         if (state != ProductionMediaSupplier.JobState.SUCCEEDED) {
             return new Observation.Unknown(id, "FAL_RESULT_UNCONFIRMED");
         }
-        var charge = supplier.retrieveReferenceEdit(identity, null, true).proof(); // no billing record: thrown, Unknown
+        return billed(id, supplier.retrieveReferenceEdit(identity, null, true).proof());
+    }
+
+    private Observation.Produced billed(String id, MediaEffectPort.ExecutionProof charge) {
         String proof = charge.evidenceReference();
         return new Observation.Produced(id, "FAL_BILLED", charge.amount(),
                 PlanningJson.encode(Map.of("evidence", proof)).hash(), proof, null);
@@ -174,12 +220,13 @@ public final class NanoBananaSceneImages {
         var proved = attempts.proved(owner, operationId);
         String id = job.providerRequestId();
         return proved != null && id != null && id.equals(proved.providerRequestId()) && routed(owner, operationId, sku)
-                && proved.proof().contains("request=" + id + ";") ? proved : null;
+                && EffectAttemptService.ownsBillingJob(proved.proof(), id) ? proved : null;
     }
 
     private boolean routed(StepOwner owner, long operationId, com.aistudio.production.media.provider.ApprovedSku sku) {
         var dispatch = attempts.dispatchPrice(owner, operationId);
-        return dispatch != null && (sku.namespace() + ":" + sku.endpoint()).equals(dispatch.route());
+        return dispatch != null && suppliers.mode().name().equals(dispatch.mode())
+                && (sku.namespace() + ":" + sku.endpoint()).equals(dispatch.route());
     }
 
     /** @return null while the file may still arrive, empty when it never can, else the bundle to store */

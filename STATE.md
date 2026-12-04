@@ -15,22 +15,20 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
-### V2-05C-IMPL6-FIX4 · RV4-01 관리자 종결 경로 · 설계 승인 대기(BLOCKED) (2026-12-04 KST, 회사 PC)
+### V2-05C-IMPL6-FIX4 · RV4-01 관리자 종결 경로 (2026-12-04 KST, Codex)
 
-**상태: BLOCKED(설계 승인 필요). 제품 코드·테스트·OpenAPI·migration 변경 없음.** 기준 `10e6b8d`, Codex RV4 `6ddb034`(`review/v2-05c-impl6-codex-rv4`). 기존 관리자 복구 계약으로는 RV4-01을 닫을 수 없고 API 추가와 설계 구체화가 필요해 작업 지시 §3에 따라 구현 전에 멈췄다. 제안은 DECISIONS.md "V2-05C-IMPL6-FIX4 · RV4-01" ADR-098(PROPOSED).
+**상태: IMPLEMENTED · Claude 독립 검증 및 사용자 제품 승인 대기.**
 
-- 원인: FIX3는 소속 불일치 증거를 UNKNOWN으로 격리만 한다. 항목 증거·기한은 V13 trigger로 불변이고 재개는 같은 증거를 다시 검사한다. 관리자 경로 세 가지가 모두 닿지 않는다.
-  - `budget-reservations/{id}/resolve`: 금액 직접 입력이며 제작 예약은 가드로 거부된다(유지).
-  - `production-requests/{id}/hold`: 미정산 비용이 있으면 보류를 기록하지 않고 park한다. 설계 결정표 E는 "승인으로 우회 불가"다.
-  - `attachKnownJob`: 호출 경로가 없고 구형 REAL 전용이다.
-- 발생 조건: 애플리케이션은 항목 증거를 operation 자신의 요청 해시·job ID로만 쓴다. 불일치는 DB 수동 변경·손상이나 향후 결함에서만 생긴다(시험도 trigger·binding 수정으로 주입).
-- 최소 해결(제안):
-  - 관리자 API 1개(세션·CSRF·Idempotency-Key)로 기존 증거 SHA·시도의 job ID·사유만 받는다. 금액은 받지 않는다.
-  - 서버는 binding route를 확인한 뒤 기존 `charge()`로 Billing Events만 읽는다(POST 0). 그 증거로 `EXECUTED_FAILED`를 정산하고 파일은 채택하지 않는다. 기한은 그대로 둔다.
-  - 새 증거는 operation 정산 증거에, 기존 증거는 항목에 그대로 남긴다. 감사에는 두 SHA를 기록한다. 반복 요청은 기존 결과를 돌려준다.
-  - DB migration은 필요 없다.
-- 실행: 코드·문서 조사만 했다. 테스트 미실행(변경 없음). 승인 후 구현 시 작업 지시 §4의 시험 10종과 수정 전 실패 대조를 `NanoBananaRecoveryIT`에 추가한다.
-- 다음 작업: 사용자 ADR-098 승인·Codex API 조율 → Claude Code 구현(FIX4) → Codex 재검증. PR #10 병합 금지, 승인 상태 불변.
+사용자가 ADR-098과 FIX4 착수를 승인하고 구현을 Codex에 이관했다. 기준 `b084589404337dadec965abdfcb6c572c257eaec`, 이전 제품 검증 `10e6b8d`, 독립 RV4 `6ddb034`. 구현 브랜치는 `integ/v2-05c-legacy-billing`, [PR #10](https://github.com/Hjinsu/ai-studio/pull/10)이다.
+
+- 결정표 E 및 §24-2 규칙 4·5의 조사·공급자 증거 계약에 맞춰 `EFFECT_PROOF_UNOWNED`에서만 관리자 종결을 허용한다. `ProductionChargeRecoveryController`가 관리자 세션/CSRF 및 키 형식을 재사용한다. API는 `POST /api/v1/production-requests/{id}/operations/{operationId}/charge-verification`이다.
+- `AttemptMediaWork`, `NanoBananaSceneImages`, `FalQueueSupplier`, `EffectAttemptService`와 비용 mapper에서 시도 소속·요청 해시·발송 binding·저장 SHA·job을 확인한다. 잠금 밖의 Billing Events 조회 결과를 잠금 아래 다시 대조하고 유일한 실제 청구액만 기존 예약 한도 안에서 정산한다. `EXECUTED_FAILED` 영수증 수립 뒤 Worker가 적용하고 기존 사람 승인으로만 재시도를 허용한다.
+- 항목의 기존 증거와 최초 기한을 보존한다. 새 증거는 operation에 기록하고 감사에는 두 SHA, job, 금액, 사유, 관리자, 결과를 남긴다. 감사 기록의 명령 키 해시와 지문으로 재생한다. 기존 원장 event key를 유지하고 증거·정산·감사를 단일 트랜잭션으로 확정한다. 미디어 채택과 신규 발송은 0회다.
+- `NanoBananaRecoveryIT`, OpenAPI 및 생성 타입, 오류 라벨, Worker 가이드를 갱신했다. DB migration 변경 없이 격리 MariaDB에서 기존 V23까지 적용한다. 운영 DB 변경, 실제 유료 API/구독 Worker 실행, REAL 활성화 및 PR 병합은 범위 밖이다.
+- 수정 전 `b084589` 별도 worktree의 격리 통합 재현은 UNKNOWN 상태에서 관리자 API의 기대 204에 대해 실제 404였다.
+- 구현자 표적 검증: `gradlew.bat :backend:test --tests '*NanoBananaSceneImagesTest' --tests '*OpenApiContractTest' :backend:integrationTest --tests '*NanoBananaRecoveryIT' --tests '*EffectAttemptIT' --tests '*ProductionCostIT' --tests '*ProductionGrantsIT' --tests '*NanoBananaAttemptIT'` 성공. 단위/계약 23/23, 통합 55/55(Nano 복구 18, EffectAttempt 22, ProductionCost 9, 운영 권한 2, Nano 연결 4), 실패·skip 0. MariaDB 11.8 루프백 격리 인스턴스를 종료했다. 전체 로컬 스위트는 반복하지 않았다.
+- OpenAPI 린트, 생성 타입 일치, 프런트엔드 typecheck·lint, diff 검사 및 gitleaks 통과. OpenAPI 린트에는 기존 경고 2개가 남아 있다. `npm audit`는 변경하지 않은 프런트엔드 의존성 `cross-spawn`의 critical 1건을 보고했다. 최신 CI는 [PR #10 checks](https://github.com/Hjinsu/ai-studio/pull/10/checks)에서 구현 커밋을 기준으로 확인한다.
+- 다음 검증은 구현에 참여하지 않은 Claude 세션에서 실시한다. 관리자 권한과 금액 입력 거부, 증거 소속·만료 경계, 동시 요청/Worker 경합, 원장·감사 롤백 및 멱등성, 기존 비용 가드와 최신 PR CI를 검토한다. 제품 승인 상태는 그대로 유지한다.
 
 ### V2-05C-IMPL6-FIX3 · RV3-01·Linux CI 수정 · IMPLEMENTED (2026-12-04 KST, 집 PC 구현 → 회사 PC 검증 완료)
 

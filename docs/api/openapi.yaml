@@ -1540,6 +1540,47 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/production-requests/{id}/operations/{operationId}/charge-verification:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+      - name: operationId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      operationId: verifyProductionOperationCharge
+      summary: Verify the provider charge for an unowned Nano image proof
+      description: >
+        Requires an administrator and CSRF protection. A uniquely verified charge settles
+        the operation as EXECUTED_FAILED. The stored proof and recovery deadline remain
+        immutable. The command does not retrieve media or dispatch a provider job.
+      tags: [Production]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [storedProofSha256, providerRequestId, reason]
+              properties:
+                storedProofSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+                providerRequestId: { type: string, pattern: '^[A-Za-z0-9-]{8,128}$' }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '204':
+          description: Charge settled or the existing verified settlement replayed
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /api/v1/production-requests/{id}/planning:
     parameters:
       - $ref: '#/components/parameters/ProductionRequestId'
