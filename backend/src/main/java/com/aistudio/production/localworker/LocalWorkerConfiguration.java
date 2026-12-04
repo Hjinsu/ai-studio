@@ -65,17 +65,20 @@ class LocalWorkerConfiguration {
             @Value("${ai-studio.local-worker.cli-timeout:PT2M}") Duration cliTimeout,
             @Value("${ai-studio.local-worker.fake-verdict:PASS}") String verdict,
             @Value("${ai-studio.local-worker.fake-fault:none}") String fault,
+            @Value("${ai-studio.local-worker.fake-edit-verdict:PASS}") String editVerdict,
             @Value("${ai-studio.local-worker.mode:}") String mode, RealWorkerApprovals approvals) {
         for (String command : List.of("ai-studio.cli.admin", "ai-studio.cli.worker", "ai-studio.cli.rollback")) {
             if (environment.getProperty(command, Boolean.class, false)) {
                 throw new IllegalStateException("The local Worker does not run inside a command run");
             }
         }
-        if (!verdict.matches("PASS|REVISE|UNCERTAIN") || !fault.matches("none|exit|hang|garbage|large")) {
+        if (!verdict.matches("PASS|REVISE|UNCERTAIN") || !fault.matches("none|exit|hang|garbage|large|review-garbage")
+                || !editVerdict.matches("PASS|REVISE|BLOCK")) {
             throw new IllegalArgumentException("Invalid fake Worker option");
         }
         List<String> options = new ArrayList<>(List.of("--poll-ms", Long.toString(poll.toMillis()), "--cli-timeout-ms",
-                Long.toString(cliTimeout.toMillis()), "--fake-verdict", verdict, "--fake-fault", fault));
+                Long.toString(cliTimeout.toMillis()), "--fake-verdict", verdict, "--fake-fault", fault,
+                "--fake-edit-verdict", editVerdict));
         if ("REAL".equals(mode)) {
             options.addAll(List.of("--role-mode", "REAL"));
             for (String name : List.of("claude", "codex", "codex-node")) {

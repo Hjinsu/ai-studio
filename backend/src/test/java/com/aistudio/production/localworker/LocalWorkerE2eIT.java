@@ -418,7 +418,16 @@ class LocalWorkerE2eIT {
                 String.class, id)).containsExactly("APPLIED");
         assertThat(jdbc.queryForList("SELECT CONCAT(role, ':', state, ':', exit_class) FROM worker_run WHERE "
                 + "production_request_id = ? AND exchange_kind = 'EDIT'", String.class, id))
-                .containsExactly("CLAUDE:ADOPTED:OK");
+                .containsExactlyInAnyOrder("CLAUDE:ADOPTED:OK", "CODEX:ADOPTED:OK");
+        // Codex reviewed exactly the plan bytes the server applied (IMPL8); it did not write a plan of its own
+        try (var reviews = Files.list(exchange().resolve("editReview"))) {
+            Path review = reviews.filter(p -> p.getFileName().toString().endsWith(".json")).findFirst().orElseThrow();
+            JsonNode envelope = json.readTree(Files.readString(review));
+            assertThat(envelope.path("schema").asString()).isEqualTo("edit-review-1");
+            assertThat(envelope.path("review").path("verdict").asString()).isEqualTo("PASS");
+            assertThat(envelope.path("planSha256").asString()).isEqualTo(sha256(Files.readAllBytes(
+                    exchange().resolve("editResult").resolve(review.getFileName()))));
+        }
         assertThat(jdbc.queryForObject("SELECT attempts FROM production_step WHERE production_request_id = ? AND "
                 + "stage = 'RENDER'", Integer.class, id)).isEqualTo(1); // waiting for the edit cost no attempt
         JsonNode edit = json.readTree(jdbc.queryForObject("SELECT a.lineage_json FROM production_media_asset a JOIN "

@@ -27,6 +27,7 @@ import com.aistudio.localworker.LocalWorkerProtocol;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.edit.EditPlan;
 import com.aistudio.production.edit.EditPlanValidator;
+import com.aistudio.production.edit.EditReview;
 import com.aistudio.production.edit.EditTasks;
 import com.aistudio.production.worker.UserWorkerFlow;
 import com.aistudio.production.worker.UserWorkerFlow.Outcome;
@@ -63,7 +64,7 @@ public class LocalWorkerHub {
         }
 
         List<String> roles() {
-            return EDIT.equals(kind) ? List.of("CLAUDE") : List.of("CLAUDE", "CODEX");
+            return List.of("CLAUDE", "CODEX"); // an edit plan is reviewed by Codex like a stage draft
         }
     }
 
@@ -71,6 +72,8 @@ public class LocalWorkerHub {
             ProductionStage.SCRIPT, ProductionStage.SCENES);
     static final String EDIT_REQUESTS = "editRequest";
     static final String EDIT_RESULTS = "editResult";
+    /** Codex's {@code edit-review-1} of the plan published under the same name. */
+    static final String EDIT_REVIEWS = "editReview";
     private static final int MAX_FILE = 1024 * 1024;
     private static final Logger log = LoggerFactory.getLogger(LocalWorkerHub.class);
 
@@ -152,7 +155,7 @@ public class LocalWorkerHub {
                     var renewed = existing.renew(clock.instant());
                     claimed.put(renewed.token(), renewed);
                     return editOffer(renewed, edits.read(renewed.jobId()).inputJson()
-                            .getBytes(StandardCharsets.UTF_8));
+                            .getBytes(StandardCharsets.UTF_8), edits.feedback(renewed.jobId()));
                 }
                 return null;
             }
@@ -211,7 +214,7 @@ public class LocalWorkerHub {
             return null;
         }
         Integer approvalVersion = offer(task.requestId(), EDIT, row.id(), EDIT, task.id(), task.revision(), epoch,
-                instance, List.of("CLAUDE"));
+                instance, List.of("CLAUDE", "CODEX"));
         if (real() && approvalVersion == null) {
             return null;
         }
@@ -220,10 +223,11 @@ public class LocalWorkerHub {
         var claim = new Claimed(token, instance, EDIT, null, task.requestId(), EDIT, task.id(), task.revision(),
                 epoch, name, now, now, approvalVersion);
         claimed.put(token, claim);
-        return editOffer(claim, request);
+        return editOffer(claim, request, edits.feedback(task.id()));
     }
 
-    private static Map<String, Object> editOffer(Claimed claim, byte[] request) {
+    /** @param feedback why the previous revision of the same input was rejected, or null; Claude reads it as data */
+    private static Map<String, Object> editOffer(Claimed claim, byte[] request, String feedback) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("token", claim.token());
         out.put("kind", EDIT);
@@ -231,6 +235,9 @@ public class LocalWorkerHub {
         out.put("stage", EDIT);
         out.put("requestFile", claim.name());
         out.put("requestSha256", LocalWorkerProtocol.sha256(request));
+        if (feedback != null) {
+            out.put("feedback", feedback);
+        }
         return out;
     }
 
@@ -432,16 +439,18 @@ public class LocalWorkerHub {
         return outcome.status().name();
     }
 
-    /** Claude's edit plan: parsed strictly, validated against the stored input, applied once. */
+    /**
+     * Claude's edit plan and Codex's review of it: the plan is parsed strictly and validated against the stored input,
+     * the review must be a PASS bound to these plan bytes, this revision and input; only then is the plan applied once.
+     */
     private String submittedEdit(Claimed c) {
         EditTasks.Task task = edits.read(c.jobId());
         EditPlan plan;
+        String planSha256;
         try {
-            Path file = exchange.resolve(EDIT_RESULTS).resolve(c.name());
-            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_FILE) {
-                throw new IOException("Edit plan file is missing");
-            }
-            plan = strict.readValue(Files.readAllBytes(file), EditPlan.class);
+            byte[] bytes = readResult(exchange.resolve(EDIT_RESULTS).resolve(c.name()));
+            planSha256 = LocalWorkerProtocol.sha256(bytes);
+            plan = strict.readValue(bytes, EditPlan.class);
         } catch (IOException | RuntimeException invalid) {
             return rejectEdit(c, task, "UNREADABLE_PLAN");
         }
@@ -450,14 +459,30 @@ public class LocalWorkerHub {
         if (!errors.isEmpty()) {
             return rejectEdit(c, task, String.join("; ", errors));
         }
+        EditReview.Envelope review;
+        try {
+            review = strict.readValue(readResult(exchange.resolve(EDIT_REVIEWS).resolve(c.name())),
+                    EditReview.Envelope.class);
+        } catch (IOException | RuntimeException invalid) {
+            return rejectEdit(c, task, "UNREADABLE_REVIEW");
+        }
+        List<String> problems = EditReview.problems(review, task, planSha256);
+        if (!problems.isEmpty()) {
+            return rejectEdit(c, task, "REVIEW_INVALID: " + String.join("; ", problems));
+        }
+        if (review.review().verdict() != EditReview.Verdict.PASS) {
+            return rejectEdit(c, task, review.review().reason());
+        }
         if (!edits.apply(task.id(), plan, () -> {
             if (real()) {
                 guardAdoption(c);
             }
         }, () -> {
-            if (move(c, "CLAUDE", "EXITED", "PUBLISHED", null) != 1
-                    || move(c, "CLAUDE", "PUBLISHED", "ADOPTED", null) != 1) {
-                throw new IllegalStateException("Edit run no longer eligible for adoption");
+            for (String role : c.roles()) {
+                if (move(c, role, "EXITED", "PUBLISHED", null) != 1
+                        || move(c, role, "PUBLISHED", "ADOPTED", null) != 1) {
+                    throw new IllegalStateException("Edit run no longer eligible for adoption");
+                }
             }
             if (real()) {
                 approvals.completeSingle(c.requestId(), c.approvalVersion(), c.task());
@@ -469,8 +494,15 @@ public class LocalWorkerHub {
         }
         release(c);
         lastAdoptedEdit.put(c.instance(), c.token());
-        log.info("Edit plan revision {} of request {} applied", task.revision(), task.requestId());
+        log.info("Edit plan revision {} of request {} applied after Codex review", task.revision(), task.requestId());
         return "ADOPTED";
+    }
+
+    private static byte[] readResult(Path file) throws IOException {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_FILE) {
+            throw new IOException("Result file is missing");
+        }
+        return Files.readAllBytes(file);
     }
 
     private String rejectEdit(Claimed c, EditTasks.Task task, String reason) {

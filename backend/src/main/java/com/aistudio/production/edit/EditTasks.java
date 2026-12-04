@@ -179,6 +179,21 @@ public class EditTasks {
                 """, rejectedTaskId);
     }
 
+    /**
+     * Why the previous revision of the same input was rejected (server validation or Codex review), or null. It is
+     * given to Claude with the next revision as data; it never changes the frozen input or its hash.
+     */
+    public String feedback(long taskId) {
+        List<String> rows = jdbc.queryForList("""
+                SELECT p.reject_reason FROM production_edit_task t
+                JOIN production_edit_task p ON p.production_request_id = t.production_request_id
+                    AND p.edit_revision = t.edit_revision - 1 AND p.state = 'REJECTED'
+                    AND BINARY p.input_sha256 = BINARY t.input_sha256
+                WHERE t.id = ?
+                """, String.class, taskId);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
     public void reject(long taskId, String reason) {
         jdbc.update("""
                 UPDATE production_edit_task SET state = 'REJECTED', reject_reason = ?, updated_at = UTC_TIMESTAMP(6)
