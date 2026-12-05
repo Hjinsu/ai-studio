@@ -15,6 +15,16 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL7-TEST-FIX · 기존 시험 실패 6건 · IMPLEMENTED (2026-12-05~06 KST, 집 PC, Codex)
+
+- **기준과 체크포인트**: 원격 IMPL6 `1585056`, IMPL7 `3687d9c`, IMPL8 `482242c` 확인. IMPL7 수정 `625556d`는 `fix/v2-05c-impl7-test-regressions`에 푸시했다. IMPL8 기준에서 분기한 `fix/v2-05c-impl8-impl7-regressions`에는 `git cherry-pick -x 625556d`로 동일한 시험 수정 `e9b4491`을 적용했다. 이후 IMPL8 반영은 승인 시 원격 HEAD를 재확인한 뒤 후보의 검증된 커밋을 적용한다. HEAD가 `482242c`이면 후보로 fast-forward할 수 있다.
+- **원인과 변경 파일**: `MigrationConventionTest.java`에 V24·V25의 LF 기준 SHA-256과 두 migration이 명시한 해시 열 5개의 `ascii_bin` 허용을 등록했다. `DatabaseUpgradeIT.java`는 V1에서 시작한 이력에 V24·V25를 추가하고, V11→V25의 적용 건수를 12→14, V20→V25의 적용 건수를 3→5로 갱신했다. `UserWorkerFlowTest.java`는 이전 4인자 `adopt`를 모킹해 실제 6인자 호출이 Mockito 기본값 `false`를 반환하고 `ALREADY_APPLIED`가 됐다. 6인자 호출을 모킹하고 정확히 한 번 호출되는지 확인한다. 제품 코드 및 기존 migration SQL의 diff는 없다.
+- **수정 전**: 두 기준에서 `gradlew.bat :backend:test --tests '*MigrationConventionTest' --tests '*UserWorkerFlowTest'`는 11건 중 3건 실패, `gradlew.bat :backend:integrationTest --tests '*DatabaseUpgradeIT'`는 3건 모두 실패했다.
+- **수정 후 IMPL7**: `gradlew.bat :backend:test`는 548건 중 통과 544·실패 0·조건부 건너뜀 4. `gradlew.bat :backend:integrationTest`에 `--tests`로 `*DatabaseUpgradeIT`, `*OperatingWorkerApprovalIT`, `*RealWorkerApprovalsIT`, `*LocalWorkerE2eIT`, `*LocalWorkerFailureIT`를 지정해 12/12 통과했다. 이 중 업그레이드 3/3과 Fake 최종 MP4 E2E 1/1을 확인했다.
+- **수정 후 IMPL8 후보**: `gradlew.bat :backend:test`는 561건 중 통과 557·실패 0·조건부 건너뜀 4. 두 브랜치의 건너뜀은 Linux 전용 1, 미설정 FFmpeg fixture 2, 수동 실행용 fixture 생성 도구 1이다. IMPL7과 동일한 통합 시험은 12/12 통과했다. 같은 실행에서 추가한 `*LocalWorkerEditReviewIT`는 3/4 통과했다. PASS 채택 시험의 마지막 `hub.open()` 단언에서 기대 0, 실제 1을 기록했다. `gradlew.bat :backend:integrationTest --tests '*LocalWorkerEditReviewIT'` 단독 재실행은 원본 `482242c`와 후보 모두 4/4 통과했다. 묶음 실행에서 관측된 교환 정리 타이밍은 IMPL8 독립 검증 항목으로 남긴다.
+- **집 PC 및 DB**: S: scratch, Temurin 21.0.13(Gradle 실행에 지정), Node 24.19.0, FFmpeg/FFprobe 9.1, MariaDB 11.8.2, NOVA 1.1 원본·등록본 경로 및 `ifnova-audio-2026-12-ops-r2` 155개 확인. 새 loopback 임시 MariaDB에서만 Flyway V25까지 적용했다. 기존 UI 시험 DB는 V21 checksum 갱신만으로 backfill이 보장되지 않아 재사용하지 않았다. 운영 DB에는 접속하지 않았다.
+- **다음 검증**: IMPL6 ADR-098 독립 검증 후 IMPL7과 이 시험 수정을 별도 세션에서 검토한다. IMPL7은 등록·기동 확인, 승인 범위와 단건 소비, 철회와 채택 경합, 재시작 안전성이 대상이다. IMPL8은 지침 팩 동결, Codex 검수와 Claude EditPlan, Fake MP4 경로를 검토한다. 최신 PR HEAD CI와 사용자 제품 승인 후 순차 통합한다. 실제 구독 CLI와 REAL 실행 검증은 별도 승인 범위다.
+
 ### V2-05C-IMPL8 · Claude·Codex 실제 Skill 실행 경로 · IMPLEMENTED (2026-12-04 KST, 회사 PC, Claude Code)
 
 **상태: IMPLEMENTED(Fake·L0 범위).** 독립 검증·사용자 제품 승인 대기. 실제 구독 실행(L1/L2 REAL)은 열지 않았다. IMPL6·IMPL7 승인 상태는 바꾸지 않았다.
