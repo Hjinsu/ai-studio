@@ -15,6 +15,16 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL8-FIX · 동결 지침 호환성과 철회 시험 격리 · IMPLEMENTED (2026-12-06 KST, Codex)
+
+- 기준 `26ee451f7f415a5ae85f532db648578cae66b2e5`, 브랜치 `fix/v2-05c-impl8-compatibility`, 제품·시험 수정 `e3dda279b3a068f0dd277f5387ae06997278c960`. [독립 검증 RV678-01·02](https://github.com/Hjinsu/ai-studio/blob/abe19679497ef02cc46a43a92c510caee02a7a01/docs/reviews/V2-05C_IMPL6_8_CODEX_REVIEW.md)
+- RV678-01: 기존 RENDER 재개와 QC는 저장된 편집 입력 SHA를 확인하고 그 입력에 적힌 버전의 배포 원문·SHA를 검증한다. 같은 버전으로 현재 미디어 입력을 재구성해 동결 SHA를 대조한다. 최초 발행에 v2를 사용한다. 지원하지 않거나 원문이 검증되지 않은 편집 지침은 `MEDIA_EDIT_GUIDANCE`로 보류하며 Worker도 해당 지침으로 CLI를 시작하지 않는다. 기존 입력·계획·미디어 및 비용 원장을 보존한다. 구버전 원문은 파일 변경 없이 기존 지침 manifest에 해시를 추가했다. 변경 제품 파일은 `LocalWorkerMain`, `GuidancePacks`, `EditDirector`, `AttemptRender`, 편집 manifest다.
+- RV678-02: 철회 시험의 직접 Hub 호출은 정상 서버 handshake를 우회해 이전 교환을 남겼다. 철회·채택 불가 단언 뒤 실제 handshake의 `forgetInstance` 정리를 실행하고 이전 요청의 busy 해제, Codex 취소 상태, 열린 교환 0건을 확인한다. PASS의 기존 개수 단언과 동일 토큰 재생을 유지했다. 같은 제품 인스턴스의 기존 quiet 회수 계약을 유지한다.
+- **수정 전**: 별도 detached worktree의 `26ee451`에 v1 저장 데이터 fixture만 적용하고 `./gradlew.bat :backend:integrationTest --tests '*LocalWorkerE2eIT' --tests '*LocalWorkerEditReviewIT'` 실행. 4/6 통과, 2 실패. v1 적용 뒤 RENDER가 최신 입력으로 덮으려다 `ck_pet_plan`에 걸려 `MEDIA_INTERRUPTED`로 대기했다. 철회 시험 다음 PASS 시험의 `hub.open()`은 기대 0, 실제 1이었다.
+- **수정 후**: Windows JDK 21·격리 MariaDB 11.8·로컬 FFmpeg. `./gradlew.bat :backend:test --tests '*EditDirectorGuidanceTest' --tests '*MigrationConventionTest' --tests '*UserWorkerFlowTest' --tests '*EditReviewTest' --tests '*SkillGuidanceTest' --tests '*SubscriptionCliTest' :backend:integrationTest --tests '*DatabaseUpgradeIT' --tests '*LocalWorkerEditReviewIT' --tests '*LocalWorkerFailureIT' --tests '*LocalWorkerE2eIT' --tests '*OperatingWorkerApprovalIT' --tests '*RealWorkerApprovalsIT'` 성공. 단위 30/30, 통합 17/17. EDIT 묶음 4/4, 신규 v2·기존 v1 Fake MP4 2/2. 동결 SHA·revision·MP4 계보·공급자 operation과 비용 보존을 확인했고 기존 migration·Worker 시험 수정 6건을 유지했다.
+- **시험 경계**: v1 원문으로 인코딩한 기존 ISSUED 행과 만료 lease를 격리 DB에 준비한 저장 데이터 호환성 시험이다. 실제 Fake 작성·검수·FFmpeg RENDER·QC·최종 다운로드를 거친다. 두 앱 바이너리의 교체와 운영 환경은 미검증이다. SQL migration 변경 없음. V24·V25는 임시 MariaDB에서만 적용하고 서버 종료. `git diff --check`와 gitleaks 통과.
+- **다음**: `26ee451..e3dda27` 한정 독립 재검증 후 최신 후보로 Draft PR을 열어 CI 7/7을 확인한다. PR #10은 `1585056`에서 열려 있고 미병합이다. 사용자 별도 통합 승인 시 조상을 보존하는 순서 `1585056 → 3687d9c → 482242c → e9b4491 → 26ee451 → e3dda27 → 문서 HEAD`로 반영한다. `625556d` 패치는 후보에 이미 포함됐다. 이전 Worker 독립 검증 공백 `cd42deb..9ec3446`의 RV1 종결·V22→V23·응답 유실/재시작·Windows Job Object, 실제 검증 차단 사항과 IMPL9 보류는 위 검증 보고서를 따른다. 제품 승인 상태 변경 없음.
+
 ### V2-05C-IMPL7-TEST-FIX · 기존 시험 실패 6건 · IMPLEMENTED (2026-12-05~06 KST, 집 PC, Codex)
 
 - **기준과 체크포인트**: 원격 IMPL6 `1585056`, IMPL7 `3687d9c`, IMPL8 `482242c` 확인. IMPL7 수정 `625556d`는 `fix/v2-05c-impl7-test-regressions`에 푸시했다. IMPL8 기준에서 분기한 `fix/v2-05c-impl8-impl7-regressions`에는 `git cherry-pick -x 625556d`로 동일한 시험 수정 `e9b4491`을 적용했다. 이후 IMPL8 반영은 승인 시 원격 HEAD를 재확인한 뒤 후보의 검증된 커밋을 적용한다. HEAD가 `482242c`이면 후보로 fast-forward할 수 있다.
