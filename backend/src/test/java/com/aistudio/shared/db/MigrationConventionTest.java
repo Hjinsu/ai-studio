@@ -53,7 +53,9 @@ class MigrationConventionTest {
             Map.entry("V21__attempt_pipeline_connection.sql",
                     "654d6e698d839c342635c8a57c2e9442b12b3fa782b6880b9c5a82104e359e42"),
             Map.entry("V22__local_worker_automation.sql", "b5dbcf32489b625ff861834c8223d69d36d09ae185b6de3188c8e97466f9424b"),
-            Map.entry("V23__edit_director.sql", "9f42d183972d05fe4627a69a2c836cb6fc9b2a8ea92dff2b9609ac0e493ce3fc"));
+            Map.entry("V23__edit_director.sql", "9f42d183972d05fe4627a69a2c836cb6fc9b2a8ea92dff2b9609ac0e493ce3fc"),
+            Map.entry("V24__operating_worker_environment.sql", "163bba3353cade64a5133a59fedfd84690affd750fa4e63b2d7221be9b05694e"),
+            Map.entry("V25__worker_execution_approvals.sql", "cf3b28e6ed865c631f26e9a3ff23c268854b15e9a7f4e9e1bf848157091f40b6"));
 
     /** V1은 ADR-014 이전 기준선이므로 collation 규칙 검사에서 제외한다 (수정 금지). */
     private static final List<String> COLLATION_RULE_EXEMPT = List.of("V1__initial_baseline.sql");
@@ -172,6 +174,10 @@ class MigrationConventionTest {
                                 "production_edit_task.input_sha256", "production_edit_task.plan_sha256",
                                 "app_installation.installation_id", "app_installation.boot_id",
                                 "operating_pc_registration.installation_id", "operating_pc_registration.secret_sha256",
+                                // V24/V25: Worker approval and environment fingerprints
+                                "operating_pc_registration.environment_sha256",
+                                "worker_automation_feature.readiness_sha256", "worker_automation_feature.policy_sha256",
+                                "request_automation_grant.profile_sha256", "request_automation_grant.policy_sha256",
                                 "subscription_check.account_sha256", "subscription_check.cli_sha256",
                                 "subscription_check.arguments_sha256",
                                 "production_media_item.input_sha256", "production_media_item.execution_proof_sha256",
