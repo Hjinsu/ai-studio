@@ -200,6 +200,11 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
 
     @Override
     public Optional<WorkerPorts.Session> open(long requestId, String holder) {
+        return openWorker(requestId, holder, stage -> !mapper.realAutomationManaged(requestId));
+    }
+
+    public Optional<WorkerPorts.Session> openWorker(long requestId, String holder,
+            java.util.function.Predicate<ProductionStage> permitted) {
         validateOwner(holder);
         if (discovery == null || planning == null) {
             return Optional.empty();
@@ -220,6 +225,9 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
             if (step == null || !step.retryDue() || (request.attempts() && step.held()) || step.attempts() >= ExecutionProperties.MAX_ATTEMPTS
                     || (step.status() != StepStatus.PENDING && step.status() != StepStatus.RUNNING
                             && step.status() != StepStatus.RETRY_WAIT)) {
+                return Optional.empty();
+            }
+            if (!permitted.test(step.stage())) {
                 return Optional.empty();
             }
             boolean select = step.stage() == ProductionStage.SELECT;
@@ -880,6 +888,10 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
 
     /** Runs existing selection for a user-driven request under its explicit lease. */
     public boolean selectWorker(ProductionCostPort.StepOwner owner) {
+        return selectWorker(owner, () -> !mapper.realAutomationManaged(owner.requestId()));
+    }
+
+    public boolean selectWorker(ProductionCostPort.StepOwner owner, java.util.function.BooleanSupplier permitted) {
         var lease = new Lease(owner.requestId(), owner.leaseOwner(), owner.leaseEpoch());
         var request = transactions.execute(() -> mapper.lock(owner.requestId()));
         if (request == null || !RealMediaProfile.workerPipeline(request.pipelineVersion())) {
@@ -888,7 +900,7 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
         var step = mapper.steps(owner.requestId()).stream()
                 .filter(row -> row.id() == owner.stepId() && row.stage() == ProductionStage.SELECT)
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("Expected owned SELECT step"));
-        runDiscoverySelect(lease, request, step);
+        runDiscoverySelect(lease, request, step, permitted);
         return mapper.steps(owner.requestId()).stream()
                 .anyMatch(row -> row.id() == owner.stepId() && row.status() == StepStatus.SUCCEEDED);
     }
@@ -903,12 +915,18 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
      * rolls the whole transaction back and is then counted as one local attempt.
      */
     private boolean runDiscoverySelect(Lease lease, RequestRow request, StepRow step) {
+        return runDiscoverySelect(lease, request, step, () -> true);
+    }
+
+    private boolean runDiscoverySelect(Lease lease, RequestRow request, StepRow step,
+            java.util.function.BooleanSupplier permitted) {
         StepOwner owner = lease.stepOwner(step.id());
         SelectOutcome outcome;
         try {
             Input input = discovery.port().input(request.id());
             DiscoveryInputs.validate(input);
-            outcome = fenced(lease, locked -> selectInTransaction(owner, locked, step, input));
+            outcome = fenced(lease, true, locked -> permitted.getAsBoolean()
+                    ? selectInTransaction(owner, locked, step, input) : SelectOutcome.WAITING);
         } catch (LeaseLostException lost) {
             throw lost;
         } catch (RuntimeException e) {
@@ -1203,7 +1221,14 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
 
     /** Locks the request, verifies owner, epoch and expiry on the DB clock, renews the lease, then runs work. */
     <T> T fenced(Lease lease, Function<RequestRow, T> work) {
+        return fenced(lease, false, work);
+    }
+
+    private <T> T fenced(Lease lease, boolean guardApproval, Function<RequestRow, T> work) {
         return transactions.execute(() -> {
+            if (guardApproval) {
+                control.shared();
+            }
             RequestRow locked = mapper.lock(lease.requestId());
             if (locked == null || !lease.owner().equals(locked.leaseOwner()) || locked.leaseEpoch() != lease.epoch()
                     || !locked.leaseValid()

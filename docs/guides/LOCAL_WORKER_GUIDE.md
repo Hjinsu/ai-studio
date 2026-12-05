@@ -14,7 +14,7 @@
 | 채택 | 백엔드 | 백엔드가 결과 파일을 **직접 읽어** 기존 규칙으로 한 번만 채택한다. Worker의 보고는 근거가 아니다 |
 | TTS부터 QC까지 | 앱 실행기 | 기존 V2-05B 경로(가짜 공급자) |
 
-- **이 빌드에는 fake 모드만 있다.** Claude·Codex 역할은 내장 fake CLI(`FakeCli`)가 맡는다. 실제 `claude -p`, `codex exec`, 유료 API는 실행 경로 자체가 없다. 실제 구독 CLI(L1·L2)는 설계 §3-3·§3-5의 조건과 별도 승인 뒤의 작업이다.
+- **개발과 시험은 FAKE 모드로 진행한다.** Claude·Codex 역할은 내장 fake CLI(`FakeCli`)가 맡는다. 실제 `claude -p`, `codex exec`, 유료 API는 실행 경로 자체가 없다. 실제 구독 CLI(L1·L2)는 설계 §3-3·§3-5의 조건과 별도 승인 뒤의 작업이다.
 
 ## 2. 켜는 방법 (개발 PC)
 
@@ -72,21 +72,24 @@ ai-studio.local-worker.mode=FAKE
    - 클립 프레임에서 측정한 행동 사건(`motion-events-1`)
    - 음원 후보
    - 승인 대본의 장면 문장
-   - 편집 지침 팩(`edit-director-guidance-1`)
-2. **Claude 편집**: Worker가 Claude 역할만 실행해 `editResult/<작업>-<차수>-<실행 회차>.json`을 공개한다. Claude가 정하는 것은 다음이다.
+   - 편집 지침 팩(`edit-director-guidance-2`). 고정한 편집 Skill 원본에서 추출한 원칙과 출처별 고지를 담는다. `edit/manifest.json`의 파일 SHA-256과 다르면 RENDER가 보류된다(`MEDIA_EDIT_GUIDANCE`).
+2. **Claude 편집**: Worker가 Claude 역할을 실행한다. Claude가 정하는 것은 다음이다.
    - 샷별 사용 구간
    - 색·프레이밍 프리셋
    - 고정된 전환의 모양
    - 사건별 효과음 후보 선택
    - 배경음과 더킹
-3. **검증·채택**: 백엔드가 파일을 직접 읽는다. 알 수 없는 필드가 하나라도 있으면 거부하고, 서버 규칙을 통과한 계획만 한 번 채택한다.
+3. **Codex 검수(IMPL8)**: Claude가 정상 종료한 뒤에만 서버가 Codex 시작을 허가한다. Codex는 계획을 고치지 않고 판정만 돌려준다.
+   - 판정: `PASS`·`REVISE`·`BLOCK`, 고정 항목 9개(`NARRATION_TIMELINE`, `CUT_FRAMES`, `TRANSITIONS`, `ASSET_IDS`, `RIGHTS`, `ACTION_SOUND`, `SOUND_TIMING`, `SCHEMA`, `RENDERABLE`)의 `PASS`/`FAIL`, 지적 목록.
+   - Worker는 계획을 `editResult/<작업>-<차수>-<실행 회차>.json`에, 판정을 같은 이름의 `editReview/…json`(`edit-review-1`)에 공개한다. 판정 파일에는 Worker가 계산한 계획 파일 바이트의 SHA-256, 요청·차수·입력 해시가 들어간다.
+4. **검증·채택**: 백엔드가 두 파일을 직접 읽는다. 알 수 없는 필드가 하나라도 있으면 거부한다. 서버 규칙을 통과하고, Codex 판정이 이 계획 바이트·차수·입력에 묶인 완전한 `PASS`일 때만 한 번 채택한다.
    - 서버 규칙: 제시된 후보만 사용, 구간·음량·전환 규칙, 입력 해시 일치.
-   - 거부된 계획은 실패로 한 번 센다. 상한 안이면 같은 입력으로 다음 차수를 발행하고, 상한을 넘으면 사람 확인 대기가 된다.
-4. **렌더**: 계획의 사용 구간·프리셋·전환 모양을 V2-05B의 단일 영상 그래프에 넣는다(로컬 손실 인코딩 횟수는 그대로다). 효과음 위치는 서버가 계산한다(설계 §7-5).
+   - `REVISE`·`BLOCK`, 다른 계획의 판정, 판정 누락·모순은 거부다. 거부된 계획은 실패로 한 번 센다. 상한 안이면 같은 입력으로 다음 차수를 발행하고 거부 사유를 Claude에게 데이터(`feedback`)로 준다. 상한을 넘으면 사람 확인 대기가 된다. 무제한 수정 반복은 없다.
+5. **렌더**: 계획의 사용 구간·프리셋·전환 모양을 V2-05B의 단일 영상 그래프에 넣는다(로컬 손실 인코딩 횟수는 그대로다). 효과음 위치는 서버가 계산한다(설계 §7-5).
    - 잘린 행동과 전환의 약한 쪽에는 효과음을 넣지 않는다.
    - 음원의 측정된 충격 샘플을 사건 프레임에 맞춘다.
    - 믹스·2단계 라우드니스(−16 LUFS)·QC는 기존 그대로다.
-5. **QC**: MP4 계보의 편집 계획 해시가 현재 채택본과 같아야 통과한다. 매니페스트에 편집 계획·사건·배치·사용 음원의 권리 기록이 남는다.
+6. **QC**: MP4 계보의 편집 계획 해시가 현재 채택본과 같아야 통과한다. 매니페스트에 편집 계획·사건·배치·사용 음원의 권리 기록이 남는다.
 
 **행동·재질 기반 Foley**
 
@@ -117,7 +120,7 @@ ai-studio.local-worker.mode=FAKE
 ## 7. 실제 구독 CLI 보호 장치
 
 - **Windows Job Object**: CLI 자식은 일시정지 상태로 생성되며 생성 시점부터 Job에 들어간다(메모리 2 GiB, KILL_ON_JOB_CLOSE). 환경 블록은 허용 목록만이고, 입출력은 작업 폴더 파일이다. 시간 초과·취소·출력 상한이면 Job 전체를 종료한다. Job이 비었는지 확인하지 못하면 `UNCONFIRMED`로 보고하고, 요청은 `PAUSED:WORKER_UNCONFIRMED`가 되어 자동으로 다시 실행하지 않는다.
-- **실제 모드 조건**(`ai-studio.local-worker.mode=REAL`): 다음을 모두 판정하고, 하나라도 없으면 기동을 거부하며 없는 목록을 보여 준다.
+- **실제 모드 조건**(`ai-studio.local-worker.mode=REAL`): 다음을 모두 판정하고, 하나라도 없으면 REAL 자식 시작을 대기한다.
   - 실제 실행기 존재
   - 사용자 승인 스위치
   - DB 환경 `PRODUCTION`과 설치 ID 일치
@@ -126,11 +129,49 @@ ai-studio.local-worker.mode=FAKE
   - Claude·Codex 구독 확인 기록(사용 크레딧 OFF, 자동 충전 OFF, 키 없음, Codex 잔액 0, 설치된 CLI 해시)
   - 금지 환경 변수 없음
   - 절대 경로의 Claude 실행 파일·Codex 진입점·Node 런타임 해시 고정(`cli.claude-*`, `cli.codex-*`, `cli.codex-node-*`)
-- **이 빌드에는 실제 실행기가 없으므로 REAL 모드는 항상 거부된다.** 등록·구독 확인을 입력하는 관리자 기능은 아직 없다.
+- REAL 실행 경로는 기본 비활성이며 운영 환경·기동·실행 정책·요청 승인 조건을 모두 검증한다. 집 PC 절차는 [운영 PC 가이드](OPERATING_WORKER_HOME_PC.md)를 따른다.
 
-## 8. 아직 없는 것
+## 8. Nano 이미지 청구 증거 소속 불일치 복구
+
+IMAGE 단계가 `EFFECT_PROOF_UNOWNED`이면 해당 operation은 UNKNOWN이며 예약은 유지된다. 관리자는 조회 권한으로 제작 요청 ID, 소속 operation ID, 현재 시도의 공급자 job ID, 기존 미디어 증거 SHA-256을 확인한다.
+
+```sql
+SELECT o.id AS operation_id, o.provider_request_id, i.execution_proof_sha256
+FROM provider_operation o
+JOIN production_step s ON s.id = o.production_step_id AND s.production_request_id = o.production_request_id
+JOIN production_media_item i ON i.operation_id = o.id AND i.production_request_id = o.production_request_id
+WHERE o.production_request_id = ?
+  AND s.last_error_code = 'EFFECT_PROOF_UNOWNED'
+  AND o.status = 'UNKNOWN';
+```
+
+`POST /api/v1/production-requests/{id}/operations/{operationId}/charge-verification`에 관리자 세션 쿠키, CSRF 토큰, Idempotency-Key를 사용한다. 본문은 `storedProofSha256`, `providerRequestId`, `reason`이다. 204는 검증된 청구 금액으로 `EXECUTED_FAILED`가 확정됐거나 이미 확정한 결과가 재생됐다는 뜻이다. 409는 주체 불일치, 해당하지 않는 상태, 키 충돌, 확인 가능한 단일 청구 행 부재 또는 예약 한도 초과를 뜻한다.
+
+정산은 최초 복구 기한 전후 모두 파일을 채택하지 않고 기존 증거와 기한을 보존한다. 다음 실행기 순회에서 확정 영수증을 적용하며, 추가 지출이 필요한 재시도는 기존 사람 승인 절차를 따른다.
+
+## 9. 아직 없는 것
 
 - 실제 Vision 행동 추정(유료), 기존 155개 음원의 `sound-features-1.json`(청취·측정)
-- 실제 구독 CLI 실행기, 운영 PC 등록·구독 확인 입력 기능, 운영 시작 확인 화면
+- 실제 구독 실행과 운영 활성화 검증, 구독 확인 입력 화면
 - 품질 수정 루프의 교환 번호 분리(설계 §4-4). 지금은 기존 step 시도 상한 3을 따른다.
 - 비용 화면의 "구독 실행은 원장 미기록" 구분 표시
+
+## V2-05C-IMPL7 집 PC 운영
+
+실제 운영 등록과 승인 절차는 [집 PC 운영 Worker 가이드](OPERATING_WORKER_HOME_PC.md)를 따른다. 회사 PC에서는 이 문서의 FAKE 및 격리 시험 절차를 사용한다.
+
+## Skill 지침 팩 (IMPL8)
+
+외부 Skill은 설치·실행하지 않는다. 고정한 원본에서 필요한 지침만 추출한 AI Studio 지침 팩을 앱에 넣는다(ADR-082, V2-05C W3).
+
+| 팩 | 쓰는 곳 | 원본(커밋) | 파일 |
+|---|---|---|---|
+| `yt-agent-guidance-1+a2feb21` | 새 `v2-media-3` 요청의 SCRIPT 동결 지시문(채널 전략 아래) | Jakeschincariol/youtube-agent-skill `a2feb2104981…` v1.0.0, MIT | `content-intelligence/youtube-agent/` |
+| `edit-director-guidance-2` | 편집 요청 | iamaanahmad/agents-video-editing-skills `981466bd…`, agenticluke/claude-skill-video-editing-plus `51d66619…`, MIT | `edit/` |
+
+- `manifest.json`에 원본 저장소, 전체 커밋, 원본 파일 경로와 전체 git blob, 라이선스, 추출하지 않은 내용, 번들 파일의 SHA-256(LF 정규화 UTF-8)을 적는다. 하나라도 다르거나 고지(`NOTICE*`)가 없으면 쓰지 않는다.
+  - SCRIPT: 요청 생성이 거부된다(`WORKER_GUIDANCE_INTEGRITY`).
+  - 편집: RENDER가 보류된다(`MEDIA_EDIT_GUIDANCE`).
+- 지침을 바꾸면 버전을 올리고 manifest를 다시 만든다. 이미 만든 요청은 동결된 지시문을 그대로 쓴다.
+- Worker는 요청 파일의 `instructions`·`guidance`가 함께 적힌 SHA-256과 다르면 CLI를 실행하지 않는다(`REQUEST_FILE_MISMATCH`).
+- yt-package·yt-seo(METADATA 게시 자료)는 고정만 하고 추출하지 않았다.

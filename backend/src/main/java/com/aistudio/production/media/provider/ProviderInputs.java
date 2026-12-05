@@ -68,6 +68,23 @@ public final class ProviderInputs {
         }
     }
 
+    public static final String NANO_BANANA_EDIT = "fal-ai/nano-banana-2/edit";
+
+    public record ImageEdit(int schemaVersion, String providerNamespace, String sku, String priceVersion,
+            String sceneId, String prompt, List<String> referenceSha256, List<String> referenceIdentity) {
+        public ImageEdit {
+            identity(schemaVersion, providerNamespace, sku, priceVersion);
+            requireText(sceneId, 64);
+            requireText(prompt, 4000);
+            referenceSha256 = List.copyOf(referenceSha256);
+            referenceIdentity = List.copyOf(referenceIdentity);
+            if (referenceSha256.isEmpty() || referenceSha256.size() > 14 || referenceIdentity.size() != referenceSha256.size()
+                    || referenceSha256.stream().anyMatch(hash -> !hash.matches("[0-9a-f]{64}"))) {
+                throw new IllegalArgumentException("Invalid reference image set");
+            }
+        }
+    }
+
     public record Video(int schemaVersion, String providerNamespace, String sku, String priceVersion, String sceneId,
             String prompt, String negativePrompt, String startFrameSha256, int durationSeconds, String resolution) {
         public Video {
@@ -105,6 +122,10 @@ public final class ProviderInputs {
             case Image i -> {
                 require(sku, Output.IMAGE, i.providerNamespace(), i.sku(), i.priceVersion());
                 yield sku.price(Unit.MEGAPIXEL).multiply(BigDecimal.valueOf(i.billedMegapixels()));
+            }
+            case ImageEdit i -> {
+                require(sku, Output.IMAGE, i.providerNamespace(), i.sku(), i.priceVersion());
+                yield sku.price(Unit.IMAGE);
             }
             case Video v -> {
                 require(sku, Output.IMAGE_TO_VIDEO, v.providerNamespace(), v.sku(), v.priceVersion());

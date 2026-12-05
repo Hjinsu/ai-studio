@@ -116,6 +116,7 @@ export const STEP_ERROR: Record<string, string> = {
   EFFECT_REJECTED: '비용 보호 규칙으로 실행 거부',
   EFFECT_NOT_EXECUTED: '외부 작업 미실행',
   EFFECT_UNKNOWN: '외부 실행 결과 불명(예약 유지)',
+  EFFECT_PROOF_UNOWNED: '저장된 청구 증거 소속 불일치(관리자 확인 필요)',
   EFFECT_WAITING: '외부 실행 결과 대기',
   EFFECT_RECOVERY_REQUIRED: '외부 실행 결과 확인 필요',
   EFFECT_PRICE_UNAVAILABLE: '비용 산정 정보 확인 필요',

@@ -15,6 +15,207 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL8-FIX · 동결 지침 호환성과 철회 시험 격리 · IMPLEMENTED (2026-12-06 KST, Codex)
+
+- 기준 `26ee451f7f415a5ae85f532db648578cae66b2e5`, 브랜치 `fix/v2-05c-impl8-compatibility`, 제품·시험 수정 `e3dda279b3a068f0dd277f5387ae06997278c960`. [독립 검증 RV678-01·02](https://github.com/Hjinsu/ai-studio/blob/abe19679497ef02cc46a43a92c510caee02a7a01/docs/reviews/V2-05C_IMPL6_8_CODEX_REVIEW.md)
+- RV678-01: 기존 RENDER 재개와 QC는 저장된 편집 입력 SHA를 확인하고 그 입력에 적힌 버전의 배포 원문·SHA를 검증한다. 같은 버전으로 현재 미디어 입력을 재구성해 동결 SHA를 대조한다. 최초 발행에 v2를 사용한다. 지원하지 않거나 원문이 검증되지 않은 편집 지침은 `MEDIA_EDIT_GUIDANCE`로 보류하며 Worker도 해당 지침으로 CLI를 시작하지 않는다. 기존 입력·계획·미디어 및 비용 원장을 보존한다. 구버전 원문은 파일 변경 없이 기존 지침 manifest에 해시를 추가했다. 변경 제품 파일은 `LocalWorkerMain`, `GuidancePacks`, `EditDirector`, `AttemptRender`, 편집 manifest다.
+- RV678-02: 철회 시험의 직접 Hub 호출은 정상 서버 handshake를 우회해 이전 교환을 남겼다. 철회·채택 불가 단언 뒤 실제 handshake의 `forgetInstance` 정리를 실행하고 이전 요청의 busy 해제, Codex 취소 상태, 열린 교환 0건을 확인한다. PASS의 기존 개수 단언과 동일 토큰 재생을 유지했다. 같은 제품 인스턴스의 기존 quiet 회수 계약을 유지한다.
+- **수정 전**: 별도 detached worktree의 `26ee451`에 v1 저장 데이터 fixture만 적용하고 `./gradlew.bat :backend:integrationTest --tests '*LocalWorkerE2eIT' --tests '*LocalWorkerEditReviewIT'` 실행. 4/6 통과, 2 실패. v1 적용 뒤 RENDER가 최신 입력으로 덮으려다 `ck_pet_plan`에 걸려 `MEDIA_INTERRUPTED`로 대기했다. 철회 시험 다음 PASS 시험의 `hub.open()`은 기대 0, 실제 1이었다.
+- **수정 후**: Windows JDK 21·격리 MariaDB 11.8·로컬 FFmpeg. `./gradlew.bat :backend:test --tests '*EditDirectorGuidanceTest' --tests '*MigrationConventionTest' --tests '*UserWorkerFlowTest' --tests '*EditReviewTest' --tests '*SkillGuidanceTest' --tests '*SubscriptionCliTest' :backend:integrationTest --tests '*DatabaseUpgradeIT' --tests '*LocalWorkerEditReviewIT' --tests '*LocalWorkerFailureIT' --tests '*LocalWorkerE2eIT' --tests '*OperatingWorkerApprovalIT' --tests '*RealWorkerApprovalsIT'` 성공. 단위 30/30, 통합 17/17. EDIT 묶음 4/4, 신규 v2·기존 v1 Fake MP4 2/2. 동결 SHA·revision·MP4 계보·공급자 operation과 비용 보존을 확인했고 기존 migration·Worker 시험 수정 6건을 유지했다.
+- **시험 경계**: v1 원문으로 인코딩한 기존 ISSUED 행과 만료 lease를 격리 DB에 준비한 저장 데이터 호환성 시험이다. 실제 Fake 작성·검수·FFmpeg RENDER·QC·최종 다운로드를 거친다. 두 앱 바이너리의 교체와 운영 환경은 미검증이다. SQL migration 변경 없음. V24·V25는 임시 MariaDB에서만 적용하고 서버 종료. `git diff --check`와 gitleaks 통과.
+- **다음**: `26ee451..e3dda27` 한정 독립 재검증 후 최신 후보로 Draft PR을 열어 CI 7/7을 확인한다. PR #10은 `1585056`에서 열려 있고 미병합이다. 사용자 별도 통합 승인 시 조상을 보존하는 순서 `1585056 → 3687d9c → 482242c → e9b4491 → 26ee451 → e3dda27 → 문서 HEAD`로 반영한다. `625556d` 패치는 후보에 이미 포함됐다. 이전 Worker 독립 검증 공백 `cd42deb..9ec3446`의 RV1 종결·V22→V23·응답 유실/재시작·Windows Job Object, 실제 검증 차단 사항과 IMPL9 보류는 위 검증 보고서를 따른다. 제품 승인 상태 변경 없음.
+
+### V2-05C-IMPL7-TEST-FIX · 기존 시험 실패 6건 · IMPLEMENTED (2026-12-05~06 KST, 집 PC, Codex)
+
+- **기준과 체크포인트**: 원격 IMPL6 `1585056`, IMPL7 `3687d9c`, IMPL8 `482242c` 확인. IMPL7 수정 `625556d`는 `fix/v2-05c-impl7-test-regressions`에 푸시했다. IMPL8 기준에서 분기한 `fix/v2-05c-impl8-impl7-regressions`에는 `git cherry-pick -x 625556d`로 동일한 시험 수정 `e9b4491`을 적용했다. 이후 IMPL8 반영은 승인 시 원격 HEAD를 재확인한 뒤 후보의 검증된 커밋을 적용한다. HEAD가 `482242c`이면 후보로 fast-forward할 수 있다.
+- **원인과 변경 파일**: `MigrationConventionTest.java`에 V24·V25의 LF 기준 SHA-256과 두 migration이 명시한 해시 열 5개의 `ascii_bin` 허용을 등록했다. `DatabaseUpgradeIT.java`는 V1에서 시작한 이력에 V24·V25를 추가하고, V11→V25의 적용 건수를 12→14, V20→V25의 적용 건수를 3→5로 갱신했다. `UserWorkerFlowTest.java`는 이전 4인자 `adopt`를 모킹해 실제 6인자 호출이 Mockito 기본값 `false`를 반환하고 `ALREADY_APPLIED`가 됐다. 6인자 호출을 모킹하고 정확히 한 번 호출되는지 확인한다. 제품 코드 및 기존 migration SQL의 diff는 없다.
+- **수정 전**: 두 기준에서 `gradlew.bat :backend:test --tests '*MigrationConventionTest' --tests '*UserWorkerFlowTest'`는 11건 중 3건 실패, `gradlew.bat :backend:integrationTest --tests '*DatabaseUpgradeIT'`는 3건 모두 실패했다.
+- **수정 후 IMPL7**: `gradlew.bat :backend:test`는 548건 중 통과 544·실패 0·조건부 건너뜀 4. `gradlew.bat :backend:integrationTest`에 `--tests`로 `*DatabaseUpgradeIT`, `*OperatingWorkerApprovalIT`, `*RealWorkerApprovalsIT`, `*LocalWorkerE2eIT`, `*LocalWorkerFailureIT`를 지정해 12/12 통과했다. 이 중 업그레이드 3/3과 Fake 최종 MP4 E2E 1/1을 확인했다.
+- **수정 후 IMPL8 후보**: `gradlew.bat :backend:test`는 561건 중 통과 557·실패 0·조건부 건너뜀 4. 두 브랜치의 건너뜀은 Linux 전용 1, 미설정 FFmpeg fixture 2, 수동 실행용 fixture 생성 도구 1이다. IMPL7과 동일한 통합 시험은 12/12 통과했다. 같은 실행에서 추가한 `*LocalWorkerEditReviewIT`는 3/4 통과했다. PASS 채택 시험의 마지막 `hub.open()` 단언에서 기대 0, 실제 1을 기록했다. `gradlew.bat :backend:integrationTest --tests '*LocalWorkerEditReviewIT'` 단독 재실행은 원본 `482242c`와 후보 모두 4/4 통과했다. 묶음 실행에서 관측된 교환 정리 타이밍은 IMPL8 독립 검증 항목으로 남긴다.
+- **집 PC 및 DB**: S: scratch, Temurin 21.0.13(Gradle 실행에 지정), Node 24.19.0, FFmpeg/FFprobe 9.1, MariaDB 11.8.2, NOVA 1.1 원본·등록본 경로 및 `ifnova-audio-2026-12-ops-r2` 155개 확인. 새 loopback 임시 MariaDB에서만 Flyway V25까지 적용했다. 기존 UI 시험 DB는 V21 checksum 갱신만으로 backfill이 보장되지 않아 재사용하지 않았다. 운영 DB에는 접속하지 않았다.
+- **다음 검증**: IMPL6 ADR-098 독립 검증 후 IMPL7과 이 시험 수정을 별도 세션에서 검토한다. IMPL7은 등록·기동 확인, 승인 범위와 단건 소비, 철회와 채택 경합, 재시작 안전성이 대상이다. IMPL8은 지침 팩 동결, Codex 검수와 Claude EditPlan, Fake MP4 경로를 검토한다. 최신 PR HEAD CI와 사용자 제품 승인 후 순차 통합한다. 실제 구독 CLI와 REAL 실행 검증은 별도 승인 범위다.
+
+### V2-05C-IMPL8 · Claude·Codex 실제 Skill 실행 경로 · IMPLEMENTED (2026-12-04 KST, 회사 PC, Claude Code)
+
+**상태: IMPLEMENTED(Fake·L0 범위).** 독립 검증·사용자 제품 승인 대기. 실제 구독 실행(L1/L2 REAL)은 열지 않았다. IMPL6·IMPL7 승인 상태는 바꾸지 않았다.
+
+- 브랜치 `feat/v2-05c-real-skill-execution`(Codex 중단분 인수, 기준 `3687d9c`). 체크포인트 `27a90bc`(지침 팩), `84b7274`(Codex EditPlan 검수), 이 기록 커밋.
+- **Skill 원본**(설치·실행 없음, ADR-082·W3). 고정 커밋에서 받아 설계의 git blob과 대조했다(YouTube 5/5, 편집 3/3).
+  - YouTube Agent: `Jakeschincariol/youtube-agent-skill` `a2feb2104981a375ffd4f87ee04f4f5344ac43c6`, v1.0.0, MIT → `backend/src/main/resources/content-intelligence/youtube-agent/`(`script.md`, `NOTICE`, `manifest.json`).
+  - 편집: `iamaanahmad/agents-video-editing-skills` `981466bd…`(audio-mixing, video-qa), `agenticluke/claude-skill-video-editing-plus` `51d66619…`(skill/SKILL.md), MIT → `backend/src/main/resources/edit/`(`edit-director-guidance-2.md`, `NOTICE-video-editing`, `manifest.json`).
+  - `GuidancePacks`가 manifest(전체 커밋·blob, 라이선스, 파일 SHA-256)와 다르거나 고지가 없으면 팩을 쓰지 않는다.
+- **Claude YouTube 지침 연결**: 새 `v2-media-3` 요청의 SCRIPT 동결 지시문에만 `script.md`를 넣는다. 위치는 채널 전략 아래이고, 버전 `…+yt-agent-guidance-1+a2feb21`이 동결 해시에 포함된다. DISCOVER·RESEARCH·SCENES와 기존 요청은 그대로다. 장면 프롬프트·캐릭터 동작·재질·타임라인은 기존 SCENES 계약(`scenes-plan-2`, SoundEvent)을 그대로 쓴다.
+- **Codex 대본·장면 검수**: 기존 계약(`script-verdict-1`, 제한된 REVISE, 보류)을 그대로 쓴다. 변경은 REAL 어댑터의 역할별 지시문뿐이다.
+- **Claude 편집 Skill**: `edit-director-guidance-2` = 기존 `-1` + 추출 원칙. 명령·자막·−14 LUFS는 제외하고 −16 LUFS를 유지한다.
+- **Codex EditPlan 검수(신규)**:
+  - EDIT 교환이 Claude → Codex 두 역할이 됐다. 같은 claim·lease·L1/L2·begin/ended·실패 계산을 쓰고, Codex는 Claude 정상 종료 뒤에만 시작한다.
+  - Codex는 판정만 낸다(`PASS|REVISE|BLOCK`, 고정 9항목, 지적). Worker가 계획 바이트 SHA-256에 묶은 `edit-review-1`을 `editReview/`에 쓴다.
+  - 서버 검증과 그 계획에 묶인 완전한 PASS가 모두 있어야 채택한다.
+  - 거부되면 같은 입력의 다음 차수에 사유를 `feedback`으로 주고, 한도를 넘으면 사람 대기가 된다.
+- **실행 안전성**: IMPL7 계약(등록·기동 확인·L1/L2·철회·만료·해시·서명 loopback·lease·Job Object·환경 허용 목록·감사)은 바꾸지 않았다.
+  - 추가: Worker는 요청 파일의 `instructions`/`guidance`가 적힌 SHA-256과 다르면 CLI를 실행하지 않는다.
+  - Claude `is_error` 결과(사용량 한도 포함)는 결과가 아니라 실패다.
+- **API·DB·OpenAPI**: 변경 없음(migration 없음). loopback claim 응답에 선택 필드 `feedback`, Worker 옵션 `--fake-edit-verdict`, 설정 `ai-studio.local-worker.fake-edit-verdict`가 추가됐다.
+- **시험**(격리 MariaDB 11.8.2 127.0.0.1:3307, scratch, 종료함; FFmpeg 9.1; Git 밖 V2-04 fixture):
+  - 신규 단위: `SkillGuidanceTest` 4, `EditReviewTest` 5, `SubscriptionCliTest` +4(총 8). 모두 통과.
+  - 신규 통합: `LocalWorkerEditReviewIT` 4/4. PASS 1회 채택·응답 유실 재전송, REVISE→feedback→BLOCK→사람 대기, 다른 계획 판정·판정 누락 거부, 실행 중 grant 철회 시 Codex 시작 거부·채택 없음.
+  - 회귀 통합: `LocalWorkerE2eIT` 1/1(DISCOVER→MP4, Codex PASS 판정 파일과 계획 바이트 일치 확인), `LocalWorkerFailureIT` 5/5, `RealWorkerApprovalsIT` 1/1, `OperatingWorkerApprovalIT` 2/2, `AttemptPipelineRequestIT` 4/4, `AttemptPipelineExecutionIT` 25/25, `AttemptProductionE2eIT` 3/3, `ScriptApprovalIT` 6/6.
+  - 전체 단위 561: 실패 3, 건너뜀 2. **실패 3건은 기준 `3687d9c`에서도 같다**(별도 체크아웃으로 확인): `UserWorkerFlowTest.scriptRoundTrip…`(ALREADY_APPLIED), `MigrationConventionTest` 2건(V24·V25 미등록, `operating_pc_registration.environment_sha256` collation). `DatabaseUpgradeIT` 3건도 V24·V25 기대값 미갱신으로 실패한다. IMPL7 잔여이며 IMPL8에서 고치지 않았다.
+- **실제 구독 실행 전 차단**:
+  - 설계 §3-5 D3: 추가 과금 차단 근거와 사용자 수용.
+  - §4-6 Windows 격리 근거.
+  - CLI 사용량 한도·크레딧 응답 형식의 공식 확인(지금은 일반 실패로 센다).
+  - 실제 CLI 경로·해시 등록(집 PC).
+  - 이미지·영상 첨부 지원 미확인(§7-2). 편집 입력은 JSON만이다.
+  - 위 IMPL7 잔여 시험 실패 수정.
+- **IMPL9 전 필수**: IMPL6(PR #10)·IMPL7·IMPL8 독립 검증과 제품 승인, 위 시험 실패 해소, 브랜치 통합 순서 결정.
+- **독립 검증 대상**: `3687d9c..HEAD`.
+  - `GuidancePacks`와 두 manifest·NOTICE(원본 blob 대조 포함), `WorkerInstructions.freezeAttempts/youtubeAgent`, `EditDirector.guidance`
+  - `LocalWorkerHub`(EDIT 역할·`submittedEdit`·`feedback`), `EditReview`, `EditTasks.feedback`
+  - `LocalWorkerMain.edit/guidanceIntact/reviewEnvelope`, `SubscriptionCli.instructions`, `FakeCli`
+- **재개 방법**: 격리 MariaDB 3307과 `AI_STUDIO_IT_DB_*`, `AI_STUDIO_TEST_FFMPEG_DIR`·`FIXTURE_ROOT`·`FONT`를 설정한다. 그다음 `./gradlew :backend:integrationTest --tests '*LocalWorkerEditReviewIT' --tests '*LocalWorkerE2eIT' --tests '*LocalWorkerFailureIT'`를 실행한다.
+
+### V2-05C-IMPL7 · 운영 Worker 실행 승인 구현 (2026-12-04 KST, Codex)
+
+**상태: IMPLEMENTED · 독립 검증 및 사용자 제품 승인 대기.**
+
+- 구현자 표적 시험은 고유 기준 백엔드 단위·계약 27/27과 통합 28/28을 통과했다. 통합은 `DiscoveryExecutionIT` 17, 운영 등록·기동 2, 운영 권한 2, Fake 제작 E2E 1, Fake 실패·재시작 5, REAL 승인 fixture 1이다. 최신 수정 후 signed session 6건과 REAL 승인·Fake E2E·실패 회귀 7건을 다시 실행했다. 실패·skip 0이다.
+- 명령: `gradlew.bat :backend:test --tests '*LocalWorker*Test' --tests '*RealCliGateTest' --tests '*SubscriptionCliTest' --tests '*CliRunnerTest' --tests '*OpenApiContractTest'` 및 `:backend:integrationTest`에 위 통합 클래스 필터를 적용했다. 격리 MariaDB 11.8에만 V25를 적용했고 사용한 인스턴스를 종료했다.
+- OpenAPI lint(기존 경고 2건), 생성 타입 일치, 프런트 typecheck·lint, staged gitleaks 통과. 새 구현 브랜치는 원격에 푸시한다. 기존 `CI` 워크플로의 push 대상 목록에는 이 브랜치가 없어 새 브랜치 CI를 실행하지 않았다.
+
+브랜치 `feat/v2-05c-production-worker`, 기준 `15850564490b3574726bcf24bac299eb8daad513`, 등록·기동 확인 체크포인트 `dee6de0811f9f5590f5c986c45c949dd237ef392`. 승인된 체크포인트는 원격에 반영했다. IMPL6의 승인·PR #10은 기존 상태를 유지한다.
+
+- 집 PC를 유일한 운영 PC로 확정했다. 회사 PC에서는 개발, Fake 및 루프백 임시 DB만 사용했다. 집 PC에서 생성할 설치 UUID·DPAPI 파일·운영 자격 증명은 운영 가이드에 절차만 남겼다. [집 PC 최초 운영 등록](docs/guides/OPERATING_WORKER_HOME_PC.md)
+- V25는 기존 요청 grant와 Worker 실행에 승인 버전·스코프를 추가하고 REAL 기능 정책을 기본 OFF로 설치한다. L1은 버전별 한 요청·한 작업이며 최초 begin의 교환·시도·lease에 묶인다. 유효한 L1 결과 채택과 별도 L2 정책 승인이 있어야 새 사용자 제작 시작에서 L2 grant를 만든다.
+- 기존 signed loopback과 lease를 재사용한다. 기능 및 요청 철회·만료, 범위, 운영 설치·현재 기동, 포맷·파일 무결성을 확인한다. AUTHORIZED→STARTING은 DB 잠금과 상태 비교로 1회만 허용한다. 최신 권한을 실행 직전에 재확인하고, heartbeat에서 취소하고, 채택 트랜잭션에서 검증한다. 실행 시작과 철회 사이 OS 경계의 불확실성은 기존 종료·미확정 보류 처리로 관리한다.
+- 관리자 정책·단건 승인·철회 API, OpenAPI/생성 타입, 최소 SQL 권한, 감사가 추가됐다. readiness 근거는 앱 계정으로 수정할 수 없다. 운영 실제 구독, 유료 API, 운영 DB 변경 및 REAL 활성화는 수행하지 않았다.
+- 독립 검증 초점은 잠금 순서, L1 단건 소비와 L2 사용자 시작, 부팅과 grant 독립성, 공유 DB의 모드 격리, 결과 채택의 철회 경합, 재시작 안전성이다. 실제 운용은 IMPL6 통합·제품 승인, D3 근거, 별도 사용 승인 이후에만 진행한다.
+
+### V2-05C-IMPL7 · 운영 PC 등록 및 시작 확인 (2026-12-04 KST, Codex)
+
+브랜치 `feat/v2-05c-production-worker`, 기준 `15850564490b3574726bcf24bac299eb8daad513`. IMPL6 독립 검증·제품 승인은 PR #10에서 별도로 남아 있다.
+
+- 관리자 CLI `register-worker-pc`·`revoke-worker-pc`와 운영 Worker 시작 확인 API/화면을 구현했다. 지정된 운영 설치만 등록할 수 있으며 DPAPI 파일을 현재 Windows 계정에 묶는다. V24에는 등록 시 확인한 실행 환경의 SHA-256만 추가한다.
+- 실행 경로·해시, Java 21, FFmpeg/ffprobe 보호 실행 준비, 교환 및 scratch 쓰기, 음원과 캐릭터 카탈로그 읽기 조건을 검증한다. 시작 확인은 관리자 세션과 CSRF를 요구하며 boot ID에 묶인다. 철회 및 다른 기동의 확인은 기존 기동의 권한을 해제한다.
+- 기존 Fake 자동 진행, lease와 loopback 핸드셰이크를 재사용한다. 현재 제품의 REAL 실행기는 닫혀 있다. 설계 §3-5 D3의 허용·과금 차단·권한 증거가 확정되지 않아 운영 L1/L2 정책 입력, 요청별 승인과 REAL begin/heartbeat/채택 연결은 남아 있다. 시작 확인을 작업 승인으로 사용하지 않는다.
+- 기존 보안 기술 부채: 프런트엔드 잠금 및 설치의 `cross-spawn@7.0.6` (eslint@10.15.0)은 개발 의존성 경로에 있으며 보안 감사에서 critical로 보고됐다. 프런트엔드 설치·빌드·테스트 및 CI 도구 경로가 점검 대상이다. 운영 배포 전에 수정 버전과 의존 경로를 검증하고 별도 변경으로 갱신한다.
+- 구현자 검증: 백엔드 단위·OpenAPI 계약 20/20 및 격리 MariaDB 통합 10/10. 통합 대상은 운영 등록·시작 2, Fake 제작 E2E 1, Fake Worker 실패·재시작 5, 운영 DB 권한 2다. Flyway V24는 임시 DB에만 적용하고 서버를 종료했다. 프런트 typecheck·lint·build, Vitest 117/117, 운영 Worker Edge E2E 3/3(라이트·다크·모바일, 응답 유실 재조회) 및 생성 타입 일치·gitleaks 통과. 신규 브랜치 원격 CI와 독립 검증은 미실행.
+
+### V2-05C-IMPL6-FIX4 · RV4-01 관리자 종결 경로 (2026-12-04 KST, Codex)
+
+**상태: IMPLEMENTED · Claude 독립 검증 및 사용자 제품 승인 대기.**
+
+사용자가 ADR-098과 FIX4 착수를 승인하고 구현을 Codex에 이관했다. 기준 `b084589404337dadec965abdfcb6c572c257eaec`, 이전 제품 검증 `10e6b8d`, 독립 RV4 `6ddb034`. 구현 브랜치는 `integ/v2-05c-legacy-billing`, [PR #10](https://github.com/Hjinsu/ai-studio/pull/10)이다.
+
+- 결정표 E 및 §24-2 규칙 4·5의 조사·공급자 증거 계약에 맞춰 `EFFECT_PROOF_UNOWNED`에서만 관리자 종결을 허용한다. `ProductionChargeRecoveryController`가 관리자 세션/CSRF 및 키 형식을 재사용한다. API는 `POST /api/v1/production-requests/{id}/operations/{operationId}/charge-verification`이다.
+- `AttemptMediaWork`, `NanoBananaSceneImages`, `FalQueueSupplier`, `EffectAttemptService`와 비용 mapper에서 시도 소속·요청 해시·발송 binding·저장 SHA·job을 확인한다. 잠금 밖의 Billing Events 조회 결과를 잠금 아래 다시 대조하고 유일한 실제 청구액만 기존 예약 한도 안에서 정산한다. `EXECUTED_FAILED` 영수증 수립 뒤 Worker가 적용하고 기존 사람 승인으로만 재시도를 허용한다.
+- 항목의 기존 증거와 최초 기한을 보존한다. 새 증거는 operation에 기록하고 감사에는 두 SHA, job, 금액, 사유, 관리자, 결과를 남긴다. 감사 기록의 명령 키 해시와 지문으로 재생한다. 기존 원장 event key를 유지하고 증거·정산·감사를 단일 트랜잭션으로 확정한다. 미디어 채택과 신규 발송은 0회다.
+- `NanoBananaRecoveryIT`, OpenAPI 및 생성 타입, 오류 라벨, Worker 가이드를 갱신했다. DB migration 변경 없이 격리 MariaDB에서 기존 V23까지 적용한다. 운영 DB 변경, 실제 유료 API/구독 Worker 실행, REAL 활성화 및 PR 병합은 범위 밖이다.
+- 수정 전 `b084589` 별도 worktree의 격리 통합 재현은 UNKNOWN 상태에서 관리자 API의 기대 204에 대해 실제 404였다.
+- 구현자 표적 검증: `gradlew.bat :backend:test --tests '*NanoBananaSceneImagesTest' --tests '*OpenApiContractTest' :backend:integrationTest --tests '*NanoBananaRecoveryIT' --tests '*EffectAttemptIT' --tests '*ProductionCostIT' --tests '*ProductionGrantsIT' --tests '*NanoBananaAttemptIT'` 성공. 단위/계약 23/23, 통합 55/55(Nano 복구 18, EffectAttempt 22, ProductionCost 9, 운영 권한 2, Nano 연결 4), 실패·skip 0. MariaDB 11.8 루프백 격리 인스턴스를 종료했다. 전체 로컬 스위트는 반복하지 않았다.
+- OpenAPI 린트, 생성 타입 일치, 프런트엔드 typecheck·lint, diff 검사 및 gitleaks 통과. OpenAPI 린트에는 기존 경고 2개가 남아 있다. `npm audit`는 변경하지 않은 프런트엔드 의존성 `cross-spawn`의 critical 1건을 보고했다. 최신 CI는 [PR #10 checks](https://github.com/Hjinsu/ai-studio/pull/10/checks)에서 구현 커밋을 기준으로 확인한다.
+- 다음 검증은 구현에 참여하지 않은 Claude 세션에서 실시한다. 관리자 권한과 금액 입력 거부, 증거 소속·만료 경계, 동시 요청/Worker 경합, 원장·감사 롤백 및 멱등성, 기존 비용 가드와 최신 PR CI를 검토한다. 제품 승인 상태는 그대로 유지한다.
+
+### V2-05C-IMPL6-FIX3 · RV3-01·Linux CI 수정 · IMPLEMENTED (2026-12-04 KST, 집 PC 구현 → 회사 PC 검증 완료)
+
+**상태: IMPLEMENTED.** 독립 재검증·사용자 승인 전이며 승인 상태는 바꾸지 않았다. 기준 `a780983`, Codex 리뷰 `835e59c`(`review/v2-05c-impl6-codex-rv3`, `docs/reviews/V2-05C_IMPL6_CODEX_RV3.md`), 코드 커밋 `bbebaeb`(집 PC 체크포인트), PR #10(base `feat/v2-05c-local-worker`, 병합 금지). 스키마·migration·OpenAPI·프런트 변경은 없다.
+
+- RV3-01 수정(코드 완료, 로컬 테스트 통과): 저장된 청구 증거를 신뢰하기 전의 소속 검증을 공통화했다.
+  - `EffectAttemptService.ownProof()`가 증거 JSON 무결성, 발송된 시도 소속, 운영 요청 해시, 시도의 공급자 job ID를 확인한다. `proved()`와 `recoverFiles()`(로컬 staged 복구·기한 경과·취소·observe 뒤 채택과 정산 트랜잭션)가 모두 이것을 쓴다. 소속이 아니면 `unowned()`로 operation을 UNKNOWN(관리자 복구 대상)으로 두고 아무것도 채택·정산·다운로드하지 않는다. 증거는 삭제하거나 바꾸지 않고, 재발송도 없다.
+  - Nano 전용으로 발송 binding 경로(`fal:fal-ai/nano-banana-2/edit`)와 증거 문구 `request=<job>`을 확인한다(`NanoBananaSceneImages.ownsProof()`). `AttemptMediaWork.queryImage()`는 PROVEN이면 이 검사를 로컬 복구·기한 처리(`recoverFiles`)보다 먼저 한다. `charge()`는 binding 경로가 다르면 청구를 기록하지 않는다(`FAL_ROUTE_UNPROVED`).
+  - FIX2와 달라진 점: 저장 증거가 소속 검증에 실패하면 Billing Events 재조회로 넘어가지 않고 UNKNOWN으로 관리자에게 넘긴다. 재조회 결과가 그 잘못된 증거로 정산되는 경로를 막기 위해서다. 리뷰어 확인이 필요하다.
+- RV3-01 회귀 테스트: `NanoBananaRecoveryIT` +2(총 14), `NanoBananaSceneImagesTest` +1(총 15).
+  - (1) 요청 해시가 다른 증거, (2) job ID가 다른 증거, (3) binding이 다른 증거를 각각 기한 경과와 함께 시험했다. 결과는 `EFFECT_UNKNOWN`, USD operation `UNKNOWN`, USD 정산 0, 인식 100원(나레이션만), 증거·기한 불변, FINAL 자산 0, 다운로드 추가 0, POST 1이었다.
+  - (4) 잘못된 증거로 로컬 staged 파일 복구: 채택 0, 정산 0이었다.
+  - 정상 증거의 기한 경과(1회 정산 200.5원)와 일반 복구는 기존 시험으로 유지된다.
+  - 수정 전 `a780983`에서는 (1)이 `MEDIA_EXECUTED_FAILED`로 정산되고(Codex 재현) (4)는 채택되어 2건 실패한다. 수정 후 14/14 통과다. (1)이 루프 첫 사례라 (2)·(3)의 수정 전 결과는 따로 확인하지 않았다.
+- Linux CI 실패(ProductionGrantsIT 2건) 원인과 수정:
+  - 집 PC에서는 Actions 로그를 인증 문제로 읽지 못해 로컬 재현으로 원인을 찾았다(아래).
+  - 같은 서버 옵션(`--max-connections=300`, CI 컨테이너와 동일)의 로컬 전체 통합 실행에서 같은 2건이 실패했다. 최하위 원인은 `ProductionGrantsIT`의 정적 `TestDatabases.create()`에서 난 `java.sql.SQLException: Too many connections`였다. 서버 상태는 `Max_used_connections=301`, `Connection_errors_max_connections=81`이었다.
+  - 원인 분석: IT 클래스 37개가 각자 DB를 만들어 거의 모두 별도 Spring 테스트 컨텍스트가 된다. Spring 기본 컨텍스트 캐시는 32개를 열어 두고, 각 컨텍스트의 Hikari 풀이 기본 10개 연결을 유지한다. 그래서 늦게 실행되는 클래스가 연결을 거부당한다. 이번 브랜치의 `NanoBananaRecoveryIT` 추가로 한도를 넘었다.
+  - 수정: 테스트 전용 `backend/src/test/resources/spring.properties`에 `spring.test.context.cache.maxSize=8`을 두었다. 쫓겨난 컨텍스트는 닫히고 풀도 닫힌다. 운영 설정, DB 권한, 연결 한도, 테스트 assertion은 바꾸지 않았다.
+  - 수정 후 같은 조건의 전체 실행(집 PC): 단위 547(건너뜀 2), 통합 406(건너뜀 1: 라이브 Edge) 통과. ProductionGrantsIT 2/2 포함.
+  - **측정 재실행(회사 PC, `bbebaeb`)**: 새로 초기화한 격리 MariaDB 11.8.2(127.0.0.1:3307, scratch datadir, `--max-connections=300`, utf8mb4_unicode_ci, UTC; 3306 작업 DB 미사용). 시작 직후 `Max_used_connections=1`. `./gradlew :backend:integrationTest --rerun-tasks --continue`(FFmpeg 9.1, Git 밖 V2-04 fixture·NotoSansKR 글꼴) → BUILD SUCCESSFUL 20분 36초. 통합 406, 실패 0, 오류 0, 건너뜀 1(`PlanningExecutionIT.liveEdgeConnectsTheFrontendToTheActualServer`, 기존과 동일). `NanoBananaRecoveryIT` 14/14, `ProductionGrantsIT` 2/2. 종료 후 `Max_used_connections=90`(수정 전 301), `Connection_errors_max_connections=0`, `Aborted_connects=0`.
+- PR #10 CI(HEAD `bbebaeb`, run 47149932763): **7/7 통과**. Backend Linux(unit+integration) 5분 33초 — `:backend:integrationTest`가 캐시 없이 실행되어 BUILD SUCCESSFUL. Backend Windows, Frontend ubuntu/windows, Frontend E2E Edge, OpenAPI, gitleaks 모두 통과. 이 기록 커밋(문서만)으로 새 CI가 다시 돈다.
+- 실행·미실행 구분:
+  - 완료: Nano 단위 15/15, `NanoBananaRecoveryIT` 14/14, 수정 전 대조(`a780983`, 2건 실패), 전체 단위 547(집 PC), 전체 통합 406 측정 실행(회사 PC), PR #10 CI 7/7.
+  - 미실행: 회사 PC 전체 단위 재실행(코드 변경 없음, CI Linux·Windows 단위 통과로 갈음), 표적 IT 별도 실행(전체 실행에 포함), (2)·(3)의 수정 전 결과, gitleaks 외 보안 검사. 실제 유료 호출·운영 DB·REAL·구독 Worker는 실행하지 않았다. NOVA 원본은 쓰지 않았고 기존 fixture만 썼다.
+- 독립 재검증 범위: `a780983..bbebaeb`. `EffectAttemptService.ownProof/owned/unowned/recoverFiles`, `NanoBananaSceneImages.charge/ownsProof/files`, `AttemptMediaWork.query/queryImage`, `backend/src/test/resources/spring.properties`, `NanoBananaRecoveryIT`·`NanoBananaSceneImagesTest`. 특히 저장 증거 소속 불일치 시 Billing Events 재조회 없이 UNKNOWN으로 넘기는 FIX2 대비 변경의 타당성.
+- 다음 작업: Codex 독립 재검증(RV3-01·CI 원인), 그 뒤 사용자 승인. PR #10 병합 금지.
+- 다른 PC 재개 시: 격리 MariaDB 3307을 `docs/guides/LOCAL_TEST_GUIDE.md` §2대로 띄우고 `AI_STUDIO_IT_DB_*`, `AI_STUDIO_TEST_FFMPEG_DIR`, `AI_STUDIO_TEST_FIXTURE_ROOT`(`<V2-04 acceptance root>/fixtures`), `AI_STUDIO_TEST_FONT`(`<root>/downloads/font/NotoSansKR-Bold.otf`)를 지정해 `./gradlew :backend:integrationTest`.
+
+### V2-05C-IMPL6-FIX2 · RV-01a/RV-01b 수정 · IMPLEMENTED (2026-12-03 KST, 집 PC)
+
+- 기준 `57bb3c0`, Codex 독립 리뷰 `8231bea`(`review/v2-05c-impl6-codex-final`, `docs/reviews/V2-05C_IMPL6_CODEX_FINAL_REVIEW.md`). 두 결함만 수정했다. 스키마·migration·OpenAPI·프런트 변경은 없고, 승인 상태는 바꾸지 않았다.
+- RV-01a(HIGH, 첫 다운로드 전 청구 증거 미커밋): Nano 조회를 두 단계로 나눴다.
+  - `NanoBananaSceneImages.charge()`는 상태와 Billing Events만 조회하고, 묶음 없는 `Produced`를 반환한다.
+  - `AttemptMediaWork.queryImage()`가 이를 기존 `EffectAttemptService.observe`(자체 트랜잭션, `AttemptFiles.prove`)로 커밋한다. 24시간 기한도 이때 고정된다.
+  - 커밋이 끝난 뒤에만 `files()`가 결과 JSON과 파일을 읽는다. 외부 HTTP 동안 DB 트랜잭션이나 잠금을 잡지 않는다.
+  - 커밋이 실패하면 예외로 그 실행이 끝나고 파일을 읽지 않는다. 파일 처리 실패나 중단은 이미 커밋된 증거를 되돌리지 않는다.
+- RV-01b(MEDIUM, 저장된 증거가 있어도 청구 재조회 필요): 증거가 커밋된 시도는 `EffectAttemptService.proved()`로 저장 증거를 재사용한다. Billing Events는 다시 조회하지 않는다.
+  - 재사용 조건: 같은 시도, 저장 증거 JSON 무결성, 운영 요청 해시, 시도의 공급자 job ID가 모두 일치해야 한다. 발송 binding 경로(`fal:fal-ai/nano-banana-2/edit`)도 같아야 하고, 증거 문구의 `request=<job>`도 확인한다.
+  - 조건이 맞을 때만 그 job의 결과만 읽는다. 맞지 않으면 기존 청구 조회 계약을 쓴다(다른 증거면 기존 충돌 차단).
+  - 청구액과 발송 당시 가격 버전은 저장값 그대로다. 증거 재기록·재발송·이중 정산은 없다. 기한이 지나면 기존 계약대로 늦게 온 파일을 채택하지 않는다.
+- 변경 파일: `AttemptMediaWork`(`queryImage`), `NanoBananaSceneImages`(`poll` → `charge`·`files`), `EffectAttemptService`(`Proved`·`proved()`, `dispatchedPriceVersion()` → `dispatchPrice()`), `NanoBananaSceneImagesTest`(12→14), `NanoBananaRecoveryIT`(7→12).
+- 커밋 경계 검증: 첫 파일 GET이 들어온 순간 테스트 전용 별도 연결(root DataSource, 앱 풀과 분리)로 조회했다. 커밋된 증거, 기한, `PROVEN`을 확인했다. 같은 트랜잭션 안의 값으로 판단하지 않았다.
+  - 증거 UPDATE를 트리거로 실패시키면 다운로드 0, 증거 없음, 인식 100원이다. 다음 실행에서 커밋·채택되며 POST 1, 정산 1이다.
+  - 다운로드 중 중단을 주입하면 증거와 `PROVEN`이 유지된다. 재개하면 같은 기한·같은 증거로 채택되고, 청구 조회 1회다.
+- 저장 증거 재사용 검증: 증거 커밋 후 파일 503 → 파일 200·청구 503에서 IMAGE `SUCCEEDED`였다. 청구 조회는 계속 1회, POST 1, USD 정산 1, 합계 640.5원이었고 기한 불변, 계보는 발송 당시 가격 버전이었다. 다른 job·다른 요청 문구·다른 경로·binding 없음·증거 없음이면 아무것도 읽지 않는다(단위). 기한 경과 후에는 파일 200이어도 `MEDIA_EXECUTED_FAILED`, 200.5원, 다운로드 추가 0, FINAL 자산 0이었다.
+- 수정 전후: 신규 IT 5건을 `57bb3c0` 코드(저장소 밖 추출)에서 실행하면 4건이 실패한다(첫 GET 시 증거 null, 커밋 실패에도 다운로드 1, 중단 후 증거 null, 청구 503에서 `RECOVERY_REQUIRED`). 기한 경과 시험은 수정 전에도 통과한다(기존 보호의 회귀 고정용). 수정 후 12/12 통과다.
+- 테스트(JDK 21, 임시 MariaDB 127.0.0.1:3307, 작업 DB 미사용): 단위 64/64(`NanoBananaSceneImagesTest` 14, `SupplierContractTest` 22, `PaidOperationPolicyTest` 18, `RealBundlesTest` 4, `RealPaidItemsTest` 6), 통합 81/81(`NanoBananaRecoveryIT` 12, `NanoBananaAttemptIT` 4, `EffectAttemptIT` 22, `AttemptPipelineExecutionIT` 25, `AttemptPipelineRequestIT` 4, `AttemptProductionE2eIT` 3, `ProductionCostIT` 9, `ProductionGrantsIT` 2). 전체 스위트·프런트는 실행하지 않았다(표적 지시). gitleaks 검출 없음.
+- CI: Draft PR(base `feat/v2-05c-local-worker` ← `integ/v2-05c-legacy-billing`)은 `gh`가 없어 만들지 못했다. 사용자가 브라우저에서 만들면 `ci.yml`의 `pull_request`로 실행된다. 결과는 미확인이다.
+- 독립 검증 범위: `57bb3c0..`(이 작업의 두 커밋). 잔여: Codex 재검증, PR HEAD CI, ChatGPT 최종 검토, 사용자 승인.
+
+### V2-05C-IMPL6-FIX · RV-01~03 수정 · IMPLEMENTED (2026-12-03 KST, 집 PC)
+
+- 브랜치 `integ/v2-05c-legacy-billing`(worktree `../ai-studio-v2-05c-legacy-integ`), 기준 `d2a9cca`(제품 코드 `a1a69bf`). 리뷰 보고서 `docs/reviews/V2-05C_IMPL6_CLAUDE_REVIEW.md`(브랜치 `review/v2-05c-impl6-claude`)의 RV-01~03만 고쳤다. 승인 제품 브랜치·main에는 병합하지 않았다. 스키마·migration·OpenAPI·프런트 변경 없음.
+- RV-01(청구 증거 우선): `NanoBananaSceneImages.poll()`은 Billing Events로 청구가 확인되면 파일을 읽기 전에 항상 `Produced`(청구액·증거)를 반환한다. 증거는 기존 `AttemptFiles.prove`로 한 번 기록되고 24시간 복구 기한이 그때 고정된다. 파일 결과는 `FalQueueSupplier.referenceOutput()`이 분류한다.
+  - 다시 받을 수 있음(결과·파일 읽기 미완료, 5xx, 응답 유실, 로컬 인코딩 실패): 묶음 없음(null). 기존 계약대로 PENDING을 유지하고, 기한이 지나면 FAILED가 된다.
+  - 쓸 수 없음(PNG 아님, 720×1280 미만, 손상, 결과 404·파일 404/410(만료), 이미지 수 1이 아님, 승인되지 않은 호스트): 빈 묶음. 기존 계약대로 즉시 `EXECUTED_FAILED`로 청구액을 한 번 정산하고 `MEDIA_EXECUTED_FAILED` 사람 판단으로 넘긴다.
+  - 결정이 끝난 작업은 다시 조회하거나 내려받지 않는다. 재조회 때 증거 해시가 같아 이중 기록·이중 정산이 없고 재발송도 없다. 새 비용 처리 경로는 만들지 않았다.
+- RV-02(채택 이미지 재사용): 시도 입력을 가격이 빠진 장면 이미지 정체성(`SceneImage`: 샷·프롬프트·참조 해시)으로 바꿨다. 가격 버전은 공급자 입력과 발송 기록에만 들어간다. `AttemptMediaWork`는 대상마다 가격을 정한다.
+  - 이미 발송되었거나 종결된 시도: 그 예약(통화·최대액)을 그대로 쓴다(`EffectAttemptService.reserved`). 견적·예약·발송은 새로 하지 않는다.
+  - 새 발송(첫 시도·승인된 재생성): `prepare()`가 현재 가격·권리·자격·참조 파일·환율을 다시 검증한다. 재시도 승인은 같은 입력을 요구하므로 가격이 갱신되어도 승인된 재생성이 막히지 않는다.
+  - 이후 필수 비용 계산의 Nano 최대액은 승인 단가 기준 추정이다(견적 만료로 막히지 않음).
+  - 재사용 이미지는 Wan 시작 전에 저장 파일 검증 읽기를 거친다. 변조되면 `MEDIA_INPUT_INTEGRITY`로 보류한다.
+- RV-03(동결 가격 버전): Nano 발송은 dispatch를 확정하는 같은 트랜잭션에서 V2-04 `production_provider_binding`에 모드·경로·가격 버전을 기록한다. 복구된 결과 계보는 이 값을 쓴다. 기록이 없으면 결과를 채택하지 않고 기한까지 대기한다. 정산액은 청구 행 기준이라 변하지 않는다.
+- 변경 파일: `FalQueueSupplier`(`referenceOutput`·`ReferenceOutput`, 다운로드 공통부 분리, LEGACY `download()` 동작 동일), `MediaSuppliers.referenceImageEstimate`, `NanoBananaSceneImages`, `AttemptMediaWork`(대상별 `Pricing`, Nano 시작 프레임 검증 읽기), `EffectAttemptService`(`Call.price`·`DispatchPrice`·`Reserved`, `reserved()`·`dispatchedPriceVersion()`, dispatch 트랜잭션의 binding 기록). 테스트: `NanoBananaSceneImagesTest`(8→12), 신규 `NanoBananaRecoveryIT` 7건.
+- 수정 전후: 신규 `NanoBananaRecoveryIT` 7건을 수정 전 코드(`d2a9cca`를 저장소 밖에 추출)에서 실행하면 7/7 실패한다(`EFFECT_UNKNOWN`, 증거 미기록, 가격 변경 시 IMAGE `RECOVERY_REQUIRED`, 재발송 0, 변조 미검출). 수정 후에는 7/7 통과한다.
+- 증거·정산 검증(IT): 다운로드 실패 후 4회 조회 동안 증거 해시와 복구 기한이 그대로였고 인식 비용 0, POST 1이었다. 재전달되면 0.067 USD(100.5원)를 한 번 정산하고 합계 640.5원이었다. 이후 조회에서는 다운로드·발송·정산이 없었다. 형식 불량·크기 미달·손상·파일 만료·결과 만료는 각각 200.5원(나레이션+청구액)으로 한 번 정산되고 `MEDIA_EXECUTED_FAILED`였으며, 재실행해도 다운로드·POST가 늘지 않았다. 기한이 지난 경우도 200.5원 한 번이다.
+- 재사용 검증(IT): 채택 후 가격 버전 변경·견적 만료에서 IMAGE `SUCCEEDED`, USD 시도 1건, POST 1, 640.5원이었고 재사용 이미지가 Wan 시작 프레임이었다. 대기 중 SKU 변경 후 복구된 결과의 계보와 binding은 발송 당시 버전이었고 예약은 0.08 USD였다. 검수 탈락 뒤 재생성은 새 가격(0.09 USD 예약, binding 새 버전)으로 1회 발송되었고 합계 751원이었다. 만료 SKU의 새 요청은 `PROVIDER_PRICE_EXPIRED`로 발송하지 않았다. 변조된 저장 이미지는 `MEDIA_INPUT_INTEGRITY`로 막혔다.
+- 테스트(JDK 21, 임시 MariaDB 127.0.0.1:3307, 작업 DB 3306 미사용, 한글 경로 worktree, FFmpeg 9.1·V2-04 fixture·글꼴):
+  - 단위 87/87: `NanoBananaSceneImagesTest` 12, `SupplierContractTest` 22, `PaidOperationPolicyTest` 18, `RealBundlesTest` 4, `RealPaidItemsTest` 6, `RealProductionContractsTest` 4, `FakeProviderHttpTest` 1, `WorkspaceMediaStoreTest` 3, `MediaStagesTest` 9, `MoneyTest` 4, `AttemptShotMergeTest` 1, `JavaArgumentFileTest` 3.
+  - 통합 113/113: `NanoBananaRecoveryIT` 7, `NanoBananaAttemptIT` 4, `EffectAttemptIT` 22, `AttemptPipelineExecutionIT` 25(고정 기한·receipt 재사용), `AttemptPipelineRequestIT` 4, `AttemptProductionE2eIT` 3(Fake E2E), `ProductionCostIT` 9(LEGACY 복구), `ProductionPortsIT` 11, `ProductMediaIT` 20, `LocalWorkerE2eIT` 1, `LocalWorkerFailureIT` 5, `ProductionGrantsIT` 2.
+  - 전체 스위트와 프런트는 실행하지 않았다(표적 실행 지시). gitleaks 변경 파일 검출 없음. CI는 이 브랜치 push에서 실행되지 않는다(`gh` 미설치로 Draft PR 미생성).
+- 독립 리뷰 범위: `d2a9cca..`(이 커밋). 특히 `EffectAttemptService.permit`의 binding 기록, `reserved()` 재사용 조건(발송 또는 종결된 시도만), `NanoBananaSceneImages.poll/files`의 분류, `AttemptMediaWork.sceneImage`를 본다.
+- 잔여: 발송 전 예약만 된 시도(reserve 후 dispatch 전 중단)에서 가격이 바뀌면 기존 공통 동작대로 `RESOURCE_CONFLICT`(MEDIA_INTERRUPTED)가 난다. 이번 RV 범위 밖이며 보고만 한다. Codex 독립 리뷰, 사용자 승인, 운영 Nano SKU 등록·실제 소액 청구 대조, REAL 구성은 별도 승인 대상이다. 승인 상태는 바꾸지 않았다.
+
+### V2-05C-IMPL6 종료 · 한글 경로 수정 · LEGACY 통합 준비 · IMPLEMENTED (2026-12-03 KST, 집 PC)
+
+- 푸시: `codex/v2-05c-takeover`에 `ea412b4`(Nano 연결)와 `6fad178`(한글 경로 수정)을 올렸다. 통합 검증 브랜치는 `integ/v2-05c-legacy-billing`(worktree `../ai-studio-v2-05c-legacy-integ`)이고, 병합 커밋은 `a1a69bf`(= `6fad178` + `origin/feat/v2-05-legacy-cost-safety` `6d5ba55`)다. 승인 제품 브랜치·`v2/integration`·main에는 병합하지 않았다.
+- 한글 경로 실패 9건(단위 5, 통합 4)의 원인: Java 런처는 `java @인자파일`을 OS 기본 인코딩(`native.encoding`, MS949)으로 읽는다. 그런데 클래스패스 인자 파일을 UTF-8로 써서 `바탕 화면`이 깨졌고, 자식 JVM이 main 클래스를 찾지 못했다. 단위 테스트 실패는 테스트 도우미(`CliRunnerTest`, `SubscriptionCliTest`)가 같은 방식으로 파일을 쓴 탓이다. 통합 테스트 실패는 제품 코드 `LocalWorkerLauncher.classPathFile()` 때문이다(Worker 자식 미시작). 이 결함은 `9ec3446` 이전부터 있었고, WIP `84962c0`도 영문 경로에서만 통과했다. Node·명령 인자·파일 경로 API는 원인이 아니다.
+- 수정(`6fad178`): `JavaArgumentFile`이 클래스패스를 기본 인코딩으로 쓰고, 그 인코딩으로 표현할 수 없는 경로는 깨진 채 실행하지 않고 `IOException`으로 거부한다. 제품 1곳과 테스트 2곳이 이를 사용한다. 회귀 테스트 `JavaArgumentFileTest` 3건을 추가했다(UTF-8로 되돌리면 실패하는 것을 확인). 환경 안내는 `docs/guides/LOCAL_TEST_GUIDE.md` §3에 있다.
+- 충돌 해결(`FalQueueSupplier`·`MediaSuppliers`·`STATE.md`, 그 밖은 자동 병합): 청구 조회를 `billing(id, currency)` 하나로 통일했다. 요청 ID·endpoint 단일 일치, 정수 nanoUSD, 별도 `FAL_BILLING_KEY`를 요구하며 FLUX·Wan·Nano가 함께 쓴다. HTTP 거절은 모든 fal SKU에서 UNKNOWN이며 최대액 정산은 제거했다(LEGACY). FAKE 운송이 아니면 발송 전에 청구 키를 확인한다. Nano 경로 `ImageEdit`·`retrieveReferenceEdit`는 유지했다. 짧은 생성자의 청구 키 기본값은 LEGACY대로 API 키다(운영 구성은 `FAL_BILLING_KEY`를 명시). Nano 테스트를 위해 `MediaSuppliers`의 7인자 생성자는 public을 유지했다. receipt 재사용, 단일 dispatch, 고정 복구 기한 코드는 바꾸지 않았다. 3,000원 상한 설정은 그대로다.
+- 통합 테스트(`a1a69bf`, 임시 MariaDB 127.0.0.1:3307, FFmpeg 9.1, V2-04 인수 fixture·글꼴):
+  - 한글 경로: 단위 540/540(건너뜀 4: Linux 전용·FFmpeg 파이프라인 2·수동 도구), 통합 372 통과·1 건너뜀(라이브 Edge). `ProductMediaIT`는 fixture·글꼴 환경변수를 빠뜨려 첫 실행에서 초기화에 실패했고, 지정 후 20/20 통과했다.
+  - 영문 경로(`S:\s\integ-ascii`): 단위 540/540, 통합 392건 중 389 통과·1 건너뜀·`ProductionGrantsIT` 2건 실패. 실패 원인은 임시 DB `max-connections=300` 소진("Too many connections")이고, 단독 재실행에서 2/2 통과했다.
+  - 표적: `SupplierContractTest` 22, `PaidOperationPolicyTest` 18(Gemini 위험 수용 포함), `FakeProviderHttpTest` 1, `NanoBananaSceneImagesTest` 8, `NanoBananaAttemptIT` 4, `AttemptPipelineExecutionIT`, `AttemptProductionE2eIT`, `LocalWorkerE2eIT`·`LocalWorkerFailureIT`(두 경로 모두 통과).
+  - 프런트 테스트는 변경이 없어 실행하지 않았다.
+- 독립 검증 범위: `9ec3446..a1a69bf`. 특히 `FalQueueSupplier`(통합 청구 계약·거절 UNKNOWN), `NanoBananaSceneImages`, `AttemptMediaWork`의 Nano 분기·시작 프레임·`shotCost`, `EffectAttemptService.isUsdImage/imageJob`, `JavaArgumentFile`·`LocalWorkerLauncher`를 본다.
+- 남은 필수 차단: 독립 검증과 사용자 승인. 운영 Nano SKU 등록(단가·권리 공식 재확인), 실제 소액 청구 대조, REAL v2-media-3 구성은 별도 승인 대상이다. FAKE 운송은 Nano·Billing Events를 모사하지 않는다. 전체 IT를 한 번에 돌릴 때는 임시 DB의 연결 한도를 늘리거나 FFmpeg 스위트를 나눠 실행한다.
+
+### V2-05C-IMPL6 · Nano Banana 제품 연결 · IMPLEMENTED (2026-12-03 KST, 집 PC)
+
+- 기준 WIP `84962c0`(작업 브랜치 `codex/v2-05c-takeover`), 원 구현 기준 `9ec3446`. WIP 코드를 유지하고 이어서 완성했다. 캐릭터가 있는 샷은 `fal-ai/nano-banana-2/edit`로 장면 이미지를 새로 생성한다. 동결된 참조 이미지(최대 14장, 각 8 MiB·합계 12 MiB)는 SHA-256을 다시 검증한 뒤 data URI로 보낸다. 프롬프트는 장면별 이미지 프롬프트와 외형 보존·입/코/문자 금지·mustNot 제약으로 구성한다. 옵션은 1장·9:16·1K·PNG·웹/이미지 검색 OFF다. 캐릭터가 없는 샷은 기존 이미지 경로를 유지한다.
+- 비용: USD 견적(SKU `IMAGE` 단가)을 요청 한도에 예약하고 이후 필수 비용 계산에 Nano 최대액을 반영한다. 발송은 단일 dispatch로 한 번만 한다. 비2xx·응답 유실·승인되지 않은 큐 URL은 UNKNOWN이며 최대액 정산이나 재발송을 하지 않는다. 완료된 작업은 LEGACY와 같은 Billing Events(요청 ID·endpoint 단일 일치, 정수 nanoUSD, 별도 `FAL_BILLING_KEY`) 근거가 있을 때만 정산하며, 그 전에는 결과를 내려받지 않고 UNKNOWN을 유지한다. 오류 종료도 UNKNOWN이다.
+- 결과: 단일 PNG만 받아 원본과 정규화 PNG(1080×1920)를 저장한다. 계보에는 요청 ID·endpoint·입력 해시(참조 해시 포함)를 남기고 이미지 검수를 거친다. 채택된 정규화 이미지 해시가 Wan 시작 프레임 입력과 영상 계보에 들어간다.
+- 이번 보완: SKU 미설정 시 캐릭터 없는 요청이 보류되지 않도록 했다(캐릭터 샷은 `MEDIA_PROVIDER_UNAPPROVED`). 환율이 없으면 `MEDIA_EXCHANGE_RATE_MISSING`, 권리 기록이 사라진 뒤의 조회는 UNKNOWN으로 처리한다. 중복 import를 정리했다. 스키마·OpenAPI·프런트 변경 없음.
+- 테스트(JDK 21 toolchain, S: 임시 MariaDB 127.0.0.1:3307, 작업 DB 3306 미사용): 신규 `NanoBananaSceneImagesTest` 8/8, `NanoBananaAttemptIT` 4/4. 기존 `SupplierContractTest` 19/19, `PaidOperationPolicyTest` 18/18 통과. 전체 실행은 단위 534건 중 5건, 통합 379건 중 4건 실패했다. 실패는 모두 localworker의 하위 Java/CLI 프로세스 시험이며, 작업 폴더 경로(`OneDrive\바탕 화면`, 비ASCII)에서만 재현된다. 같은 변경을 ASCII worktree(`S:\s\impl6-base`)에 적용하면 `CliRunnerTest`·`SubscriptionCliTest` 8/8, `LocalWorkerFailureIT` 5/5, FFmpeg 사용 `LocalWorkerE2eIT` 1/1, `AttemptPipelineExecutionIT` 25/25, `AttemptProductionE2eIT` 3/3이 통과한다. gitleaks 변경 파일 검출 없음.
+- 미검증·잔여: 실제 fal 호출과 실제 청구 대조, NOVA 1.1 원본을 사용한 화면 시험, REAL v2-media-3 `AttemptStageWork` 구성. 운영 설정에는 `ai-studio.production.media.providers.skus`에 `fal-ai/nano-banana-2/edit`(output IMAGE, queueAppPath `fal-ai/nano-banana-2`, `unitPrices.IMAGE`, 권리·검증 플래그)가 필요하지만 아직 없다. 실제 SKU 단가와 권리는 연동 직전에 공식 문서로 재확인한다. FAKE 운송(`FakeProviderHttp`)은 Nano와 Billing Events를 흉내 내지 않는다. 현재 FAKE 제작 경로는 이 연결을 쓰지 않는다. 유료 호출·구독 Worker·운영 DB·REAL 활성화 없음. 제작비 총한도 3,000원 설정은 변경하지 않았다.
+- LEGACY 반영: `origin/feat/v2-05-legacy-cost-safety`(`6d5ba55`)와 병합하면 `FalQueueSupplier`·`MediaSuppliers`·`STATE.md`가 충돌한다. 양쪽 모두 `billingKey`를 추가했다. 충돌 해소 시 LEGACY의 Flux/Wan Billing Events 정산과 HTTP 거절 UNKNOWN을 유지한다. Nano 경로의 `ImageEdit` 분기와 `retrieveReferenceEdit`도 유지한다. 중복된 `billing()`·`Billing`·`billingCredential()`은 LEGACY 시그니처 하나로 합친다. 그 뒤 `SupplierContractTest`·`NanoBanana*`를 다시 실행한다.
+- 다음 작업: 독립 리뷰. 사용자 승인 뒤 LEGACY 통합, 원 구현 브랜치 반영, 운영 SKU 등록과 소액 실제 검증을 별도 승인으로 진행한다.
+
+
 ### V2-05C-IMPL5 · IN_PROGRESS (2026-12-03 KST)
 
 - 기준 `e1e61f2c7ae601f68479e58a9756979b3993e37a`, PR #9. `SubscriptionCli`를 Worker의 역할 실행 경계에 연결했다. Windows 네이티브 Claude/Codex와 Node 파일을 절대 경로·SHA-256으로 확인한다. 고정 옵션, 파일 기반 표준입력, 기존 Job Object와 환경 허용 목록을 사용한다. Claude의 결과 JSON 및 Codex의 완료 이벤트를 기존 Worker payload로 변환한다.
@@ -29,6 +230,19 @@
 - JDK 21·FFmpeg·별도 MariaDB에서 단위 40건, Worker와 EffectAttempt 통합 27건 통과. Windows Fake MP4는 claim 응답 유실 모의 후 EDIT 실행 한 건, FINAL 해시 일치, 비용 대조를 검증했다. 추가 재시작 보류 fixture는 별도 실행으로 1/1 통과. 스키마·프런트·OpenAPI 변경 없음.
 - REAL CLI 어댑터·운영 PC 등록/시작/작업 승인, 누적 품질 교환, 운영 Vision은 잔여다. [IMPL4 인수인계](docs/reports/V2-05C_IMPL4_READINESS.md). 실제 구독 CLI·공급자 및 운영 DB 사용 없음.
 - LEGACY 변경과 검증은 별도 `feat/v2-05-legacy-cost-safety` 브랜치의 STATE/TASKS 참조. 독립 검증 및 사용자 승인 전 IN_PROGRESS.
+
+### V2-05-LEGACY-COST-SAFETY · IMPL5 · IN_PROGRESS (2026-12-03 KST)
+
+- 기준 `b35827cd1048ef4f16435c327d8075b32c4efe6e`. fal 큐의 성공 상태 이후 [Billing Events](https://fal.ai/docs/platform-apis/v1/models/billing-events)를 별도 `FAL_BILLING_KEY`로 조회한다. 키는 fal API 프로세스에만 공급한다. Worker로 전달하지 않는다.
+- 동일 요청 ID·endpoint·USD의 유일한 청구 행과 정수 nano-USD를 요구한다. 정확한 할인 후 금액과 응답 해시를 기존 proof에 기록한다. 누락·불일치·중복/페이지 잔여·권한 오류는 정산하지 않고 기존 복구 경로에 둔다. 견적·예약 최대액은 기존대로 동결한다. 판정은 fixture로 검증했으며 실제 계정에서 조회 권한·이벤트 도착 시각·원본 보존은 아직 검증하지 않았다. 하위 단위가 기존 원장 정밀도보다 세밀하면 증거를 반올림하여 정산하지 않는다.
+- 기존 Gemini TTS 승인 SKU·Interactions·위험 수용을 보존했다. 시험은 `SupplierContractTest`, `FakeProviderHttpTest`, `PaidOperationPolicyTest`, `ProductionCostIT`, `PlanningExecutionIT.reviewedWorkerPlanningHandsOffToNarration`을 격리 MariaDB와 HTTP fixture로 실행했다. 공급자 단위 41/41 및 통합 14/14 통과. 청구 미확정은 UNKNOWN, 같은 ID 재조회 후 receipt를 재사용하고 추가 발송은 없음을 검증했다. 실제 공급자 호출 및 운영 DB 사용 없음.
+
+
+### V2-05-LEGACY-COST-SAFETY · IN_PROGRESS (2026-12-03 KST)
+
+- 기준 `30e9045`, 분리 브랜치 `feat/v2-05-legacy-cost-safety`. 리뷰 `7d82c57` 기준으로 fal 제출·조회 오류와 Gemini의 실행/사용량 증거 부족 응답을 미확정으로 유지한다. Gemini 위험 수용은 유지하며 증거 없는 최대액 정산을 제거했다. 이전 fixture의 성공 TTS 응답에 실제 어댑터가 요구하는 사용량을 추가했다.
+- 발송 후 증거 없는 미확정 미디어에 공용 reconcile로 자유 텍스트를 넣어 새 정산을 만드는 경로를 차단했다. 공급자 ID와 승인된 근거를 사용하는 기존 복구 경로를 유지한다. 발송 전 허가·권한, 기존 receipt와 실제 운영 원장은 변경하지 않았다.
+- `:backend:test` 공급자 표적과 `:backend:integrationTest` PlanningExecutionIT의 증거 제한 및 ProductionCostIT를 실행했다. 최종 공급자 단위 39/39, 격리 MariaDB 통합 14/14 통과. 초기 단위 실패는 예약액 정산을 기대하던 assertion을 새 계약에 맞게 고쳤고, 초기 통합 2건은 성공 fixture의 usage 누락을 확인했다. 확대 회귀 PlanningExecutionIT·ProductionPortsIT·ProductionCostIT는 첫 실행의 위험 수용 fixture 3건을 보완한 뒤 94건 중 93 통과·1 건너뜀. fal 성공의 요청 단위 청구 증거 연결, 독립 검증 및 사용자 승인 잔여.
 
 
 ### V2-05C-IMPL3 · IN_PROGRESS (2026-12-03 KST)

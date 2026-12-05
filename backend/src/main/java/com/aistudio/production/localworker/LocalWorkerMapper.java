@@ -40,14 +40,14 @@ interface LocalWorkerMapper {
     /** Requests the Worker may look at now: an active grant, a live request and no valid lease. */
     @Select("""
             SELECT r.id FROM request_automation_grant g JOIN production_request r ON r.id = g.production_request_id
-            WHERE g.state = 'ACTIVE' AND r.status IN ('QUEUED', 'RUNNING') AND r.cancel_requested_at IS NULL
+            WHERE g.state = 'ACTIVE' AND g.mode = #{mode} AND r.status IN ('QUEUED', 'RUNNING') AND r.cancel_requested_at IS NULL
               AND (r.lease_until IS NULL OR r.lease_until <= UTC_TIMESTAMP(6))
               AND r.id > #{after}
               AND NOT EXISTS (SELECT 1 FROM worker_run w WHERE w.production_request_id = r.id
                               AND w.state IN ('STARTING', 'RUNNING'))
             ORDER BY r.id LIMIT 20
             """)
-    List<Long> candidates(long after);
+    List<Long> candidates(long after, String mode);
 
     @Update("""
             UPDATE request_automation_grant g JOIN production_request r ON r.id = g.production_request_id
@@ -112,11 +112,17 @@ interface LocalWorkerMapper {
 
     @Insert("""
             INSERT INTO worker_run(production_request_id, worker_task_id, exchange_kind, job_id, exchange_attempt,
-                                   lease_epoch, role, worker_instance, state)
-            VALUES (#{requestId}, #{taskId}, #{kind}, #{jobId}, #{attempt}, #{epoch}, #{role}, #{instance}, 'AUTHORIZED')
+                                   lease_epoch, role, worker_instance, state, approval_version)
+            VALUES (#{requestId}, #{taskId}, #{kind}, #{jobId}, #{attempt}, #{epoch}, #{role}, #{instance}, 'AUTHORIZED', #{approvalVersion})
             """)
     int authorize(long requestId, long taskId, String kind, long jobId, int attempt, long epoch, String role,
-            String instance);
+            String instance, Integer approvalVersion);
+
+    @Select("""
+            SELECT approval_version FROM worker_run WHERE exchange_kind = #{kind} AND job_id = #{jobId}
+              AND exchange_attempt = #{attempt} AND lease_epoch = #{epoch} AND role = #{role}
+            """)
+    Integer approvalVersion(String kind, long jobId, int attempt, long epoch, String role);
 
     @Update("""
             UPDATE worker_run SET state = #{to}, exit_class = COALESCE(#{exit}, exit_class), updated_at = UTC_TIMESTAMP(6)
@@ -132,8 +138,12 @@ interface LocalWorkerMapper {
     int claims(String kind, long jobId, int attempt);
 
     /** Runs left open by an earlier backend process. */
-    @Update("UPDATE worker_run SET state = 'CANCELLED', updated_at = UTC_TIMESTAMP(6) WHERE state = 'AUTHORIZED'")
-    int cancelAuthorized();
+    @Update("""
+            UPDATE worker_run w JOIN request_automation_grant g ON g.production_request_id = w.production_request_id
+            SET w.state = 'CANCELLED', w.updated_at = UTC_TIMESTAMP(6)
+            WHERE w.state = 'AUTHORIZED' AND g.mode = #{mode}
+            """)
+    int cancelAuthorized(String mode);
 
     @Select("""
             SELECT id, production_request_id AS requestId, task, failure_no AS failureNo, wait_no AS waitNo,
@@ -161,13 +171,14 @@ interface LocalWorkerMapper {
 
     @Select("""
             SELECT DISTINCT w.production_request_id FROM worker_run w
-            WHERE w.state IN ('STARTING', 'RUNNING')
+            JOIN request_automation_grant g ON g.production_request_id = w.production_request_id
+            WHERE g.mode = #{mode} AND (w.state IN ('STARTING', 'RUNNING')
                OR (w.exchange_kind = 'EDIT' AND w.exit_class = 'OK' AND w.state IN ('EXITED', 'PUBLISHED')
                    AND EXISTS (SELECT 1 FROM production_edit_task t
                                WHERE t.id = w.job_id AND t.production_request_id = w.production_request_id
-                                 AND t.state = 'ISSUED'))
+                                 AND t.state = 'ISSUED')))
             """)
-    List<Long> unconfirmedRequests();
+    List<Long> unconfirmedRequests(String mode);
 
     @Update("""
             UPDATE worker_run SET state = 'UNCONFIRMED', updated_at = UTC_TIMESTAMP(6)

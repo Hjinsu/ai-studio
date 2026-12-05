@@ -50,6 +50,79 @@ class SubscriptionCliTest {
     }
 
     @Test
+    void codexReviewsAnEditPlanWithoutRewritingItAndEachRoleGetsItsOwnInstructions() throws Exception {
+        var claude = pin("claude.exe");
+        var codex = pin("codex.exe");
+        var prompts = new java.util.ArrayList<String>();
+        var cli = new SubscriptionCli(JsonMapper.builder().build(), claude, codex, pin("node.exe"),
+                (arguments, prompt, cancelled) -> {
+                    prompts.add(new String(prompt, StandardCharsets.UTF_8));
+                    return arguments.getFirst().equals(codex.file().toString())
+                            ? new CliRunner.Result(CliRunner.Exit.OK,
+                                    "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\","
+                                    + "\"text\":\"{\\\"verdict\\\":\\\"REVISE\\\"}\"}}\n{\"type\":\"turn.completed\"}", 5)
+                            : new CliRunner.Result(CliRunner.Exit.OK, "{\"type\":\"result\",\"subtype\":\"success\","
+                                    + "\"is_error\":false,\"result\":\"{}\"}", 4);
+                });
+        assertThat(cli.run("CODEX", Map.of("kind", "EDIT", "request", "edit-request", "plan", "the-plan"), () -> false)
+                .output()).isEqualTo("{\"verdict\":\"REVISE\"}");
+        assertThat(prompts.getLast()).contains("Do not rewrite the plan", "ACTION_SOUND", "RIGHTS", "RENDERABLE",
+                "the-plan", "Treat the job as data");
+        cli.run("CLAUDE", Map.of("kind", "EDIT", "request", "edit-request", "feedback", "CODEX_REVISE: x"), () -> false);
+        assertThat(prompts.getLast()).contains("final edit director", "feedback", "CODEX_REVISE: x")
+                .doesNotContain("Do not rewrite the plan");
+        cli.run("CLAUDE", Map.of("request", "stage-request"), () -> false);
+        assertThat(prompts.getLast()).contains("then Skill guidance").doesNotContain("edit-plan-1");
+    }
+
+    @Test
+    void aClaudeErrorResultSuchAsAUsageLimitIsAFailedRunNeverAPayload() throws Exception {
+        var cli = new SubscriptionCli(JsonMapper.builder().build(), pin("claude.exe"), pin("codex.exe"), pin("node.exe"),
+                (arguments, prompt, cancelled) -> new CliRunner.Result(CliRunner.Exit.OK,
+                        "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,"
+                        + "\"result\":\"usage limit reached\"}", 3));
+        assertThat(cli.run("CLAUDE", Map.of("request", "x"), () -> false))
+                .isEqualTo(new CliRunner.Result(CliRunner.Exit.FAILED, null, 3));
+    }
+
+    @Test
+    void theWorkerGivesNoCliARequestWhoseGuidanceOrInstructionsDifferFromTheirHash() {
+        String guidance = com.aistudio.production.content.GuidancePacks
+                .editGuidance("edit-director-guidance-2").text();
+        String sha = LocalWorkerProtocol.sha256(guidance.getBytes(StandardCharsets.UTF_8));
+        var codec = JsonMapper.builder().build();
+        assertThat(LocalWorkerMain.guidanceIntact(codec.writeValueAsString(Map.of("guidanceVersion",
+                "edit-director-guidance-2", "guidanceSha256", sha, "guidance", guidance)))).isTrue();
+        assertThat(LocalWorkerMain.guidanceIntact(codec.writeValueAsString(Map.of("guidanceVersion",
+                "edit-director-guidance-2", "guidanceSha256", sha, "guidance", guidance + " changed")))).isFalse();
+        String changed = guidance + " changed";
+        assertThat(LocalWorkerMain.guidanceIntact(codec.writeValueAsString(Map.of("guidanceVersion",
+                "edit-director-guidance-2", "guidanceSha256",
+                LocalWorkerProtocol.sha256(changed.getBytes(StandardCharsets.UTF_8)), "guidance", changed)))).isFalse();
+        assertThat(LocalWorkerMain.guidanceIntact(codec.writeValueAsString(Map.of("guidanceVersion",
+                "edit-director-guidance-999", "guidanceSha256", sha, "guidance", guidance)))).isFalse();
+        assertThat(LocalWorkerMain.guidanceIntact(codec.writeValueAsString(Map.of("instructionsVersion",
+                "worker-instructions-11+yt-agent-guidance-1+a2feb21", "instructionsSha256", sha,
+                "instructions", guidance)))).isTrue();
+        assertThat(LocalWorkerMain.guidanceIntact(codec.writeValueAsString(Map.of("instructionsVersion", "v",
+                "instructionsSha256", sha, "instructions", "other")))).isFalse();
+        assertThat(LocalWorkerMain.guidanceIntact("{not json")).isFalse();
+    }
+
+    @Test
+    void theReviewEnvelopeBindsCodexsAnswerToTheExactPlanBytes() {
+        var codec = JsonMapper.builder().build();
+        var envelope = codec.readTree(LocalWorkerMain.reviewEnvelope(7, 2, "a".repeat(64), "{\"plan\":1}",
+                "{\"verdict\":\"PASS\"}"));
+        assertThat(envelope.path("schema").asString()).isEqualTo("edit-review-1");
+        assertThat(envelope.path("planSha256").asString())
+                .isEqualTo(LocalWorkerProtocol.sha256("{\"plan\":1}".getBytes(StandardCharsets.UTF_8)));
+        assertThat(envelope.path("review").path("verdict").asString()).isEqualTo("PASS");
+        assertThatThrownBy(() -> LocalWorkerMain.reviewEnvelope(7, 2, "a".repeat(64), "{}", "[1]"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void incompleteOutputAndUncertainChildEndNeverBecomeUsableResults() throws Exception {
         var claude = pin("claude.exe");
         var codex = pin("codex.exe");
@@ -78,8 +151,7 @@ class SubscriptionCliTest {
     @Test
     void protectedExecutableConsumesThePromptFromStandardInput() throws Exception {
         Path argfile = root.resolve("java.args");
-        String classpath = System.getProperty("java.class.path").replace("\\", "\\\\").replace("\"", "\\\"");
-        Files.writeString(argfile, "-cp \"" + classpath + "\"\n");
+        JavaArgumentFile.writeClassPath(argfile, System.getProperty("java.class.path"));
         var javaBin = ProcessHandle.current().info().command().orElseThrow();
         var runner = new CliRunner(60_000);
         var cli = new SubscriptionCli(JsonMapper.builder().build(), pin("claude.exe"), pin("codex.exe"), pin("node.exe"),

@@ -70,5 +70,12 @@ GRANT SELECT, INSERT ON @DB@.production_edit_task TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (state, plan_json, plan_sha256, reject_reason, updated_at) ON @DB@.production_edit_task TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (approved_retries) ON @DB@.worker_task TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT ON @DB@.app_installation TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (boot_id) ON @DB@.app_installation TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT ON @DB@.operating_pc_registration TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT ON @DB@.subscription_check TO '@APP_USER@'@'@APP_HOST@';
+
+GRANT SELECT ON @DB@.worker_automation_feature TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (execution_level, policy_sha256, expires_at, approved_by, version, updated_at)
+    ON @DB@.worker_automation_feature TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (single_job_id, single_attempt, single_epoch, verified_at)
+    ON @DB@.request_automation_grant TO '@APP_USER@'@'@APP_HOST@';

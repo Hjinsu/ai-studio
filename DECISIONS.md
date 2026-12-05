@@ -635,3 +635,51 @@ V10의 `ck_pd_response`는 DISCOVER 응답 존재와 유료 provider_operation �
 - **D5** 대본 2, 장면 2, EditPlan 2, 안전한 Worker 실패 재시도 1. 더 엄격한 한도를 적용하고 revision으로 초기화하지 않는다. 종료가 불명확한 CLI는 자동 재실행하지 않는다.
 - **비활성 유지**: U23, 실비 정정, 할인 예약, 미승인 운영 가격 변경, 실제 구독 Worker, 실제 유료 공급자, L3.
 - 실제 유료 호출, 운영 DB, 공개 게시, main 병합은 승인 범위가 아니다.
+
+### V2-05C-IMPL6-FIX4 · RV4-01 관리자 종결 경로 (2026-12-04 KST)
+
+**상태: APPROVED (2026-12-04 KST, 사용자 승인).** 근거: Codex RV4 `6ddb034`(`docs/reviews/V2-05C_IMPL6_CODEX_RV4.md`) RV4-01. 결정표 E의 조사만 허용하는 UNKNOWN에서 §24-2 규칙 4의 읽기 전용 조회와 규칙 5의 근거 첨부를 수행한다. 공급자가 검증된 실행·청구 증거를 반환한 뒤 기존 원장 계약으로 종결한다.
+
+**기존 경로로 안 되는 이유(코드 확인)**
+
+| 기존 기능 | 막히는 지점 |
+|---|---|
+| `POST /budget-reservations/{id}/resolve`(V2-04/T03 관리자 확정) | 관리자가 금액을 직접 입력한다. `BudgetReservationService.rejectProductionMutation`이 제작 예약을 거부하며, 이 가드는 유지해야 한다(임의 금액 금지) |
+| `POST /production-requests/{id}/hold`(제작 보류 결정, 정확한 subject 승인·감사) | `ProductionExecutor`는 비용이 미정산이면 보류를 기록하지 않고 `RECOVERY_REQUIRED`로 park한다. 설계 결정표 E(UNKNOWN)는 "승인으로 우회 불가"다. 보류로 만들려면 이 불변식을 바꿔야 한다 |
+| `attachKnownJob`(§24-2 규칙 4) | HTTP·CLI 호출 경로가 없고 구형 REAL 프로필 전용이다. job ID 연결만 하며 증거·정산은 하지 않는다 |
+| 일반 재개(`AttemptMediaWork.resume/queryImage`) | 매번 같은 저장 증거를 다시 검사해 UNKNOWN으로 돌아간다. 항목 증거·기한은 V13 trigger로 불변이다 |
+
+발생 조건: 애플리케이션은 항목 증거를 언제나 operation 자신의 요청 해시·job ID로 쓴다(`AttemptFiles.prove`). 소속 불일치는 DB 수동 변경·손상이나 향후 결함에서만 생긴다. 시험도 trigger·binding 수정으로 주입한다.
+
+**ADR-098 · 소속 불일치 증거의 관리자 청구 재검증 종결**
+
+1. 식별: 저장 증거의 소속 검사 실패로 park할 때 step 코드를 `EFFECT_UNKNOWN` 대신 `EFFECT_PROOF_UNOWNED`로 남긴다(문자열 코드, 스키마 변경 없음).
+2. 진입점은 `POST /api/v1/production-requests/{id}/operations/{operationId}/charge-verification`이다. 관리자 세션, CSRF, 기존 형식의 Idempotency-Key를 사용한다. 본문은 `storedProofSha256`, `providerRequestId`, `reason` 세 필드로 제한한다.
+3. 서버 검증: 요청 잠금 아래 `v2-media-3`, operation `UNKNOWN`·발송됨·`evidence_hash` 없음, 저장 증거가 실제로 소속 검사에 실패, `storedProofSha256` 일치, `providerRequestId`가 **시도에 기록된 job ID**와 일치(증거의 값이 아님), 발송 binding route가 승인 SKU route와 일치해야 한다. 그 뒤 기존 `NanoBananaSceneImages.charge()`로 상태·Billing Events만 읽는다(GET, POST 0). 새 증거는 `request=<job>`을 포함해야 하고 금액은 공급자 값이며 기존 예약 최대액 검사를 그대로 받는다. 하나라도 다르면 거부하고 아무것도 바꾸지 않는다.
+4. 정산: 기존 `prove()`·`settle()`로 `PROVIDER_RESULT` + `EXECUTED_FAILED`, 공급자 금액. **파일은 채택하지 않는다**(기한 전후 모두). 파일 출처 사슬이 불변 항목 증거에 묶여 있어 그 증거가 틀린 이상 결과를 신뢰할 수 없기 때문이다. 최초 기한은 바꾸지 않는다. 이후는 기존 계약대로 적용 → `MEDIA_EXECUTED_FAILED` 보류 → 사람 승인 시 `RECOVERY_RETRY`.
+5. 보존: 기존 증거는 `production_media_item.execution_proof_*`에 그대로 둔다(불변 trigger 유지). 새 증거는 operation 정산 증거(`provider_operation.evidence_*`, `basis_sha256`)에 따로 남는다. 감사 `PRODUCTION_EFFECT_CHARGE_VERIFIED`에 기존 증거 SHA, 새 증거 SHA, job ID, 금액, 사유, 관리자를 기록한다.
+6. 반복 요청은 같은 멱등 키와 요청 지문이면 204로 재생하고 충돌 시 409다. 다른 키로 같은 증거 소속과 job을 제출하면 이미 확정된 결과를 재생한다. 동시 조회의 새 공급자 증거가 다르면 409다. 청구 확인 명령의 키 해시와 지문은 기존 append-only 감사 기록에 보존한다. 쓰기 트랜잭션만 기존 budget control 잠금으로 직렬화하고 정산·감사·멱등 기록을 함께 커밋한다.
+
+**바뀌는 계약**: OpenAPI 1개 경로 추가, 설계 §24-2 규칙 5("운영자는 증거를 첨부")의 구체화, FIX3 "UNKNOWN으로 관리자에게 넘긴다"의 종결 절차. DB migration은 필요 없다. `resolve` 가드, 결정표 E, 24시간 기한, 3,000원 상한은 바뀌지 않는다.
+
+**대안(권장하지 않음)**: (a) 보류 API 재사용: 미정산 상태의 보류 기록과 결정표 E를 바꿔야 한다. (b) 관리자 CLI 하위 명령: OpenAPI 변경은 없지만 웹 세션·CSRF 권한 모델 밖이다. (c) 자동 재조회: 관리자 판단 없이 잘못된 증거 사례를 자동 정산한다.
+
+관리자 조회는 발송 시각이 포함된 범위에서 유일한 Billing Events 행을 찾는다. 공급자 큐 결과가 만료됐어도 청구를 조회할 수 있으며, 최초 미디어 복구 기한은 그대로 유지한다. [fal Billing Events](https://fal.ai/docs/platform-apis/v1/models/billing-events)
+
+### V2-05C-IMPL7 · 운영 Worker 승인 경계
+
+- 적용 기준은 [V2-05C 설계 §2-1, §3-3, §3-5, §4-6](https://github.com/Hjinsu/ai-studio/blob/c1501b0/docs/v2/V2-05C_LOCAL_WORKER_AND_EDIT_DIRECTOR_DESIGN.md)이다. 등록, 환경 확인, 기동 확인, 요청 작업 승인, 유료 발송 승인은 독립 조건이다.
+- 운영 등록 만료의 기본값을 두지 않았다. 등록 시 합의된 명시 만료 시각을 제공한다. 동일 Windows 프로필 복제 위험과 운영 만료 정책은 D7에서 확정한다.
+- 실제 구독 실행의 §3-5 D3 및 §4-6 근거가 아직 없다. 운영 L1/L2 및 유료 발송을 해제하는 정책 변경은 이 브랜치에 포함하지 않는다. 기동 확인을 요청별 실행 권한으로 해석하지 않는다.
+- 사용자 환경 확정(2026-12-04 KST): 집 PC 한 대에서만 실제 운영한다. 회사 PC는 개발과 Fake·격리 DB 시험 전용이다. 운영 식별자·DPAPI 파일·인증 정보는 집 PC에서만 생성하고 GitHub와 분리한다. L1/L2의 승인 코드와 실제 활성화 권한은 별개다.
+
+### V2-05C-IMPL8 · 실제 Skill 실행 경로 (2026-12-04 KST, Claude Code)
+
+- **Skill 사용 방식(기존 승인 유지)**: ADR-082·V2-05C W3대로 외부 Skill은 설치·실행하지 않고 고정한 원본에서 추출한 지침 팩만 쓴다. 원본 파일은 고정 커밋에서 받아 설계에 기록된 git blob과 일치함을 확인했다(YouTube 5/5, 편집 3/3). 라이선스 파일 blob은 이번에 처음 기록했다.
+- **YouTube 지침 범위**: `yt-script`만 추출해 새 `v2-media-3` 요청의 SCRIPT 동결 지시문에 넣는다. 우선순위는 시스템 > 출력 계약 > IFNOVA 채널 전략 > Skill 지침이다. IFNOVA 1~3초 훅과 서버 길이 규칙이 Skill의 15초 훅·분당 150단어를 대신한다. `yt-package`·`yt-seo`는 METADATA 게시 자료가 Worker 단계 밖이라 고정만 했다.
+- **편집 지침**: `edit-director-guidance-2` = 기존 `-1` + 고정한 세 편집 Skill 문서의 원칙. 명령·자막·−14 LUFS는 추출하지 않는다(W5 −16 LUFS 유지).
+- **Codex EditPlan 검수(작업 지시 §8, 설계 §7-4 보완)**: 설계 §7-4 표는 EDIT를 Claude 단독 결과 1개로 적었다. 이번 사용자 지시에 따라 Codex 검수를 더했다. 교환 봉투·DB·OpenAPI는 바꾸지 않았다.
+  - 같은 편집 교환의 두 번째 역할로 Codex를 실행한다.
+  - 판정 파일 `edit-review-1`은 계획 바이트 해시에 묶인다. 서버 검증과 Codex `PASS`가 모두 필요하다.
+  - 거부는 기존 실패 한도·사람 대기 계약을 쓴다. 무제한 수정 반복은 없다.
+- **미확정(실제 구독 실행 전)**: CLI의 사용량 한도·크레딧 소비 응답 형식을 공식 근거로 확인하지 못했다. 그래서 한도를 별도 종료 분류로 구분하지 않고 일반 실패로 센다. 기본 한도 0에서는 첫 실패에 사람 대기다. 설계 §3-5의 "크레딧 소비로 보이는 응답이면 확인 무효화"는 형식 확인 뒤 구현한다. REAL은 계속 닫혀 있다.

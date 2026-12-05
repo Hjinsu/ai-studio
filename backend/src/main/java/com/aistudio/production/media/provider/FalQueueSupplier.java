@@ -52,17 +52,29 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
     private final Object input;
     private final ProviderHttp http;
     private final Supplier<String> key;
+    private final Supplier<String> billingKey;
     private final JsonMapper json;
     private final Clock clock;
     private final StartFrames frames;
 
     public FalQueueSupplier(ApprovedSku sku, String canonicalInput, ProviderHttp http, Supplier<String> key,
             JsonMapper json, Clock clock, StartFrames frames) {
+        this(sku, canonicalInput, http, key, key, json, clock, frames);
+    }
+
+    FalQueueSupplier(ApprovedSku sku, String canonicalInput, ProviderHttp http, Supplier<String> key,
+            Supplier<String> billingKey, JsonMapper json, Clock clock, StartFrames frames) {
         if (sku.queueAppPath() == null || !sku.endpoint().startsWith(sku.queueAppPath())) {
             throw new IllegalArgumentException("fal SKU requires its approved queue application path");
         }
-        this.input = switch (sku.output()) {
-            case IMAGE -> json.readValue(canonicalInput, ProviderInputs.Image.class);
+        boolean referenceEdit = ProviderInputs.NANO_BANANA_EDIT.equals(sku.endpoint());
+        if (referenceEdit && (!"fal-ai/nano-banana-2".equals(sku.queueAppPath()) || sku.output() != Output.IMAGE)) {
+            throw new IllegalArgumentException("Unapproved Nano Banana queue route");
+        }
+        // A previously dispatched edit is recoverable without re-reading its original reference files.
+        this.input = referenceEdit && canonicalInput == null ? null : switch (sku.output()) {
+            case IMAGE -> referenceEdit ? json.readValue(canonicalInput, ProviderInputs.ImageEdit.class)
+                    : json.readValue(canonicalInput, ProviderInputs.Image.class);
             case IMAGE_TO_VIDEO -> json.readValue(canonicalInput, ProviderInputs.Video.class);
             default -> throw new IllegalArgumentException("Unsupported fal output " + sku.output());
         };
@@ -70,6 +82,7 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         this.canonicalInput = canonicalInput;
         this.http = http;
         this.key = key;
+        this.billingKey = billingKey;
         this.json = json;
         this.clock = clock;
         this.frames = frames;
@@ -97,10 +110,23 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         return SupplierChecks.key(key, "[^:\\s]{4,128}:[^:\\s]{4,256}");
     }
 
+    public void verifyReferenceDispatch() {
+        if (!(input instanceof ProviderInputs.ImageEdit)) {
+            throw new IllegalStateException("Expected a reference image input");
+        }
+        quote(); // also refuses an SKU without verified usage rights
+        credential();
+        billingCredential();
+    }
+
+
     @Override
     public Submission submit(Permit permit, String canonical) {
         SupplierChecks.permit(sku, permit, canonicalInput, canonical, quote());
         String apiKey = credential();
+        if (!(http instanceof FakeProviderHttp)) {
+            billingCredential();
+        }
         byte[] body = json.writeValueAsBytes(requestBody());
         ProviderHttp.Reply reply;
         try {
@@ -111,10 +137,8 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
             return new Unknown();
         }
         if (reply.status() < 200 || reply.status() > 299) {
-            // Rejections such as 422 may still be billed (spike note); settle at the reserved maximum.
-            return new Completed(new ProviderResult(new ExecutionProof("fal-op-" + permit.operationId(),
-                    "rejected-" + permit.operationId(), permit.quote().maximumAmount(), sku.currency(),
-                    "submit http " + reply.status() + "; settled at reserved maximum"), List.of()));
+            // HTTP rejection does not establish execution, non-execution, or a charge.
+            return new Unknown();
         }
         JsonNode root;
         try {
@@ -146,6 +170,29 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
                 body.put("seed", image.seed());
                 body.put("sync_mode", false);
             }
+            case ProviderInputs.ImageEdit image -> {
+                long size = 0;
+                var urls = new java.util.ArrayList<String>();
+                for (String hash : image.referenceSha256()) {
+                    byte[] file = startFrame(hash);
+                    size += file.length;
+                    String mime = imageMime(file);
+                    if (size > 12L * 1024 * 1024 || mime == null) {
+                        throw new ProviderBlocked("PROVIDER_REFERENCE_INVALID", "Invalid reference image set");
+                    }
+                    urls.add("data:" + mime + ";base64," + Base64.getEncoder().encodeToString(file));
+                }
+                body.put("prompt", image.prompt());
+                body.put("image_urls", urls);
+                body.put("num_images", 1);
+                body.put("aspect_ratio", "9:16");
+                body.put("resolution", "1K");
+                body.put("output_format", "png");
+                body.put("sync_mode", false);
+                body.put("limit_generations", true);
+                body.put("enable_web_search", false);
+                body.put("enable_image_search", false);
+            }
             case ProviderInputs.Video video -> {
                 byte[] frame = startFrame(video.startFrameSha256());
                 body.put("prompt", video.prompt());
@@ -161,6 +208,24 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
             default -> throw new IllegalStateException();
         }
         return body;
+    }
+
+    private static String imageMime(byte[] file) {
+        if (file.length >= 8 && java.util.Arrays.equals(file, 0, 8,
+                new byte[] {(byte) 137, 80, 78, 71, 13, 10, 26, 10}, 0, 8)) {
+            return "image/png";
+        }
+        if (file.length >= 3 && file[0] == (byte) 255 && file[1] == (byte) 216 && file[2] == (byte) 255) {
+            return "image/jpeg";
+        }
+        return null;
+    }
+
+    public void validateReferenceFiles() {
+        if (!(input instanceof ProviderInputs.ImageEdit)) {
+            throw new IllegalStateException("Expected a reference image input");
+        }
+        requestBody();
     }
 
     private byte[] startFrame(String sha256) {
@@ -196,7 +261,9 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         if (!sku.sku().equals(charge.sku())) {
             throw new IllegalArgumentException("Recovery quote SKU differs from the job");
         }
-        var maximum = charge.maximumAmount();
+        if (ProviderInputs.NANO_BANANA_EDIT.equals(sku.endpoint())) {
+            return retrieveReferenceEdit(job, charge.priceVersion(), evidenceOnly);
+        }
         String currency = charge.currency();
         JsonNode status = readJson(statusUri(id));
         if (status == null || !"COMPLETED".equals(status.path("status").asString(""))) {
@@ -204,13 +271,15 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         }
         String requestId = "fal-" + id;
         if (status.hasNonNull("error")) {
-            return failed(requestId, maximum, currency, "job error " + status.path("error_type").asString("unknown"));
+            throw new IllegalStateException("fal terminal error does not establish execution and billing");
         }
-        // The bill is the fixed approved unit count of the frozen input (MP rounded up, requested seconds).
-        String evidence = (http instanceof FakeProviderHttp ? "FAKE transport; " : "")
-                + "fixed units x %s; console reconciliation pending".formatted(charge.priceVersion());
+        var billing = http instanceof FakeProviderHttp
+                ? new Billing(charge.maximumAmount(), "FAKE transport; synthetic charge " + charge.priceVersion())
+                : billing(id, currency);
+        var charged = billing.amount();
+        String evidence = billing.evidence();
         if (evidenceOnly || sku.rights() == null || !sku.rights().complete()) {
-            return new ProviderResult(new ExecutionProof(requestId, "fal-" + id, maximum, currency, evidence), List.of());
+            return new ProviderResult(new ExecutionProof(requestId, "fal-" + id, charged, currency, evidence), List.of());
         }
         JsonNode result = readJson(resultUri(id));
         if (result == null) {
@@ -223,29 +292,167 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
                     || first.path("height").asInt() != image.height()
                     || !(mime.equals("image/png") || mime.equals("image/jpeg"))
                     || result.path("has_nsfw_concepts").path(0).asBoolean(true)) {
-                return failed(requestId, maximum, currency, evidence + "; image metadata rejected");
+                return failed(requestId, charged, currency, evidence + "; image metadata rejected");
             }
             byte[] bytes = download(first.path("url").asString(""), MAX_IMAGE_BYTES);
             if (bytes == null) {
                 throw new IllegalStateException("fal image download incomplete");
             }
-            return completed(requestId, maximum, currency, charge.priceVersion(), evidence, Role.SOURCE_IMAGE, mime, bytes, id,
+            return completed(requestId, charged, currency, charge.priceVersion(), evidence, Role.SOURCE_IMAGE, mime, bytes, id,
                     Map.of("seed", result.path("seed").asLong(-1)));
         }
         var video = (ProviderInputs.Video) input;
         JsonNode file = result.path("video");
         if (!"video/mp4".equals(file.path("content_type").asString(""))
                 || Math.abs(file.path("duration").asDouble(-1) - video.durationSeconds()) > 0.25) {
-            return failed(requestId, maximum, currency, evidence + "; video metadata rejected");
+            return failed(requestId, charged, currency, evidence + "; video metadata rejected");
         }
         byte[] bytes = download(file.path("url").asString(""), MAX_VIDEO_BYTES);
         if (bytes == null) {
             throw new IllegalStateException("fal video download incomplete");
         }
-        return completed(requestId, maximum, currency, charge.priceVersion(), evidence, Role.SOURCE_VIDEO, "video/mp4", bytes, id,
+        return completed(requestId, charged, currency, charge.priceVersion(), evidence, Role.SOURCE_VIDEO, "video/mp4", bytes, id,
                 Map.of("width", file.path("width").asInt(), "height", file.path("height").asInt(),
                         "fps", file.path("fps").asDouble(), "duration", file.path("duration").asDouble(),
                         "startFrameSha256", video.startFrameSha256()));
+    }
+
+    public ProviderResult retrieveReferenceEdit(JobId job, String priceVersion, boolean evidenceOnly) {
+        if (!ProviderInputs.NANO_BANANA_EDIT.equals(sku.endpoint()) || !"USD".equals(sku.currency())) {
+            throw new IllegalArgumentException("Expected the approved USD image edit route");
+        }
+        String id = own(job);
+        if (poll(job).state() != JobState.SUCCEEDED) {
+            throw new IllegalStateException("Reference image execution is not confirmed");
+        }
+        var billing = billing(id, sku.currency()); // the same Billing Events contract as FLUX and Wan
+        if (evidenceOnly) {
+            return new ProviderResult(new ExecutionProof(id, id, billing.amount(), "USD", billing.evidence()), List.of());
+        }
+        if (!(referenceOutput(job) instanceof ReferenceOutput.Delivered delivered)) {
+            throw new IllegalStateException("Reference image output is unavailable");
+        }
+        return completed(id, billing.amount(), "USD", priceVersion, billing.evidence(), Role.SOURCE_IMAGE,
+                "image/png", delivered.png(), id, Map.of());
+    }
+
+    /** An already-dispatched edit can be billed even after its queue result has expired. */
+    public ExecutionProof referenceBilling(JobId job, java.time.Instant dispatchedAt) {
+        if (!ProviderInputs.NANO_BANANA_EDIT.equals(sku.endpoint()) || !"USD".equals(sku.currency())) {
+            throw new IllegalArgumentException("Expected the approved USD image edit route");
+        }
+        String id = own(job);
+        var billed = billing(id, sku.currency(), dispatchedAt);
+        return new ExecutionProof(id, id, billed.amount(), sku.currency(), billed.evidence());
+    }
+
+    /** What became of the single output file of an executed reference edit. Reading it is never a paid call. */
+    public sealed interface ReferenceOutput {
+        record Delivered(byte[] png) implements ReferenceOutput {}
+
+        /** The read did not complete; the same file may still be delivered by a later read. */
+        record Unavailable(String reason) implements ReferenceOutput {}
+
+        /** The file can never be used: gone (expired), not exactly one, not PNG, off the approved host or empty. */
+        record Unusable(String reason) implements ReferenceOutput {}
+    }
+
+    public ReferenceOutput referenceOutput(JobId job) {
+        String id = own(job);
+        JsonNode result;
+        try {
+            result = readJson(resultUri(id));
+        } catch (IllegalStateException | tools.jackson.core.JacksonException unreadable) {
+            return new ReferenceOutput.Unavailable("FAL_RESULT_UNREAD");
+        }
+        if (result == null) {
+            return new ReferenceOutput.Unusable("FAL_RESULT_EXPIRED");
+        }
+        if (!result.path("images").isArray() || result.path("images").size() != 1) {
+            return new ReferenceOutput.Unusable("FAL_OUTPUT_COUNT");
+        }
+        JsonNode first = result.path("images").path(0);
+        if (!"image/png".equals(first.path("content_type").asString())) {
+            return new ReferenceOutput.Unusable("FAL_OUTPUT_FORMAT");
+        }
+        URI uri;
+        try {
+            uri = mediaUri(first.path("url").asString(""));
+        } catch (IllegalStateException offHost) {
+            return new ReferenceOutput.Unusable("FAL_OUTPUT_HOST");
+        }
+        if (uri == null) {
+            return new ReferenceOutput.Unusable("FAL_OUTPUT_URL");
+        }
+        ProviderHttp.Reply reply;
+        try {
+            reply = mediaGet(uri, MAX_IMAGE_BYTES);
+        } catch (ProviderHttp.Indeterminate e) {
+            return new ReferenceOutput.Unavailable("FAL_FILE_UNREAD");
+        }
+        if (reply.status() == 404 || reply.status() == 410) {
+            return new ReferenceOutput.Unusable("FAL_FILE_EXPIRED");
+        }
+        if (reply.status() != 200) {
+            return new ReferenceOutput.Unavailable("FAL_FILE_UNREAD");
+        }
+        if (reply.body().length == 0 || !"image/png".equals(imageMime(reply.body()))) {
+            return new ReferenceOutput.Unusable("FAL_OUTPUT_FORMAT");
+        }
+        return new ReferenceOutput.Delivered(reply.body());
+    }
+
+    String billingCredential() {
+        return SupplierChecks.key(billingKey, "[^:\\s]{4,128}:[^:\\s]{4,256}");
+    }
+
+    private record Billing(java.math.BigDecimal amount, String evidence) {}
+
+    /** fal Platform Billing Events, separate from the inference queue and its terminal states. */
+    private Billing billing(String id, String currency) {
+        return billing(id, currency, null);
+    }
+
+    private Billing billing(String id, String currency, java.time.Instant dispatchedAt) {
+        if (!"USD".equals(currency)) {
+            throw new IllegalStateException("fal billing event currency differs from the frozen quote");
+        }
+        String endpoint = java.net.URLEncoder.encode(sku.endpoint(), java.nio.charset.StandardCharsets.UTF_8);
+        String window = "";
+        if (dispatchedAt != null) {
+            var start = dispatchedAt.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).minusSeconds(60);
+            var maxEnd = start.plus(89, java.time.temporal.ChronoUnit.DAYS);
+            window = "&start=" + start;
+            if (maxEnd.isBefore(clock.instant())) {
+                window += "&end=" + maxEnd;
+            }
+        }
+        URI uri = URI.create("https://api.fal.ai/v1/models/billing-events?endpoint_id=" + endpoint
+                + "&request_id=" + id + "&limit=2" + window);
+        ProviderHttp.Reply reply;
+        try {
+            String key = billingCredential();
+            reply = http.send(new ProviderHttp.Call("GET", uri, Map.of("authorization", "Key " + key), null,
+                    Duration.ofSeconds(30), MAX_JSON_BYTES));
+        } catch (ProviderHttp.Indeterminate unavailable) {
+            throw new IllegalStateException("fal billing event unavailable", unavailable);
+        }
+        if (reply.status() != 200) {
+            throw new IllegalStateException("fal billing event unavailable");
+        }
+        JsonNode body = json.readTree(reply.body());
+        JsonNode rows = body.path("billing_events");
+        JsonNode row = rows.path(0);
+        JsonNode nanos = row.path("cost_estimate_nano_usd");
+        if (!rows.isArray() || rows.size() != 1 || body.path("has_more").asBoolean(true)
+                || body.hasNonNull("next_cursor") || !id.equals(row.path("request_id").asString())
+                || !sku.endpoint().equals(row.path("endpoint_id").asString())
+                || !nanos.isIntegralNumber() || !nanos.canConvertToLong() || nanos.asLong() < 0) {
+            throw new IllegalStateException("fal billing event does not uniquely match the request");
+        }
+        return new Billing(java.math.BigDecimal.valueOf(nanos.asLong(), 9),
+                "fal Billing Events; request=" + id + "; nanoUSD=" + nanos.asLong()
+                        + "; replySha256=" + SupplierChecks.sha256(reply.body()));
     }
 
     private ProviderResult completed(String requestId, java.math.BigDecimal amount, String currency,
@@ -308,6 +515,20 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
     }
 
     private byte[] download(String url, long limit) {
+        URI uri = mediaUri(url);
+        if (uri == null) {
+            return null;
+        }
+        try {
+            var reply = mediaGet(uri, limit);
+            return reply.status() == 200 && reply.body().length > 0 ? reply.body() : null;
+        } catch (ProviderHttp.Indeterminate e) {
+            return null;
+        }
+    }
+
+    /** @return null for a malformed URL; refuses any host but the approved media host */
+    private static URI mediaUri(String url) {
         URI uri;
         try {
             uri = URI.create(url);
@@ -319,13 +540,12 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
                 || uri.getUserInfo() != null || (uri.getPort() != -1 && uri.getPort() != 443)) {
             throw new IllegalStateException("fal result URL is not on the approved media host");
         }
-        try {
-            // No credential is sent to the media host.
-            var reply = http.send(new ProviderHttp.Call("GET", uri, Map.of(), null, Duration.ofSeconds(120), limit));
-            return reply.status() == 200 && reply.body().length > 0 ? reply.body() : null;
-        } catch (ProviderHttp.Indeterminate e) {
-            return null;
-        }
+        return uri;
+    }
+
+    private ProviderHttp.Reply mediaGet(URI uri, long limit) throws ProviderHttp.Indeterminate {
+        // No credential is sent to the media host.
+        return http.send(new ProviderHttp.Call("GET", uri, Map.of(), null, Duration.ofSeconds(120), limit));
     }
 
     private static Map<String, String> headers(String apiKey) {
