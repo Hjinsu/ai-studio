@@ -195,6 +195,11 @@ class LocalWorkerEditReviewIT {
             assertThat(runs(id)).doesNotContain("CLAUDE:ADOPTED:OK", "CODEX:ADOPTED:OK");
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM worker_run WHERE production_request_id = ? AND "
                     + "role = 'CODEX' AND state IN ('STARTING', 'EXITED')", Integer.class, id)).isZero();
+            // Direct Hub calls bypass the server handshake that retires the previous Worker instance.
+            hub.forgetInstance(java.util.UUID.randomUUID().toString());
+            assertThat(hub.busy(id)).isFalse();
+            assertThat(hub.open()).isZero();
+            assertThat(runs(id)).contains("CODEX:CANCELLED:-");
         }
     }
 

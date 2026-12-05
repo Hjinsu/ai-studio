@@ -340,10 +340,14 @@ public final class LocalWorkerMain {
         } catch (RuntimeException unreadable) {
             return false;
         }
-        if (request.has("guidance")) {
-            return request.path("guidanceVersion").asString("").startsWith("edit-director-guidance-")
-                    && LocalWorkerProtocol.sha256(request.path("guidance").asString("").getBytes(StandardCharsets.UTF_8))
-                            .equals(request.path("guidanceSha256").asString(""));
+        if (request.has("guidance") || request.has("guidanceVersion")) {
+            try {
+                return com.aistudio.production.content.GuidancePacks
+                        .editGuidance(request.path("guidanceVersion").asString(""))
+                        .matches(request.path("guidance").asString(""), request.path("guidanceSha256").asString(""));
+            } catch (com.aistudio.production.content.GuidancePacks.Invalid invalid) {
+                return false;
+            }
         }
         return !request.path("instructionsVersion").asString("").isBlank()
                 && LocalWorkerProtocol.sha256(request.path("instructions").asString("")

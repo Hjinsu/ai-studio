@@ -52,6 +52,7 @@
     }
   ],
   "extracted": {
+    "edit-director-guidance-1.md": "Original AI Studio edit brief retained for frozen requests",
     "edit-director-guidance-2.md": "edit-director-guidance-1 unchanged, plus workflow, mixing and final-check principles from the three skills"
   },
   "notExtracted": [
@@ -61,6 +62,7 @@
     "reframing, padding, generated assets and lip sync"
   ],
   "files": {
+    "edit-director-guidance-1.md": "d3607379209ef64bb874a018a048967e1d7bf10f4d70ff3a98937c67939a9a5a",
     "edit-director-guidance-2.md": "369635b03556a88d401444e3a264fda7f4a002d404b32f8d656825108131ae55",
     "NOTICE-video-editing": "1dfdc32f59e6cba4b37df0406c0b3bd354dc39a8658e3fef7914e207a6175513"
   }

@@ -27,6 +27,25 @@ public final class GuidancePacks {
     /** Final-edit guidance for the Claude edit director. */
     public static final String EDIT_DIRECTOR = "/edit/";
 
+    public static final String CURRENT_EDIT_VERSION = "edit-director-guidance-2";
+
+    public record EditGuidance(String version, String text) {
+        public boolean matches(String frozenText, String frozenHash) {
+            return text.equals(frozenText) && sha256(text).equals(frozenHash);
+        }
+    }
+
+    public static EditGuidance editGuidance(String version) {
+        if (!CURRENT_EDIT_VERSION.equals(version) && !"edit-director-guidance-1".equals(version)) {
+            throw new Invalid("Unsupported frozen edit guidance version");
+        }
+        try {
+            return new EditGuidance(version, load(EDIT_DIRECTOR).file(version + ".md"));
+        } catch (tools.jackson.core.JacksonException unreadable) {
+            throw new Invalid("Unreadable edit guidance manifest");
+        }
+    }
+
     /** A bundled pack that matched its manifest. @param sha256 digest of the version and every file hash */
     public record Pack(String id, String version, String sha256, Map<String, String> files, List<Source> sources) {
         public Pack {

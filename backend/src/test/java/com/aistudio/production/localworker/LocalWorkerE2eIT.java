@@ -22,7 +22,8 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -45,6 +46,7 @@ import com.aistudio.budget.BudgetPolicyService;
 import com.aistudio.channel.ChannelService;
 import com.aistudio.channel.ChannelSettings;
 import com.aistudio.production.contract.MediaProcessRunner;
+import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.contract.ProductionSpec;
 import com.aistudio.production.discovery.DiscoveryFixtures;
 import com.aistudio.production.execution.ProductionExecutor;
@@ -323,8 +325,11 @@ class LocalWorkerE2eIT {
     private final JdbcTemplate jdbc = new JdbcTemplate(DB.dataSource());
     private AdminPrincipal admin;
 
-    @Test
-    void theProductionStartCarriesAFakeRequestToAPlayableFileWithoutAnyManualWorkerStep() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void theProductionStartCarriesAFakeRequestToAPlayableFileWithoutAnyManualWorkerStep(boolean legacyEdit)
+            throws Exception {
+        long draftsBefore = draftCount();
         long id = request();
         assertThat(jdbc.queryForObject("SELECT CONCAT(mode, ':', state) FROM request_automation_grant WHERE "
                 + "production_request_id = ?", String.class, id)).isEqualTo("FAKE:ACTIVE");
@@ -342,9 +347,7 @@ class LocalWorkerE2eIT {
                 Integer.class, id)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation WHERE production_request_id = ?",
                 Integer.class, id)).isZero(); // nothing paid before the approved specification
-        try (var drafts = Files.list(exchange().resolve("draftScript"))) {
-            assertThat(drafts.filter(p -> p.getFileName().toString().endsWith(".json")).count()).isEqualTo(4);
-        }
+        assertThat(draftCount() - draftsBefore).isEqualTo(4);
         assertThat(hub.open()).isZero();
 
         assumeTrue(FFMPEG != null, "real FFmpeg media environment not configured");
@@ -353,6 +356,8 @@ class LocalWorkerE2eIT {
         String instance = jdbc.queryForObject("SELECT DISTINCT worker_instance FROM worker_run WHERE "
                 + "production_request_id = ?", String.class, id);
         String editToken;
+        Map<String, Object> frozen;
+        List<Map<String, Object>> ledger;
         synchronized (hub) {
             while (!"RETRY_WAIT".equals(stepStatus(id, "RENDER")) && "RUNNING".equals(requestStatus(id))
                     && Instant.now().isBefore(end)) {
@@ -361,6 +366,13 @@ class LocalWorkerE2eIT {
                 }
             }
             assertThat(stepStatus(id, "RENDER")).as(describe(id)).isEqualTo("RETRY_WAIT");
+            assertThat(json.readTree(frozenEdit(id).get("input_json").toString()).path("guidanceVersion").asString())
+                    .isEqualTo("edit-director-guidance-2");
+            if (legacyEdit) {
+                storeLegacyEditFixture(id);
+            }
+            frozen = frozenEdit(id);
+            ledger = effectLedger(id);
             // Simulate a backend that stopped after issuing the edit and left an expired media lease.
             jdbc.update("UPDATE production_request SET lease_owner = 'stale-render', "
                     + "lease_until = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id = ?", id);
@@ -377,6 +389,9 @@ class LocalWorkerE2eIT {
             }
         }
         assertThat(requestStatus(id)).as(describe(id)).isEqualTo("SUCCEEDED");
+        assertThat(stepStatus(id, "QC")).isEqualTo("SUCCEEDED");
+        assertThat(frozenEdit(id)).isEqualTo(frozen);
+        assertThat(effectLedger(id)).isEqualTo(ledger);
         JsonNode media = body(PATH + "/" + id + "/media");
         JsonNode mp4 = null;
         for (JsonNode asset : media.path("assets")) {
@@ -409,6 +424,42 @@ class LocalWorkerE2eIT {
                 + "production_request_id = ?", String.class, id)), Duration.ofSeconds(20), () -> describe(id));
     }
 
+    private long draftCount() throws IOException {
+        Path drafts = exchange().resolve("draftScript");
+        if (!Files.isDirectory(drafts)) {
+            return 0;
+        }
+        try (var files = Files.list(drafts)) {
+            return files.filter(p -> p.getFileName().toString().endsWith(".json")).count();
+        }
+    }
+
+    private Map<String, Object> frozenEdit(long id) {
+        return jdbc.queryForMap("SELECT id, edit_revision, input_json, input_sha256 FROM production_edit_task "
+                + "WHERE production_request_id = ?", id);
+    }
+
+    private List<Map<String, Object>> effectLedger(long id) {
+        return jdbc.queryForList("SELECT o.id, o.status, r.recognized_cost_krw, r.reserved_remaining_krw "
+                + "FROM provider_operation o JOIN budget_reservation r ON r.id = o.reservation_id "
+                + "WHERE o.production_request_id = ? ORDER BY o.id", id);
+    }
+
+    /** Materialize the row an older backend would have issued, before the new Worker resumes it. */
+    private void storeLegacyEditFixture(long id) throws IOException {
+        byte[] source;
+        try (var resource = getClass().getResourceAsStream("/edit/edit-director-guidance-1.md")) {
+            source = java.util.Objects.requireNonNull(resource).readAllBytes();
+        }
+        var input = (tools.jackson.databind.node.ObjectNode) json.readTree(frozenEdit(id).get("input_json").toString());
+        input.put("guidanceVersion", "edit-director-guidance-1");
+        input.put("guidance", new String(source, StandardCharsets.UTF_8));
+        input.put("guidanceSha256", sha256(source));
+        var frozen = PlanningJson.encode(input);
+        assertThat(jdbc.update("UPDATE production_edit_task SET input_json = ?, input_sha256 = ? "
+                + "WHERE production_request_id = ? AND state = 'ISSUED'", frozen.json(), frozen.hash(), id)).isEqualTo(1);
+    }
+
     /**
      * The applied edit plan is what the MP4 holds: the measured actions got their material's sound at the measured
      * hit, shots without an action got none, and the picture of a shot starts where the plan's used part starts.
@@ -421,7 +472,9 @@ class LocalWorkerE2eIT {
                 .containsExactlyInAnyOrder("CLAUDE:ADOPTED:OK", "CODEX:ADOPTED:OK");
         // Codex reviewed exactly the plan bytes the server applied (IMPL8); it did not write a plan of its own
         try (var reviews = Files.list(exchange().resolve("editReview"))) {
-            Path review = reviews.filter(p -> p.getFileName().toString().endsWith(".json")).findFirst().orElseThrow();
+            String task = frozenEdit(id).get("id").toString();
+            Path review = reviews.filter(p -> p.getFileName().toString().startsWith(task + "-"))
+                    .findFirst().orElseThrow();
             JsonNode envelope = json.readTree(Files.readString(review));
             assertThat(envelope.path("schema").asString()).isEqualTo("edit-review-1");
             assertThat(envelope.path("review").path("verdict").asString()).isEqualTo("PASS");
@@ -433,6 +486,11 @@ class LocalWorkerE2eIT {
         JsonNode edit = json.readTree(jdbc.queryForObject("SELECT a.lineage_json FROM production_media_asset a JOIN "
                 + "production_media_item i ON i.id = a.item_id WHERE i.production_request_id = ? AND a.role = 'MP4' "
                 + "AND a.state = 'FINAL'", String.class, id)).path("edit");
+        var frozen = frozenEdit(id);
+        var input = json.readTree(frozen.get("input_json").toString());
+        assertThat(edit.path("inputSha256").asString()).isEqualTo(frozen.get("input_sha256"));
+        assertThat(edit.path("guidance").asString()).isEqualTo(input.path("guidanceVersion").asString()
+                + ":" + input.path("guidanceSha256").asString());
         assertThat(edit.path("planSha256").asString()).isEqualTo(jdbc.queryForObject("SELECT plan_sha256 FROM "
                 + "production_edit_task WHERE production_request_id = ?", String.class, id));
         List<String> refined = new ArrayList<>();
@@ -459,8 +517,6 @@ class LocalWorkerE2eIT {
             assertThat(at).as(sound.id() + " at its hit").isGreaterThan(20 * Math.max(before, 1e-3));
         }
         // shots without a measured action carry no Foley: no metal or paper tone anywhere outside the two hits
-        JsonNode input = json.readTree(jdbc.queryForObject("SELECT input_json FROM production_edit_task WHERE "
-                + "production_request_id = ?", String.class, id));
         Map<String, JsonNode> uses = new LinkedHashMap<>();
         edit.path("shots").forEach(shot -> uses.put(shot.path("shotId").asString(), shot));
         double loudest = Math.min(tone(audio, hitOf(placements.get("metal-clank")), 2_400, 5000),

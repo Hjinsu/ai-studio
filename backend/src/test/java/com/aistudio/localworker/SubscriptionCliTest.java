@@ -87,15 +87,20 @@ class SubscriptionCliTest {
 
     @Test
     void theWorkerGivesNoCliARequestWhoseGuidanceOrInstructionsDifferFromTheirHash() {
-        String guidance = "edit guidance text";
+        String guidance = com.aistudio.production.content.GuidancePacks
+                .editGuidance("edit-director-guidance-2").text();
         String sha = LocalWorkerProtocol.sha256(guidance.getBytes(StandardCharsets.UTF_8));
         var codec = JsonMapper.builder().build();
         assertThat(LocalWorkerMain.guidanceIntact(codec.writeValueAsString(Map.of("guidanceVersion",
                 "edit-director-guidance-2", "guidanceSha256", sha, "guidance", guidance)))).isTrue();
         assertThat(LocalWorkerMain.guidanceIntact(codec.writeValueAsString(Map.of("guidanceVersion",
                 "edit-director-guidance-2", "guidanceSha256", sha, "guidance", guidance + " changed")))).isFalse();
+        String changed = guidance + " changed";
         assertThat(LocalWorkerMain.guidanceIntact(codec.writeValueAsString(Map.of("guidanceVersion",
-                "other-pack", "guidanceSha256", sha, "guidance", guidance)))).isFalse();
+                "edit-director-guidance-2", "guidanceSha256",
+                LocalWorkerProtocol.sha256(changed.getBytes(StandardCharsets.UTF_8)), "guidance", changed)))).isFalse();
+        assertThat(LocalWorkerMain.guidanceIntact(codec.writeValueAsString(Map.of("guidanceVersion",
+                "edit-director-guidance-999", "guidanceSha256", sha, "guidance", guidance)))).isFalse();
         assertThat(LocalWorkerMain.guidanceIntact(codec.writeValueAsString(Map.of("instructionsVersion",
                 "worker-instructions-11+yt-agent-guidance-1+a2feb21", "instructionsSha256", sha,
                 "instructions", guidance)))).isTrue();
