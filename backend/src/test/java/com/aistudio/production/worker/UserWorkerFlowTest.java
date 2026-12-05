@@ -106,7 +106,8 @@ class UserWorkerFlowTest {
                 .thenAnswer(inv -> new WorkerExchange.Request(new WorkerExchange.Identity(1, 33, 9, 90,
                         ProductionStage.SCRIPT, 1, 4, CanonicalJson.sha256Hex(inv.getArgument(2)), "b".repeat(64)),
                         inv.getArgument(2)));
-        when(adoption.adopt(eq(OWNER), eq(fixed), any(), any())).thenReturn(true);
+        when(adoption.adopt(eq(OWNER), eq(fixed), any(), any(), any(Runnable.class), any(Runnable.class)))
+                .thenReturn(true);
         AtomicInteger polls = new AtomicInteger();
         var flow = flow(Optional.of(session(ProductionStage.SCRIPT)), owner -> false, d -> {
             // the user runs Claude, then Codex, while the command waits
@@ -128,6 +129,7 @@ class UserWorkerFlowTest {
         assertThat(request.path("instructions").asString()).contains("사건 중심", "자동 재실행");
         assertThat(request.path("input").asString()).isEqualTo(fixed);
         assertThat(polls).hasValue(2);
+        verify(adoption).adopt(eq(OWNER), eq(fixed), any(), any(), any(Runnable.class), any(Runnable.class));
         assertThat(closed).hasValue(1);
         assertThat(scriptInput).isNotNull();
         assertThat(id.stage()).isEqualTo(ProductionStage.SCRIPT);
