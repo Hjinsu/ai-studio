@@ -46,7 +46,7 @@ const RUN_STATE: Record<string, string> = {
 }
 
 const TASK: Record<string, string> = {
-  DISCOVER: '소재 발굴', RESEARCH: '조사', SCRIPT: '대본', SCENES: '장면 구성', EDIT: '최종 편집',
+  DISCOVER: '소재 발굴', RESEARCH: '조사', SCRIPT: '대본', SCENES: '장면 구성', EDIT: '최종 편집', VISION: '시각 검수',
 }
 
 /** 로컬 Worker의 자동 진행 상태와, 보류된 자동 진행의 재개(V2-05C). */

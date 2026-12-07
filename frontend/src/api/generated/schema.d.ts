@@ -1171,7 +1171,7 @@ export interface components {
             busy: boolean;
             tasks: {
                 /** @enum {string} */
-                task: "DISCOVER" | "RESEARCH" | "SCRIPT" | "SCENES" | "EDIT";
+                task: "DISCOVER" | "RESEARCH" | "SCRIPT" | "SCENES" | "EDIT" | "VISION";
                 failureNo: number;
                 failureLimit: number;
                 approvedRetries: number;
@@ -1179,7 +1179,7 @@ export interface components {
             }[];
             runs: {
                 /** @enum {string} */
-                kind: "STAGE" | "EDIT";
+                kind: "STAGE" | "EDIT" | "VISION";
                 /** Format: int64 */
                 jobId: number;
                 attempt: number;

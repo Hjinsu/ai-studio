@@ -17,6 +17,36 @@ class SubscriptionCliTest {
     @TempDir Path root;
 
     @Test
+    void visionAttachesOnlyHashBoundImagesThroughThePinnedCodexChild() throws Exception {
+        var json = JsonMapper.builder().build();
+        var image = root.resolve("image-00.png");
+        Files.write(image, new byte[] {1, 2, 3, 4, 5, 6, 7, 8});
+        String sha = LocalWorkerProtocol.sha256(Files.readAllBytes(image));
+        var input = new com.aistudio.production.localworker.VisionTasks.Input(
+                "media-vision-review-1", "approved-model", "IMAGE", "VIDEO", sha, java.util.List.of("APPEARANCE"),
+                java.util.List.of("AUDIO", "CONTINUOUS_MOTION"), Map.of(),
+                java.util.List.of(new com.aistudio.production.localworker.VisionTasks.Attachment("image-00.png", sha, 500)));
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var cli = new SubscriptionCli(json, pin("claude.exe"), pin("codex.exe"), pin("node.exe"),
+                (arguments, prompt, cancelled) -> {
+                    calls.incrementAndGet();
+                    assertThat(arguments).containsSubsequence("--model", "approved-model", "--image", image.toString(), "-");
+                    assertThat(new String(prompt, StandardCharsets.UTF_8)).contains("CONTINUOUS_MOTION", sha, "APPEARANCE")
+                            .doesNotContain(root.toString());
+                    return new CliRunner.Result(CliRunner.Exit.OK,
+                            "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"{}\"}}\n"
+                                    + "{\"type\":\"turn.completed\"}", 5);
+                });
+        var job = Map.of("kind", "VISION", "request", json.writeValueAsString(input),
+                "inputSha256", sha, "imageDirectory", root);
+        assertThat(cli.run("CLAUDE", job, () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
+        assertThat(cli.run("CODEX", job, () -> false).exit()).isEqualTo(CliRunner.Exit.OK);
+        Files.writeString(image, "tampered");
+        assertThat(cli.run("CODEX", job, () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
+        assertThat(calls.get()).isEqualTo(1);
+    }
+
+    @Test
     void routesAuthorAndReviewerThroughPinnedCommands() throws Exception {
         var claude = pin("claude.exe");
         var codex = pin("codex.exe");

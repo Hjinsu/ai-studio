@@ -46,6 +46,7 @@ final class RealAttemptSuppliers implements AttemptMediaWork.Providers {
     private final AttemptMedia media;
     private final StageSupport support;
     private final boolean dispatchEnabled;
+    private OperationalVision vision;
 
     RealAttemptSuppliers(MediaSuppliers suppliers, ExchangeRateService rates, EffectAttemptService attempts,
             AttemptMedia media, StageSupport support, boolean dispatchEnabled) {
@@ -55,6 +56,15 @@ final class RealAttemptSuppliers implements AttemptMediaWork.Providers {
         this.media = media;
         this.support = support;
         this.dispatchEnabled = dispatchEnabled;
+    }
+
+    RealAttemptSuppliers withVision(OperationalVision approvedVision) {
+        vision = approvedVision;
+        return this;
+    }
+
+    OperationalVision vision() {
+        return vision;
     }
 
     record Prepared(PlanningJson.Encoded input, ProductionMediaSupplier adapter, Quote quote, ApprovedSku sku) {
@@ -80,8 +90,12 @@ final class RealAttemptSuppliers implements AttemptMediaWork.Providers {
         if (profile(context).supplierMode() != RealMediaProfile.SupplierMode.REAL) {
             throw MediaFailure.blocked("MEDIA_SUPPLIER_MODE_MISMATCH", "Only a REAL request uses this supplier path");
         }
-        // U5 and D3 have no approved production implementation. A completed receipt can still recover before this gate.
-        throw MediaFailure.blocked(VISION_UNAPPROVED, "An approved operational Vision path is required before spending");
+        if (vision == null || !vision.ready(context)) {
+            throw MediaFailure.blocked(VISION_UNAPPROVED, "An approved operational Vision path is required before spending");
+        }
+        if (!dispatchEnabled || suppliers.mode() != RealMediaProfile.SupplierMode.REAL) {
+            throw MediaFailure.blocked("MEDIA_REAL_DISPATCH_DISABLED", "Real media dispatch is disabled");
+        }
     }
 
     Prepared prepareNarration(Context context, Script script) {
@@ -200,7 +214,7 @@ final class RealAttemptSuppliers implements AttemptMediaWork.Providers {
                 context.cancelled());
         var sku = sku(profile(context), "fal", VIDEO, Output.IMAGE_TO_VIDEO);
         var source = result.payloads().getFirst();
-        var bundle = new ArrayList<>(AttemptBundles.clip(tools, new RealComposer(tools, support.json()),
+        var bundle = new ArrayList<>(AttemptBundles.copyClip(tools,
                 bytes(source, Role.SOURCE_VIDEO), Map.of("providerRequestId", external,
                         "startFrameSha256", input.startFrameSha256(), "seconds", input.durationSeconds(),
                         "supplierInputSha256", PlanningJson.encode(input).hash()), rights(sku)));
@@ -232,7 +246,7 @@ final class RealAttemptSuppliers implements AttemptMediaWork.Providers {
                 rights.verifiedBy(), rights.verifiedAt().toString(), true, true, false, rights.conditions());
     }
 
-    @Override public String reviewer() { return "operational-vision-unapproved"; }
+    @Override public String reviewer() { return "codex-visual-evidence-1"; }
     @Override public Observation narrate(AttemptMediaWork.Job job, Script script, String hash) {
         throw new IllegalStateException("A narration needs its quoted supplier binding");
     }

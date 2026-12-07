@@ -2005,7 +2005,7 @@ components:
             type: object
             required: [task, failureNo, failureLimit, approvedRetries, exhausted]
             properties:
-              task: { type: string, enum: [DISCOVER, RESEARCH, SCRIPT, SCENES, EDIT] }
+              task: { type: string, enum: [DISCOVER, RESEARCH, SCRIPT, SCENES, EDIT, VISION] }
               failureNo: { type: integer }
               failureLimit: { type: integer }
               approvedRetries: { type: integer }
@@ -2016,7 +2016,7 @@ components:
             type: object
             required: [kind, jobId, attempt, role, state]
             properties:
-              kind: { type: string, enum: [STAGE, EDIT] }
+              kind: { type: string, enum: [STAGE, EDIT, VISION] }
               jobId: { type: integer, format: int64 }
               attempt: { type: integer }
               role: { type: string, enum: [CLAUDE, CODEX] }

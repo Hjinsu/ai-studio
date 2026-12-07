@@ -43,7 +43,7 @@ class ContentStrategyPromptTest {
     @Test
     void ifnovaStagesGetCommonRulesMasterAndOnlyTheirOwnStrategies() throws Exception {
         var pack = ContentStrategies.require(ContentStrategies.IFNOVA);
-        String master = resource("/content-intelligence/ifnova/master-prompt.md");
+        String master = resource("/content-intelligence/ifnova-v2/master-prompt.md");
         String rules = resource("/content-intelligence/common/shorts-rules.md");
         Map<ProductionStage, List<String>> own = Map.of(
                 ProductionStage.DISCOVER, List.of("discovery-strategy", "selection-strategy"),
@@ -56,11 +56,11 @@ class ContentStrategyPromptTest {
         for (ProductionStage stage : WORKER) {
             var instruction = WorkerInstructions.forProfile(stage, ifnova);
             String text = instruction.text();
-            assertThat(instruction.version()).isEqualTo("worker-instructions-10+ifnova-strategy-1");
+            assertThat(instruction.version()).isEqualTo("worker-instructions-10+ifnova-strategy-2");
             assertThat(count(text, master)).as(stage + " master once").isEqualTo(1);
             assertThat(count(text, rules)).as(stage + " rules once").isEqualTo(1);
             for (String name : all) {
-                String strategy = resource("/content-intelligence/ifnova/" + name + ".md");
+                String strategy = pack.files().get("ifnova/" + name + ".md");
                 assertThat(count(text, strategy)).as(stage + " " + name).isEqualTo(own.get(stage).contains(name) ? 1 : 0);
             }
             assertThat(count(text, pack.review())).as(stage + " review strategy").isEqualTo(1);

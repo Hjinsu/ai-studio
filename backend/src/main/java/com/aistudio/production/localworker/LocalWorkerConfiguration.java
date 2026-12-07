@@ -40,7 +40,7 @@ class LocalWorkerConfiguration {
 
     @Bean
     LocalWorkerHub localWorkerHub(LocalWorkerMapper mapper, ProductionExecutor executor, WorkerPorts.Files files,
-            ManualWorkerExchange exchanges, WorkerStageAdoption adoption, DiscoveryExecutionPort discovery,
+            ManualWorkerExchange exchanges, WorkerStageAdoption adoption, DiscoveryExecutionPort discovery, VisionTasks vision,
             PlanningExecutionPort planning, JsonMapper json, com.aistudio.production.edit.EditTasks edits,
             com.aistudio.shared.db.LockRetryingTransactions transactions, com.aistudio.shared.db.BudgetControlLock control,
             @Value("${ai-studio.production.worker.exchange-root}") String exchangeRoot,
@@ -49,7 +49,8 @@ class LocalWorkerConfiguration {
         var flow = new UserWorkerFlow(executor, files, exchanges, adoption, executor::selectWorker, discovery, planning,
                 json, Instant::now, duration -> Thread.sleep(duration.toMillis()));
         return new LocalWorkerHub(mapper, executor, files, flow, executor::selectWorker, edits,
-                Path.of(exchangeRoot).toAbsolutePath().normalize(), json, quiet, Clock.systemUTC(), transactions, control, mode, approvals);
+                Path.of(exchangeRoot).toAbsolutePath().normalize(), json, quiet, Clock.systemUTC(), transactions, control, mode, approvals)
+                .withVision(vision);
     }
 
     @Bean

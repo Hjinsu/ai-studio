@@ -586,7 +586,7 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
             } else if (outcome.state() == AttemptStageWork.State.DONE) {
                 mapper.succeedStep(locked.id(), step.id(), "attempts:" + step.id());
             } else if (mapper.holdMedia(locked.id(), step.id(), outcome.code()) == 1) {
-                if (holds != null) {
+                if (holds != null && !com.aistudio.production.localworker.VisionTasks.PENDING.equals(outcome.code())) {
                     holds.record(locked.id(), step.id(), outcome.code(),
                             outcome.subject() == null ? "step:" + step.id() : outcome.subject());
                 }

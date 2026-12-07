@@ -23,9 +23,9 @@ class RealAttemptConfiguration {
     @Bean
     AttemptStageWork realAttemptStageWork(EffectAttemptService attempts, ScriptApprovalService scripts, AttemptPlans plans,
             StageSupport support, ProductionHolds holds, AttemptMedia media, NanoBananaSceneImages nano,
-            MediaSuppliers suppliers, ExchangeRateService rates,
+            MediaSuppliers suppliers, ExchangeRateService rates, OperationalVision vision,
             @Value("${ai-studio.production.media.real-dispatch-enabled:false}") boolean dispatchEnabled) {
-        var provider = new RealAttemptSuppliers(suppliers, rates, attempts, media, support, dispatchEnabled);
+        var provider = new RealAttemptSuppliers(suppliers, rates, attempts, media, support, dispatchEnabled).withVision(vision);
         var unusedFixturePrices = new AttemptMediaWork.Prices(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
                 BigDecimal.ZERO);
         return new AttemptMediaWork(attempts, scripts, plans, provider, unusedFixturePrices, holds, media, nano);

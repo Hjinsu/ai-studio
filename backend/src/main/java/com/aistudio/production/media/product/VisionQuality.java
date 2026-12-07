@@ -21,13 +21,22 @@ final class VisionQuality {
             List<Reference> references, String predecessorSha256, String contextSha256) {}
 
     record Evidence(String schema, String model, Input input, Review verdict, String reason,
-            List<String> semanticChecksPending) {
+            List<String> semanticChecksPending,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            com.aistudio.production.localworker.VisionTasks.Review operational) {
+        Evidence(String schema, String model, Input input, Review verdict, String reason,
+                List<String> semanticChecksPending) {
+            this(schema, model, input, verdict, reason, semanticChecksPending, null);
+        }
+
         String sha256() {
             return PlanningJson.encode(this).hash();
         }
     }
 
-    record Adopted(long mediaOperationId, long reviewOperationId, long policyGeneration, Evidence evidence) {}
+    record Adopted(long mediaOperationId,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            Long reviewOperationId, long policyGeneration, Evidence evidence) {}
 
     private VisionQuality() {}
 

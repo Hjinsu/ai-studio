@@ -68,7 +68,7 @@ public final class NanoBananaSceneImages {
                 approved.stream().map(ref -> ref.characterId() + "@" + ref.version() + "/" + ref.view()).toList()));
     }
 
-    private static String prompt(Shot shot) {
+    static String prompt(Shot shot) {
         return shot.imagePrompt() + "\nGenerate a new vertical scene with the specified background, pose, "
                 + "action, camera and lighting. Preserve the character's appearance and features from the references. "
                 + "Do not add a mouth, nose, lettering, logo or watermark absent from the character references."

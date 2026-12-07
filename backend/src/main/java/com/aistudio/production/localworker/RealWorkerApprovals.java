@@ -45,6 +45,7 @@ public class RealWorkerApprovals {
     private final AuditService audit;
     private final JsonMapper json;
     private final BooleanSupplier environmentReady;
+    private String visionModel = "";
 
     @Autowired
     RealWorkerApprovals(JdbcTemplate jdbc, BudgetControlLock control, LockRetryingTransactions transactions,
@@ -52,6 +53,10 @@ public class RealWorkerApprovals {
             OperatingWorkerApproval operating, Environment config) {
         this(jdbc, control, transactions, mapper, profiles, audit, json, () ->
                 RealCliGate.evaluate(RealCliFacts.read(jdbc, config, operating.confirmedLocked())).allowed());
+        if (config.getProperty("ai-studio.local-worker.enabled", Boolean.class, false)
+                && "REAL".equals(config.getProperty("ai-studio.local-worker.mode"))) {
+            withVisionModel(config.getProperty("ai-studio.local-worker.vision-model", ""));
+        }
     }
 
     RealWorkerApprovals(JdbcTemplate jdbc, BudgetControlLock control, LockRetryingTransactions transactions,
@@ -65,6 +70,11 @@ public class RealWorkerApprovals {
         this.audit = audit;
         this.json = json;
         this.environmentReady = environmentReady;
+    }
+
+    RealWorkerApprovals withVisionModel(String approvedModel) {
+        this.visionModel = approvedModel;
+        return this;
     }
 
     public Feature feature() {
@@ -235,8 +245,13 @@ public class RealWorkerApprovals {
         if (registration.size() != 1) {
             return "";
         }
-        return CanonicalJson.sha256(Map.of("ready", evidence, "registration", registration.getFirst(),
+        var claims = new java.util.LinkedHashMap<String, Object>(Map.of("ready", evidence, "registration", registration.getFirst(),
                 "policyVersion", 1, "tasks", TASKS.stream().sorted().toList(), "roles", List.of("CLAUDE", "CODEX")));
+        if (!visionModel.isBlank()) {
+            claims.put("visionModel", visionModel);
+            claims.put("visionScope", "L2-CODEX");
+        }
+        return CanonicalJson.sha256(claims);
     }
 
     Scope scope(long requestId) {
@@ -263,7 +278,9 @@ public class RealWorkerApprovals {
                 || (scope.level() == Level.L1 && (!task.equals(scope.task())
                     || (scope.singleJob() != null && !(scope.singleJob().equals(job)
                         && scope.attempt().equals(attempt) && scope.epoch().equals(epoch)))))
-                || (scope.level() == Level.L2 && !TASKS.contains(task) && !"SELECT".equals(task))) {
+                || (VisionTasks.KIND.equals(task) && (scope.level() != Level.L2 || visionModel.isBlank()))
+                || (scope.level() == Level.L2 && !TASKS.contains(task) && !"SELECT".equals(task)
+                        && !VisionTasks.KIND.equals(task))) {
             return false;
         }
         var profile = profiles.find(requestId);

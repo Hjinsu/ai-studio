@@ -66,13 +66,16 @@ public class AttemptRender {
     private final String audioRoot;
     private final com.aistudio.production.edit.EditTasks edits;
     private final com.aistudio.production.execution.ProductionHolds holds;
+    private final OperationalVision vision;
 
     AttemptRender(StageSupport support, AttemptMedia media, LocalMediaAssets assets, MediaWorkMapper items,
             PlanningResultMapper planning, MediaCueReviews cueReviews, MediaMotionReviews motionReviews, JsonMapper json,
             @Value("${ai-studio.production.media.audio-library-root:}") String audioRoot,
-            com.aistudio.production.edit.EditTasks edits, com.aistudio.production.execution.ProductionHolds holds) {
+            com.aistudio.production.edit.EditTasks edits, com.aistudio.production.execution.ProductionHolds holds,
+            OperationalVision vision) {
         this.edits = edits;
         this.holds = holds;
+        this.vision = vision;
         this.support = support;
         this.media = media;
         this.assets = assets;
@@ -443,6 +446,42 @@ public class AttemptRender {
             manifest.put("finalVision", vision);
             report = Map.of("pass", qc.pass(), "failures", qc.failures(), "measurements", qc.measurements(),
                     "vision", vision);
+        } else if (profile.supplierMode() == RealMediaProfile.SupplierMode.REAL) {
+            if (!vision.ready(context)) {
+                return new Result(Outcome.HOLD, RealAttemptSuppliers.VISION_UNAPPROVED);
+            }
+            long id = context.owner().requestId();
+            var script = planning.accepted(id, ProductionStage.SCRIPT);
+            var scenes = planning.accepted(id, ProductionStage.SCENES);
+            if (script == null || scenes == null || !plan.scriptSha256().equals(script.bodyHash())
+                    || !PlanningJson.matches(script.bodyJson(), script.bodyHash())
+                    || !PlanningJson.matches(scenes.bodyJson(), scenes.bodyHash())) {
+                return blocked("MEDIA_PLANNING_MISMATCH");
+            }
+            var edit = edits.current(id);
+            if (edit == null || !"APPLIED".equals(edit.state()) || !PlanningJson.matches(edit.planJson(), edit.planSha256())) {
+                return blocked("MEDIA_RENDER_INPUT_CHANGED");
+            }
+            var reviewed = vision.finalVideo(context, tools, video.identity().sha256(), plan.frames(),
+                    Map.of("approvedScript", script.bodyJson(), "approvedScenes", scenes.bodyJson(), "timeline", plan.segmentsMs(),
+                            "renderPlanSha256", base.get("planSha256"), "narrationSha256", plan.pcmSha256(),
+                            "acceptedEditPlan", edit.planJson(), "editPlanSha256", edit.planSha256(),
+                            "previousQuality", plan.quality() == null ? List.of() : plan.quality(),
+                            "technicalQc", support.encodeText(qc)));
+            if (reviewed == null) {
+                return new Result(Outcome.HOLD, com.aistudio.production.localworker.VisionTasks.PENDING);
+            }
+            String subject = "vision:" + reviewed.result().inputSha256();
+            if ("REJECT".equals(reviewed.result().verdict())) {
+                return new Result(Outcome.HOLD, "MEDIA_FINAL_VISION_REJECTED", subject);
+            }
+            if ("UNCERTAIN".equals(reviewed.result().verdict())
+                    && holds.approval(id, "MEDIA_REVIEW_UNCERTAIN", subject) == null) {
+                return new Result(Outcome.HOLD, "MEDIA_REVIEW_UNCERTAIN", subject);
+            }
+            manifest.put("finalVision", reviewed);
+            report = Map.of("pass", qc.pass(), "failures", qc.failures(), "measurements", qc.measurements(),
+                    "vision", reviewed);
         }
         assets.publish(context, List.of(payload(Role.QC_REPORT, support.encode(report), base),
                 payload(Role.MANIFEST, support.encode(manifest), base)));

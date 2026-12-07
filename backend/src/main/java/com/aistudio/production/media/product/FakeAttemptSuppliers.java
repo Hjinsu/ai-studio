@@ -98,7 +98,7 @@ final class FakeAttemptSuppliers implements AttemptMediaWork.Providers {
                             + ":eval=frame,format=yuv420p[out]", "-map", "[out]", "-frames:v", Integer.toString(seconds * 30),
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", "30", "clip.mp4"));
             byte[] clip = tools.read("clip.mp4", 16L * 1024 * 1024);
-            return AttemptBundles.clip(tools, new RealComposer(tools, json), clip, Map.of("shot", shot.id(), "seconds",
+            return AttemptBundles.copyClip(tools, clip, Map.of("shot", shot.id(), "seconds",
                     seconds, "references", references), rights());
         });
     }
