@@ -60,6 +60,16 @@ ova.0`이다. `references.json`은 사용자 확인 전이라 설치하지 않�
   - `sound-features-1.json`: 어디에도 없다. 승인 생성 도구도 없다(사람 청취 설계). 없으면 Foley 없이 렌더하므로 차단 사유가 아니다.
   - Drive for Desktop은 회사 PC에 설치돼 있지 않다.
   - 관리자 생성은 콘솔 숨은 입력(`System.console()`)이 필요해 사용자가 실행해야 한다. 채널·예산·환율은 관리자 로그인 뒤 화면에서 등록한다. 채널 설정의 "콘텐츠 전략 = IFNOVA"와 "자체 자막 꺼짐"이 전략 2와 v2-media-3 조건이다.
+- **후속 2(같은 날): 키·캐릭터·보호 실행기.**
+  - 키 파일 3개를 확인했다. 무료 조회만으로 점검했고 생성·과금 호출은 없다.
+    - Gemini 200. `gemini-3.8-flash-tts` 조회 가능.
+    - FAL_BILLING_KEY 200.
+    - **FAL_KEY 401**: `:` 이후 secret이 없는 형식이다. 사용자 재입력이 필요하다.
+  - NOVA 1.0 manifest를 `AI-Studio-UI-Test\characterseferences.json`으로 설치했다. 해시는 원본과 일치한다.
+  - scratch가 C:에 있어 보호 FFmpeg 실행기가 "Media execution preparation failed"로 거부했다(전용 32 GiB 이하 볼륨 필요). 기존 전용 볼륨 `S:\sealtest-v205c`(AISCRATCH 16 GB)로 옮긴 뒤 경고가 사라졌다.
+  - CLI 상태: Claude는 Pro 구독 로그인(만료 2026-12-19~22), Codex는 ChatGPT 로그인이다. API 키 계열 환경변수는 없다.
+  - `codex debug models` 12개 모델이 모두 이미지 입력을 지원한다. 후보는 `gpt-6.2-sol`이며 설정에는 주석으로만 남겼다.
+  - SKU 조건 초안은 `AI-Studio-RealTest\sku-evidence-draft.md`에 정리했다. Nano Banana 청구 대조 근거가 없고, 권리(B4)는 세 SKU 모두 미결이다.
 
 
 ### V2-05C-IMPL11 · 운영 Vision, 단일 손실 인코딩, IFNOVA 전략 2 (2026-12-07 KST, Codex)
