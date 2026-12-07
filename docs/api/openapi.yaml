@@ -1406,6 +1406,35 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/production-requests/{id}/media/drive-delivery:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    post:
+      operationId: approveProductionDriveDelivery
+      summary: Approve and copy the exact QC-passed final video to Drive
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revisionId, assetId, sha256]
+              properties:
+                revisionId: { $ref: '#/components/schemas/Id' }
+                assetId: { $ref: '#/components/schemas/Id' }
+                sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+                confirmCloud: { type: boolean, default: false, description: Record the operator's confirmation in Drive web. }
+      responses:
+        '200':
+          description: Local delivery result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductionDriveDelivery' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/production-requests/{id}/media/{assetId}:
     parameters:
       - $ref: '#/components/parameters/ProductionRequestId'
@@ -1912,10 +1941,20 @@ components:
           schema: { $ref: '#/components/schemas/BudgetPolicy' }
 
   schemas:
+    ProductionDriveDelivery:
+      type: object
+      required: [state, revisionId, assetId, cloudSync, error]
+      properties:
+        state: { type: string, enum: [DISABLED, NOT_ELIGIBLE, AWAITING_APPROVAL, PENDING, COPIED, SYNC_CONFIRMED, FAILED] }
+        revisionId: { type: ['string', 'null'] }
+        assetId: { type: ['string', 'null'] }
+        cloudSync: { type: ['string', 'null'], enum: [UNVERIFIED, USER_CONFIRMED, null] }
+        error: { type: ['string', 'null'], enum: [SOURCE_INVALID, DRIVE_COPY_FAILED, null] }
     ProductionMedia:
       type: object
       required: [mode, qc, assets]
       properties:
+        driveDelivery: { $ref: '#/components/schemas/ProductionDriveDelivery' }
         mode: { type: string, enum: [FAKE, V2_MEDIA_2] }
         qc:
           type: object

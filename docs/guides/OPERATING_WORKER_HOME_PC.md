@@ -26,7 +26,17 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Sou
 4. `claude.cmd --version`, `codex.cmd --version` 및 실행 파일의 승인된 경로·해시를 확인한다. 실행 Windows 계정에서 `claude.cmd auth status`, `codex.cmd login status`로 구독 로그인 방식과 상태를 확인한다. 로그인 상태만으로 구독 자동화 허용, 사용량 한도 또는 추가 과금 차단을 승인하지 않는다. 시험 계정의 실제 키와 토큰은 이 문서나 Git에 넣지 않는다.
 5. NOVA 1.1 승인 원본 6개와 `references.json`을 별도 캐릭터 루트에 등록하고 파일별 SHA와 버전을 확인한다. CC0 라이브러리 `ifnova-audio-2026-12-ops-r2` 155개는 별도 음원 루트에 등록하고 사용 파일의 권리·해시·청취 및 실제 Foley 후보에 필요한 `sound-features-1.json`을 확인한다. [캐릭터 등록](CHARACTER_LIBRARY_GUIDE.md) · [음원 등록](AUDIO_LIBRARY_GUIDE.md)
 6. Gemini TTS와 fal의 Nano Banana·Wan에는 백엔드 프로세스 전용 `GEMINI_API_KEY`, `FAL_KEY`를 사용한다. 기본 이름은 `ai-studio.production.media.providers.{gemini-key-env,fal-key-env}`에서 지정할 수 있다. fal Billing Events 조회용 `FAL_BILLING_KEY`의 권한은 별도로 확인한다. `ai-studio.production.media.providers.skus`에 승인된 endpoint, 모델, 단가·통화·과금 단위와 유효기간을 등록하기 전 공식 문서와 계정을 대조한다. 환율과 실패·재시도 비용을 포함해 요청별 최대치를 예약하고, 실제 발송 전에 TTS 상한 근거 및 Billing Events의 요청 ID 귀속을 확인한다. [공급자와 청구 준비](../v2/V2-05_PAID_OPERATION_READINESS_PLAN.md)
-7. Drive for Desktop의 별도 폴더와 대상 계정·공유 권한을 확인한다. 현재 앱에서 최종 파일을 내려받고, 승인된 파일만 `AI-Studio/{channelId}/{yyyy-MM}/{contentId}/`에 수동 전달한다. 동일 콘텐츠의 새 revision은 별도 하위 폴더를 사용한다. 로컬 복사와 실제 Drive 동기화 완료를 별도로 확인한다. 제품의 자동 Drive 전달 및 OAuth는 최초 MP4 생성의 선행 조건이 아니다. [전달 설계](../v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md)
+7. Drive for Desktop에서 대상 계정과 폴더 접근 권한을 확인한다. 최종 영상은 기존 다운로드로 전달하거나, 아래 전달 설정을 적용한 후 앱에서 검토한 MP4의 Drive 전달을 승인한다. [전달 설계](../v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md)
+
+### 최종 영상 Drive 전달
+
+- 이 기능은 V27 migration과 운영 앱 계정의 `production_drive_delivery` 조회·추가·상태 갱신 권한이 필요하다. 표준 Windows 시작은 Flyway를 끄므로 해당 PC의 유지관리 절차에서 먼저 적용한다.
+- PC의 보호된 Spring 설정에서 `ai-studio.production.drive.root`를 Drive 동기화 루트로, `ai-studio.production.drive.staging-root`를 동기화 대상 밖의 기존 로컬 폴더로 지정하고 백엔드를 재시작한다. 루트를 비워 두면 전달 기능은 비활성이다.
+- 두 폴더는 같은 파일시스템에 있어야 하며 대상 폴더에서 하드 링크를 생성할 수 있어야 한다. 로컬 NTFS 미러 폴더와 같은 볼륨의 별도 스테이징 폴더를 사용한다. 가상 스트리밍 마운트가 이 조건을 충족하지 않으면 미러 폴더로 설정하거나 기존 다운로드와 수동 복사를 사용한다.
+- 제작 상세의 **최종 영상 → Drive 전달 승인**에서 기술 QC 통과 MP4를 검토하고 승인한다. 승인 즉시 서버가 검증한 파일을 `AI-Studio/{channelId}/{yyyy-MM}/{contentId}/rev-{revisionId}/final-{sha256}.mp4`에 복사한다. 월은 채널 시간대를 따르며 첫 승인 시 고정한다. 동일한 사본을 재사용하고 다른 바이트의 기존 파일은 유지한다. 실패하면 마운트나 원본 상태를 확인한 뒤 같은 화면에서 재시도한다.
+- 화면의 **로컬 Drive 폴더 복사 완료**는 로컬 파일 검증 결과다. 연결한 계정의 Drive 웹에서 같은 최종 MP4를 확인한 뒤 **Drive 웹 확인 기록**을 누르면 운영자가 확인한 상태로 표시된다. 운영 PC마다 루트·스테이징 경로와 Drive 로그인 정보를 별도로 관리한다.
+
+Foley 청취 자료의 파일은 기존 `library.json` 옆에 두지 않는다. 검토자가 승인한 결과만 카탈로그 해시와 대조한 뒤 기존 `sound-features-1.json` 계약에 병합한다. 자동 분석의 피크는 파형에서 실제 충격 위치를 찾는 용도로 사용한다. [음원 특징과 승인 조건](LOCAL_WORKER_GUIDE.md)
 
 2026-12-07 공개 요율 확인값은 `gemini-3.8-flash-tts` 백만 토큰당 입력 $0.50·출력 $9.00(12월 31일까지), `fal-ai/nano-banana-2/edit` 기본 장당 $0.08, `wan/v2.6/image-to-video/flash` 720p 초당 $0.05다. 예약 산정에는 계정·유효기간·환율·실제 청구 증거를 별도로 확인하고 Wan의 무음 할인은 승인된 최대 예약 산정에 반영하지 않는다. [Gemini 요율](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash-tts) · [Nano Banana 요율](https://fal.ai/models/fal-ai/nano-banana-2/edit) · [Wan 요율](https://fal.ai/models/wan/v2.6/image-to-video/flash)
 
