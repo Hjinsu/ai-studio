@@ -15,6 +15,14 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL10 · REAL 공급자 연결 · IMPLEMENTED (2026-12-07 KST, Codex)
+
+- [PR #12](https://github.com/Hjinsu/ai-studio/pull/12) 병합과 IMPL9 제품 승인 확인. 원격 제품 기준 `c736d5c962e66078b0b9bb31d23081d3340f71bf`에서 `feat/v2-05c-real-production`을 생성했다. 변경은 Attempt 미디어 연결·Wan 복구, 표적 시험, [운영 가이드](docs/guides/OPERATING_WORKER_HOME_PC.md) 및 [프롬프트 보고서](docs/reports/V2-05C_IMPL10_PROMPTS.md)다.
+- `RealAttemptConfiguration`에서 기존 Gemini TTS와 Wan, Nano Banana를 `AttemptMediaWork`에 연결한다. TTS에는 승인 대본과 동결 스타일·음성 프로필을 쓰고, Wan에는 채택된 정규화 시작 이미지의 바이트·SHA와 동결 장면 프롬프트를 쓴다. TTS의 공급자 WAV를 48 kHz PCM과 측정 타임라인으로 변환한다. Wan은 원 예약 통화·가격 버전 및 발송 경로로 동일 작업의 청구 증거를 커밋하고, 그 증거로 파일을 회수한다. 회수 중에는 재발송하거나 청구를 다시 조회하지 않는다. 기존 DB migration, 요청 상한 3,000원, 편집 역할 및 비용 원장 계약은 유지한다.
+- REAL bean은 기본 비활성이며, U5의 실제 Vision과 D3가 승인·구현되기 전 실제 신규 작업은 `MEDIA_VISION_UNAPPROVED`로 보류한다. 기존 증거의 복구 경로를 보류 검사 전에 실행한다. Codex 이미지 첨부 방식의 설계 영향은 DECISIONS.md 제안에 기록했다. 승인되지 않은 실제 Vision CLI·API나 의미 판정은 없다.
+- `gradlew.bat :backend:bootJar :backend:test --tests '*RealAttemptSuppliersTest' --tests '*SupplierContractTest' --tests '*SubscriptionCliTest' :backend:integrationTest --tests '*NanoBananaAttemptIT' --tests '*AttemptPipelineExecutionIT.aRejectedImageIsRegeneratedAndAnExhaustedClipWaitsForAPerson'`으로 단위 34/34, 통합 5/5 통과. V1~25는 loopback 임시 MariaDB에만 적용했고 새 migration은 없다. Mock HTTP, 보호 CLI 대역 및 원가·재시도를 검증했으며 실제 공급자·구독 Worker·운영 DB는 호출하지 않았다. 회사 PC의 전용 시험 DB 및 자산 목록은 [운영 가이드](docs/guides/OPERATING_WORKER_HOME_PC.md)에 있다.
+- 실제 제작 전 U5 모델·비용·판정 채택과 D3 구독 조건·추가 과금, 계정별 공급자 요율·청구, 기존 Worker 검증 공백, 설치별 L1 및 후속 승인 범위가 남았다. Windows 환경 표준화는 TASKS.md 후속 작업이다. Linux 이전, main 반영, 실제 호출은 별도 승인 사항이다.
+
 ### V2-05C-IMPL9 통합 및 최초 실제 제작 준비 (2026-12-07 KST, Codex)
 
 - 대상 `feat/v2-05c-local-worker`의 원격 기준 `6f1fabebdddd56ec50256d89348bc8be7aaefcbd`, 구현 `4322bada5bc23fb2dddfce26d17f74982336a918`. [Draft PR #12](https://github.com/Hjinsu/ai-studio/pull/12)를 생성했다. 이전 단위 3/3·통합 3/3을 유지하고 로컬에서 재실행하지 않았다. 최신 HEAD의 CI는 PR 체크에서 확인한다. 병합은 사용자 별도 승인 대상이다.

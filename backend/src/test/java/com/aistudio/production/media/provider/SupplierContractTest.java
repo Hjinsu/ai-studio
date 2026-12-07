@@ -509,6 +509,26 @@ class SupplierContractTest {
     }
 
     @Test
+    void recoveringWanFilesDoesNotQueryBillingAgainOrAcceptAnotherJobsProof() {
+        String result = """
+                {"video":{"url":"https://v3b.fal.media/files/v.mp4","content_type":"video/mp4",
+                 "width":720,"height":1280,"fps":30,"duration":5}}
+                """;
+        var http = new ScriptedHttp().reply(200, result).bytes(200, new byte[] {1, 2, 3});
+        var supplier = new FalQueueSupplier(wan(), video(), http, () -> FAL_KEY, JSON, CLOCK, null);
+        var job = new JobId("fal", JOB);
+        var charge = ProductionMediaSupplier.RecoveryCharge.fromQuote(supplier.quote());
+        var proof = new com.aistudio.production.contract.MediaEffectPort.ExecutionProof("fal-" + JOB, "result",
+                new BigDecimal("0.125"), "USD", "committed charge");
+        assertThatThrownBy(() -> supplier.videoWithCommittedCharge(new JobId("fal", "another-job"), charge, proof))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(http.calls).isEmpty();
+        assertThat(supplier.videoWithCommittedCharge(job, charge, proof).payloads()).hasSize(1);
+        assertThat(http.calls).hasSize(2).allSatisfy(call -> assertThat(call.method()).isEqualTo("GET"));
+        assertThat(http.calls).noneMatch(call -> call.uri().getPath().contains("billing"));
+    }
+
+    @Test
     void registryRefusesTextToVideoAndUnapprovedSkus() {
         var t2v = new ApprovedSku(true, "fal", "wan/v2.6/text-to-video", Output.TEXT_TO_VIDEO, "wan/v2.6/text-to-video",
                 "fal-2026-11", "USD", Map.of(Unit.SECOND, new BigDecimal("0.10")), Instant.parse("2026-12-30T10:00:00Z"),

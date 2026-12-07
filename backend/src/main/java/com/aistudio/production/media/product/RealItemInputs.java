@@ -120,6 +120,13 @@ public final class RealItemInputs {
         return new Item("video:" + scene.id(), PlanningJson.encode(input));
     }
 
+    /** v2-media-3 freezes the accepted shot prompt and the hash of its adopted image. */
+    static PlanningJson.Encoded attemptVideo(com.aistudio.production.contract.ProductionSpec.Shot shot,
+            String startFrameSha256, int seconds, ApprovedSku sku) {
+        return PlanningJson.encode(new ProviderInputs.Video(ProviderInputs.SCHEMA, sku.namespace(), sku.sku(),
+                sku.priceVersion(), shot.id(), shot.videoPrompt(), NEGATIVE_VIDEO, startFrameSha256, seconds, "720p"));
+    }
+
     /** Images first (the I2V start frames must exist before their clips), in scene order. */
     public static List<Item> images(long requestId, String visualStyle, List<ProductionPlanning.Scene> scenes,
             Map<String, Direction> directions, MediaPlanner.Plan plan, ApprovedSku image) {
