@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -45,7 +46,14 @@ public class AttemptRender {
     /** The input of RENDER; the other local stages are bound to its hash. */
     public record Plan(int schemaVersion, String scriptSha256, String specSha256, String shotPlanSha256, int frames,
             String narrationTarget, String pcmSha256, List<Silence> silences, Map<String, int[]> segmentsMs,
-            List<Shot> shots) {}
+            List<Shot> shots, @JsonInclude(JsonInclude.Include.NON_NULL) List<VisionQuality.Adopted> quality) {
+        public Plan(int schemaVersion, String scriptSha256, String specSha256, String shotPlanSha256, int frames,
+                String narrationTarget, String pcmSha256, List<Silence> silences, Map<String, int[]> segmentsMs,
+                List<Shot> shots) {
+            this(schemaVersion, scriptSha256, specSha256, shotPlanSha256, frames, narrationTarget, pcmSha256, silences,
+                    segmentsMs, shots, null);
+        }
+    }
 
     private final StageSupport support;
     private final AttemptMedia media;
@@ -119,6 +127,9 @@ public class AttemptRender {
         base.put("shotPlanSha256", plan.shotPlanSha256());
         base.put("profileSha256", context.profileHash());
         base.put("subtitles", "OFF");
+        if (plan.quality() != null) {
+            base.put("quality", plan.quality());
+        }
         switch (context.stage()) {
             case SUBTITLE -> assets.publish(context, List.of());
             case METADATA -> {
@@ -267,9 +278,7 @@ public class AttemptRender {
                     .map(sound -> Map.of("id", sound.id(), "sha256", sound.sha256(), "rights", sound.rights(),
                             "source", sound.sourceUrl(), "attribution", sound.attribution())).toList());
         }
-        assets.publish(context, List.of(payload(Role.QC_REPORT, support.encode(qc), base),
-                payload(Role.MANIFEST, support.encode(manifest), base)));
-        return applied();
+        return publishQc(context, plan, profile, tools, video, qc, manifest, base);
     }
 
     /** The subject-motion review of V2-05B: its hash and approvals, or the result that stops the stage. */
@@ -413,12 +422,34 @@ public class AttemptRender {
                     .map(sound -> Map.of("id", sound.id(), "sha256", sound.sha256(), "rights", sound.rights(),
                             "source", sound.sourceUrl(), "attribution", sound.attribution())).toList());
         }
-        assets.publish(context, List.of(payload(Role.QC_REPORT, support.encode(qc), base),
+        return publishQc(context, plan, profile, tools, video, qc, manifest, base);
+    }
+
+    private Result publishQc(Context context, Plan plan, RealMediaProfile profile, MediaTools tools, Stored video,
+            RealQc.Report qc, Map<String, Object> manifest, Map<String, Object> base) throws IOException {
+        Object report = qc;
+        if (plan.quality() != null && profile.supplierMode() == RealMediaProfile.SupplierMode.FAKE) {
+            String qcHash = FixtureCatalog.sha256(support.encode(qc));
+            String inputHash = PlanningJson.encode(Map.of("renderPlan", base.get("planSha256"),
+                    "technicalQc", qcHash, "edit", FixtureCatalog.sha256(
+                            support.encode(manifest.getOrDefault("edit", Map.of()))))).hash();
+            var input = new VisionQuality.Input(VisionQuality.Kind.FINAL, "final", video.identity().sha256(),
+                    plan.scriptSha256(), plan.specSha256(), List.of(), plan.pcmSha256(), inputHash);
+            var vision = VisionQuality.fixture(input, tools.read(RealComposer.OUTPUT, 100L * 1024 * 1024));
+            if (vision.verdict() != com.aistudio.production.cost.EffectAttemptService.Review.PASS) {
+                return new Result(Outcome.HOLD, "MEDIA_QC_FAILED", vision.reason());
+            }
+            manifest.put("technicalQcSha256", qcHash);
+            manifest.put("finalVision", vision);
+            report = Map.of("pass", qc.pass(), "failures", qc.failures(), "measurements", qc.measurements(),
+                    "vision", vision);
+        }
+        assets.publish(context, List.of(payload(Role.QC_REPORT, support.encode(report), base),
                 payload(Role.MANIFEST, support.encode(manifest), base)));
         return applied();
     }
 
-    private static Map<String, Object> editLineage(com.aistudio.production.edit.EditTasks.Task task,
+    private Map<String, Object> editLineage(com.aistudio.production.edit.EditTasks.Task task,
             EditDirector.Request request, com.aistudio.production.edit.EditPlan plan,
             com.aistudio.production.edit.EditTimeline.Result placed) {
         Map<String, Object> edit = new LinkedHashMap<>();
@@ -427,6 +458,12 @@ public class AttemptRender {
         edit.put("revision", task.revision());
         edit.put("inputSha256", task.inputSha256());
         edit.put("planSha256", task.planSha256());
+        if (request.quality() != null) {
+            var review = edits.adoptedReview(task);
+            if (review != null) {
+                edit.put("codexReview", Map.of("verdict", "PASS", "run", review, "planSha256", task.planSha256()));
+            }
+        }
         edit.put("guidance", request.guidanceVersion() + ":" + request.guidanceSha256());
         edit.put("soundFeaturesSha256", request.featuresSha256());
         edit.put("shots", plan.shots());

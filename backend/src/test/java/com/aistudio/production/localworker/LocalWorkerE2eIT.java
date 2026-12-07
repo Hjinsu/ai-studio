@@ -413,7 +413,9 @@ class LocalWorkerE2eIT {
         assertThat(hub.submitted("another-instance", editToken)).isEqualTo("UNKNOWN");
         assertThat(hub.submitted(instance, editToken)).isEqualTo("ADOPTED");
         verifyEdit(id, content);
+        verifyQualityExchange(id, media, content);
         BigDecimal cost = new BigDecimal(body(PATH + "/" + id).path("recognizedKrw").asString());
+        assertThat(cost).isLessThanOrEqualTo(new BigDecimal("3000"));
         assertThat(cost).isEqualByComparingTo(jdbc.queryForObject("SELECT SUM(r.recognized_cost_krw) FROM "
                 + "provider_operation o JOIN budget_reservation r ON r.id = o.reservation_id WHERE "
                 + "o.production_request_id = ?", BigDecimal.class, id));
@@ -422,6 +424,34 @@ class LocalWorkerE2eIT {
                 + "o.applied_at IS NULL OR r.reserved_remaining_krw <> 0)", Integer.class, id)).isZero();
         await(() -> "COMPLETED".equals(jdbc.queryForObject("SELECT state FROM request_automation_grant WHERE "
                 + "production_request_id = ?", String.class, id)), Duration.ofSeconds(20), () -> describe(id));
+    }
+
+    private void verifyQualityExchange(long id, JsonNode media, byte[] mp4) throws Exception {
+        var edit = json.readTree(frozenEdit(id).get("input_json").toString());
+        var quality = edit.path("quality");
+        assertThat(quality.size()).isEqualTo(edit.path("shots").size() * 2);
+        for (int i = 0; i < quality.size(); i += 2) {
+            var image = quality.get(i).path("evidence");
+            var video = quality.get(i + 1).path("evidence");
+            assertThat(image.path("model").asString()).isEqualTo("local-fixture-vision-1");
+            assertThat(image.path("input").path("kind").asString()).isEqualTo("IMAGE");
+            assertThat(video.path("input").path("predecessorSha256").asString())
+                    .isEqualTo(image.path("input").path("mediaSha256").asString());
+            assertThat(video.path("input").path("mediaSha256").asString())
+                    .isEqualTo(edit.path("clipSha256").path(edit.path("shots").get(i / 2).path("id").asString()).asString());
+        }
+        var assets = new ArrayList<JsonNode>();
+        media.path("assets").forEach(assets::add);
+        String manifestId = assets.stream().filter(a -> "MANIFEST".equals(a.path("role").asString()))
+                .findFirst().orElseThrow().path("id").asString();
+        var manifest = body(PATH + "/" + id + "/media/" + manifestId);
+        assertThat(manifest.path("quality")).isEqualTo(quality);
+        var appliedEdit = manifest.path("edit");
+        assertThat(appliedEdit.path("codexReview").path("verdict").asString()).isEqualTo("PASS");
+        assertThat(appliedEdit.path("codexReview").path("planSha256")).isEqualTo(appliedEdit.path("planSha256"));
+        assertThat(manifest.path("finalVision").path("input").path("mediaSha256").asString()).isEqualTo(sha256(mp4));
+        assertThat(manifest.path("finalVision").path("semanticChecksPending").isArray()).isTrue();
+        assertThat(manifest.path("technicalQcSha256").asString()).matches("[0-9a-f]{64}");
     }
 
     private long draftCount() throws IOException {

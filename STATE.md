@@ -15,6 +15,16 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL9 · 누적 품질 교환 및 Fake Vision · IMPLEMENTED (2026-12-07 KST, Codex)
+
+- 사용자가 IMPL6~8 제품 반영을 승인했다. 원격 `feat/v2-05c-local-worker`의 [PR #11](https://github.com/Hjinsu/ai-studio/pull/11) 병합 HEAD `6f1fabebdddd56ec50256d89348bc8be7aaefcbd`에서 `feat/v2-05c-quality-vision`을 생성했다. 승인된 [V2-05C §6·§7](https://github.com/Hjinsu/ai-studio/blob/c1501b0/docs/v2/V2-05C_LOCAL_WORKER_AND_EDIT_DIRECTOR_DESIGN.md)과 V2-05B §11의 기술·의미 검수 분리, 동결 계보 및 시도 제한을 적용했다.
+- 보관된 정규화 이미지·클립 바이트로 Fake 판정을 생성한다. 판정 모델, 대상·시작 이미지 SHA, 승인 대본·명세, 참조 버전·SHA, 음성 기반 타임라인 및 시도 ID·정책 세대를 동결 계획에서 편집 요청과 최종 manifest까지 전달한다. 적용된 EditPlan 해시와 Codex 채택 실행 ID, 최종 MP4 해시와 기술 QC 및 Fake 판정도 연결한다. 이전 판정과 계획은 기존 형식으로 재개한다. DB·API·비용 상한 변경은 없으며 품질 탈락은 기존 시도·승인·비용 계약을 사용한다.
+- 기술 검수는 기존 FFmpeg·ffprobe 경로를 사용한다. Fake 판정은 고정 미디어의 해시·형식을 시험하며 의미 검수 미실행 항목을 명시한다. 고정 영상의 행동·음원 시험과 실제 의미 기반 Vision 검수는 별개다. 비용 상한은 영상당 3,000원이다.
+- 변경 파일은 `VisionQuality`, `FakeAttemptSuppliers`, `AttemptMediaWork`, `AttemptRender`, `EditDirector`, `EditTasks`, `VisionQualityTest`, `LocalWorkerE2eIT`, `STATE.md`, `TASKS.md`다. `gradlew.bat :backend:test --tests '*VisionQualityTest' :backend:integrationTest --tests '*LocalWorkerE2eIT' --tests '*AttemptPipelineExecutionIT.aRejectedImageIsRegeneratedAndAnExhaustedClipWaitsForAPerson'`에서 단위 3/3, 통합 3/3을 확인했다. 최초 E2E에서 기술 QC 소수값의 정규화 오류가 발생해 JSON 바이트 해시로 수정했다. V1~V25는 임시 MariaDB 11.8에서만 적용했으며 새 migration은 없다.
+- Fake 최신·구형 지침 E2E 2건에서 동결 입력, 요청 재개, 이미지→클립→편집→최종 파일 계보, 원장 보존 및 3,000원 이내를 확인했다. 이미지 탈락 재생성과 영상 재시도 한도 도달 시 사람 대기도 통과했다. 최종 Fake MP4는 38.77초, 1080×1920, 30fps H.264 및 AAC 48 kHz 스테레오였고, SHA-256은 `6748a37f81209287e5e0de036c6c8dbf12d01adf1b516918df4682893ed385ae`다. 무자막 스트림을 확인했다. 전체 CI·전체 리뷰는 이번 검증 범위에 포함하지 않았다.
+- 회사 PC에서 `codex.cmd exec --help`의 이미지 첨부 옵션(Codex CLI 0.172.0)과 Claude Code 2.1.336의 버전·도움말을 확인했다. Claude 비대화형 미디어 입력과 두 CLI의 영상 직접 입력은 미확인이다. 운영 검증 시 원본 해시·프레임 좌표를 묶은 FFmpeg 프레임 입력을 검토하되 프레임 간 현상이나 음향에 대한 근거가 부족하면 사람 검토로 보낸다. 실제 구독 실행·추가 과금·Vision 결과 계약은 운영 전 확인한다. [Codex CLI 소스](https://github.com/openai/codex/blob/main/codex-rs/exec/src/cli.rs) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
+- 운영 활성화는 집 Windows PC에서 별도 승인 후 진행한다. 기존 Worker 검증 공백(RV1 종결, V22→V23, 응답 유실·재시작, Windows Job Object), 실제 Vision·계정·권리·청구·미디어 검증 차단 항목은 이전 인수인계와 보고서를 따른다. 회사 PC에서는 Fake와 격리 DB만 사용한다. Linux 이전은 프로그램 완성과 첫 실제 영상 제작 이후 V2-06에서 검토하며, 집 PC 없는 Linux 단독 운영을 향후 선택지로 남긴다. 기존 Stock Analysis 서버 변경은 이번 범위 밖이다.
+
 ### V2-05C-IMPL6~8 최종 통합 준비 · IMPLEMENTED (2026-12-07 KST, Codex)
 
 - 최종 통합 후보는 [Draft PR #11](https://github.com/Hjinsu/ai-studio/pull/11)이다. 대상은 `feat/v2-05c-local-worker`의 `9ec3446a85cda366f7add909760d7c9a72643f59`이며, 시작 시 회사 PC 작업 트리는 깨끗했고 로컬·원격 후보는 `279ac721181f94023c527da5653f042d30b41df9`로 일치했다. [PR #10](https://github.com/Hjinsu/ai-studio/pull/10)은 `1585056`에서 열려 있으며 미병합이다.
