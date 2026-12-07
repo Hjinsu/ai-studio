@@ -917,6 +917,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/production-requests/{id}/media/drive-delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve and copy the exact QC-passed final video to Drive */
+        post: operations["approveProductionDriveDelivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/production-requests/{id}/media/{assetId}": {
         parameters: {
             query?: {
@@ -1103,7 +1122,18 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ProductionDriveDelivery: {
+            /** @enum {string} */
+            state: "DISABLED" | "NOT_ELIGIBLE" | "AWAITING_APPROVAL" | "PENDING" | "COPIED" | "SYNC_CONFIRMED" | "FAILED";
+            revisionId: string | null;
+            assetId: string | null;
+            /** @enum {string|null} */
+            cloudSync: "UNVERIFIED" | "USER_CONFIRMED" | null;
+            /** @enum {string|null} */
+            error: "SOURCE_INVALID" | "DRIVE_COPY_FAILED" | null;
+        };
         ProductionMedia: {
+            driveDelivery?: components["schemas"]["ProductionDriveDelivery"];
             /** @enum {string} */
             mode: "FAKE" | "V2_MEDIA_2";
             qc: {
@@ -3894,6 +3924,46 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    approveProductionDriveDelivery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    revisionId: components["schemas"]["Id"];
+                    assetId: components["schemas"]["Id"];
+                    sha256: string;
+                    /**
+                     * @description Record the operator's confirmation in Drive web.
+                     * @default false
+                     */
+                    confirmCloud?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Local delivery result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionDriveDelivery"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     getProductionMediaAsset: {

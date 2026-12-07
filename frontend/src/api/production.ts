@@ -101,6 +101,8 @@ export const mediaFileKey = (id: string, assetId: string) => ['production-reques
 
 /** 공개 가능한(확정된) 미디어 목록과 기술 QC 단계 상태. 최종 MP4·QC 보고서·manifest는 QC 통과 후에만 포함된다. */
 export const getProductionMedia = (id: string) => request<ProductionMedia>('GET', `${PATH}/${id}/media`)
+export const approveDriveDelivery = (id: string, body: { revisionId: string; assetId: string; sha256: string; confirmCloud: boolean }) =>
+  request<Schemas['ProductionDriveDelivery']>('POST', `${PATH}/${id}/media/drive-delivery`, { body })
 
 /** 같은 origin의 세션 쿠키로 스트리밍한다(브라우저의 video/audio가 Range 요청으로 seek). URL에 토큰을 넣지 않는다. */
 export function mediaUrl(id: string, assetId: string, download = false): string {

@@ -116,6 +116,8 @@ class AttemptProductionE2eIT {
         DB.provisionProductionAccount(APP_USER, APP_PASSWORD);
     }
 
+    private static Path driveRoot;
+
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) throws IOException {
         DB.register(registry);
@@ -125,6 +127,10 @@ class AttemptProductionE2eIT {
         registry.add("spring.flyway.password", () -> DB.server().password());
         String root = Files.createTempDirectory("ai-studio-e2e-media-").toRealPath().toString();
         registry.add("ai-studio.production.media.storage-root", () -> root);
+        driveRoot = Files.createTempDirectory("ai-studio-e2e-drive-").toRealPath();
+        Path staging = Files.createTempDirectory("ai-studio-e2e-drive-stage-").toRealPath();
+        registry.add("ai-studio.production.drive.root", driveRoot::toString);
+        registry.add("ai-studio.production.drive.staging-root", staging::toString);
         Path characters = Files.createTempDirectory("ai-studio-e2e-characters-").toRealPath();
         List<Map<String, Object>> entries = new ArrayList<>();
         for (ProductionSpec.View view : VIEWS) {
@@ -334,6 +340,38 @@ class AttemptProductionE2eIT {
                 .isEqualTo(jdbc.queryForObject("SELECT a.sha256 FROM production_media_asset a JOIN production_media_item i ON "
                         + "i.id = a.item_id WHERE i.production_request_id = ? AND a.role = 'MP4' AND a.state = 'FINAL'",
                         String.class, id));
+        JsonNode delivery = media.path("driveDelivery");
+        assertThat(delivery.path("state").asString()).isEqualTo("AWAITING_APPROVAL");
+        try (var filesBefore = Files.list(driveRoot)) {
+            assertThat(filesBefore).isEmpty();
+        }
+        String approval = json.writeValueAsString(Map.of("revisionId", delivery.path("revisionId").asString(),
+                "assetId", mp4.path("id").asString(), "sha256", mp4.path("sha256").asString()));
+        String endpoint = PATH + "/" + id + "/media/drive-delivery";
+        String confirmation = approval.substring(0, approval.length() - 1) + ",\"confirmCloud\":true}";
+        mvc.perform(post(endpoint).with(ApiTestSupport.as(admin)).contentType("application/json")
+                .content(confirmation)).andExpect(status().isConflict());
+        mvc.perform(post(endpoint).with(ApiTestSupport.as(admin))
+                .contentType("application/json").content(approval.replace(mp4.path("sha256").asString(), "0".repeat(64))))
+                .andExpect(status().isConflict());
+        for (int retry = 0; retry < 2; retry++) {
+            var response = mvc.perform(post(endpoint).with(ApiTestSupport.as(admin))
+                    .contentType("application/json").content(approval))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            JsonNode copied = json.readTree(response.getContentAsByteArray());
+            assertThat(copied.path("state").asString()).isEqualTo("COPIED");
+            assertThat(copied.path("cloudSync").asString()).isEqualTo("UNVERIFIED");
+        }
+        var confirmed = mvc.perform(post(endpoint).with(ApiTestSupport.as(admin)).contentType("application/json")
+                .content(confirmation)).andExpect(status().isOk())
+                .andExpect(ApiTestSupport.matchesContract()).andReturn().getResponse();
+        assertThat(json.readTree(confirmed.getContentAsByteArray()).path("cloudSync").asString())
+                .isEqualTo("USER_CONFIRMED");
+        try (var filesAfter = Files.walk(driveRoot)) {
+            var delivered = filesAfter.filter(Files::isRegularFile).toList();
+            assertThat(delivered).hasSize(1);
+            assertThat(Files.readAllBytes(delivered.getFirst())).isEqualTo(content);
+        }
         Path file = files.resolve("final.mp4");
         Files.write(file, content);
         String out = System.getenv("AI_STUDIO_TEST_MEDIA_OUT");

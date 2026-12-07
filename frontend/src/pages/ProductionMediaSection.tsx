@@ -1,8 +1,10 @@
-import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Download, Film, FileText, Image as ImageIcon } from 'lucide-react'
 import { ApiError } from '../api/client'
 import { useProductionMedia } from './useProductionMedia'
 import {
+  approveDriveDelivery,
   getProductionMediaJson,
   getProductionMediaText,
   isTerminal,
@@ -12,10 +14,13 @@ import {
   type MediaQcReport,
   type MediaRole,
   type ProductionMediaAsset,
+  type ProductionMedia,
   type ProductionRequestDetail,
 } from '../api/production'
 import { buttonClass } from '../ui/buttonStyles'
 import { Card } from '../ui/Card'
+import { Button } from '../ui/Button'
+import { ConfirmDialog } from '../ui/Dialog'
 import { DataTable } from '../ui/DataTable'
 import { EmptyState, ErrorState, InlineNotice, LoadingSkeleton } from '../ui/States'
 import { StatusBadge } from '../ui/StatusBadge'
@@ -161,6 +166,8 @@ export function MediaSection({ request }: { request: ProductionRequestDetail }) 
             <div className="grid min-w-0 grid-cols-1 content-start gap-4">
               {report ? <QcSummary requestId={request.id} report={report} /> : null}
               <FileList requestId={request.id} assets={[video, srt, report, manifest].filter(isAsset)} />
+              <DriveDelivery key={request.id + ':' + video.id} requestId={request.id} video={video}
+                delivery={media.data.driveDelivery} refresh={() => void media.refetch()} />
             </div>
           </div>
         ) : (
@@ -283,6 +290,62 @@ function FileList({ requestId, assets }: { requestId: string; assets: Production
           </li>
         ))}
       </ul>
+    </div>
+  )
+}
+
+function DriveDelivery({ requestId, video, delivery, refresh }: {
+  requestId: string
+  video: ProductionMediaAsset
+  delivery: ProductionMedia['driveDelivery']
+  refresh: () => void
+}) {
+  const [action, setAction] = useState<{ revisionId: string; confirmCloud: boolean } | null>(null)
+  const mutation = useMutation({
+    mutationFn: (selection: NonNullable<typeof action>) =>
+      approveDriveDelivery(requestId, { ...selection, assetId: video.id, sha256: video.sha256 }),
+    onSuccess: () => { setAction(null); refresh() },
+  })
+  if (!delivery) return null
+  const messages = {
+    DISABLED: 'Drive 전달 기능이 설정되지 않았습니다.',
+    NOT_ELIGIBLE: '현재 revision은 Drive 전달 대상이 아닙니다.',
+    AWAITING_APPROVAL: '이 최종 영상을 검토하고 Drive 전달을 승인하세요.',
+    PENDING: 'Drive 복사 결과를 확인할 수 없습니다. 같은 파일로 다시 시도할 수 있습니다.',
+    COPIED: '로컬 Drive 폴더 복사 완료 · 클라우드 동기화 미확인',
+    SYNC_CONFIRMED: '로컬 복사 완료 · 운영자가 Drive 웹에서 동기화를 확인함',
+    FAILED: delivery.error === 'SOURCE_INVALID'
+      ? '원본 영상 검증에 실패했습니다. 원본 상태를 확인하세요.'
+      : 'Drive 복사 또는 검증에 실패했습니다. 마운트와 전달 경로를 확인하세요.',
+  }
+  const revisionId = delivery.assetId === video.id ? delivery.revisionId : null
+  const canDeliver = ['AWAITING_APPROVAL', 'FAILED', 'PENDING'].includes(delivery.state)
+  const confirmingCloud = action?.confirmCloud ?? false
+  return (
+    <div className="grid gap-2">
+      <InlineNotice tone={delivery.state === 'FAILED' ? 'warning' : 'neutral'}>{messages[delivery.state]}</InlineNotice>
+      {canDeliver && revisionId && (
+        <div>
+          <Button size="sm" onClick={() => setAction({ revisionId, confirmCloud: false })}>
+            {delivery.state === 'AWAITING_APPROVAL' ? 'Drive 전달 승인' : 'Drive 전달 다시 시도'}
+          </Button>
+        </div>
+      )}
+      {delivery.state === 'COPIED' && revisionId && (
+        <div>
+          <Button size="sm" onClick={() => setAction({ revisionId, confirmCloud: true })}>Drive 웹 확인 기록</Button>
+        </div>
+      )}
+      <ConfirmDialog open={action !== null}
+        title={confirmingCloud ? '클라우드 동기화 확인' : '최종 영상 Drive 전달'}
+        confirmLabel={confirmingCloud ? '확인 기록' : 'Drive로 복사'} tone="primary" busy={mutation.isPending}
+        onCancel={() => { setAction(null); mutation.reset() }}
+        onConfirm={() => { if (action) mutation.mutate(action) }}>
+        <p>{confirmingCloud
+          ? '동일한 최종 MP4가 Google Drive 웹에 표시된 것을 직접 확인한 후 기록하세요.'
+          : '검토한 최종 MP4 한 개를 이 PC에 설정된 Google Drive 폴더에 복사합니다.'}</p>
+        {mutation.isError && <ErrorState error={mutation.error} />}
+      </ConfirmDialog>
     </div>
   )
 }

@@ -8,12 +8,16 @@ import java.util.List;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -37,16 +41,22 @@ class ProductionMediaController {
     record Asset(String id, ProductionStage stage, String role, String contentType, String byteLength, String sha256,
             String target, String adoption) {}
     record Qc(String status) {}
-    record Media(String mode, Qc qc, List<Asset> assets) {}
+    record Media(String mode, Qc qc, List<Asset> assets, FinalDriveDelivery.Status driveDelivery) {}
+    record DriveApproval(
+            @NotNull @Pattern(regexp = ApiId.PATTERN) String revisionId,
+            @NotNull @Pattern(regexp = ApiId.PATTERN) String assetId,
+            @NotNull @Pattern(regexp = "[0-9a-f]{64}") String sha256, boolean confirmCloud) {}
 
     private final ProductionRequestMapper requests;
     private final MediaReadMapper media;
     private final String storageRoot;
+    private final FinalDriveDelivery delivery;
 
-    ProductionMediaController(ProductionRequestMapper requests, MediaReadMapper media,
+    ProductionMediaController(ProductionRequestMapper requests, MediaReadMapper media, FinalDriveDelivery delivery,
             @Value("${ai-studio.production.media.storage-root:}") String storageRoot) {
         this.requests = requests;
         this.media = media;
+        this.delivery = delivery;
         this.storageRoot = storageRoot;
     }
 
@@ -61,7 +71,15 @@ class ProductionMediaController {
                         .map(asset -> new Asset(Long.toString(asset.id()), asset.stage(), asset.role().name(),
                                 asset.mimeType(), Long.toString(asset.byteLength()), asset.sha256(), asset.target(),
                                 asset.adoption()))
-                        .toList());
+                        .toList(), delivery.status(request));
+    }
+
+    @PostMapping("/drive-delivery")
+    FinalDriveDelivery.Status deliver(@PathVariable @Pattern(regexp = ApiId.PATTERN) String id,
+            @Valid @RequestBody DriveApproval approval) {
+        return delivery.deliver(ApiId.parse("id", id), CurrentActor.principal().id(),
+                ApiId.parse("revisionId", approval.revisionId()), ApiId.parse("assetId", approval.assetId()),
+                approval.sha256(), approval.confirmCloud());
     }
 
     @RequestMapping(path = "/{assetId}", method = {RequestMethod.GET, RequestMethod.HEAD})
