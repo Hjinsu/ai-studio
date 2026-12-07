@@ -1,5 +1,21 @@
 # 최초 실제 IFNOVA 제작 및 운영 Worker 가이드
 
+## 현재 Windows 표준 설치 · 2026-12-07
+
+회사 시험과 집 운영의 공통 루트는 `C:/AI-Studio`다. 회사는 3320(MariaDB, ai_studio), 18090(백엔드), 5180(화면) loopback에서 동작한다. 아래에 남은 옛 경로 및 NOVA 1.1 안내는 인수 이력이다. 현재 제작 자산은 NOVA 1.0이다. Linux 이전은 취소됐다.
+
+설치 ZIP을 풀고 그 폴더에서 아래 명령을 실행한다. ZIP의 `REVISION`에 기록된 GitHub 커밋을 내려받고, 승인 리소스의 해시를 확인한 뒤 해당 PC의 MariaDB 논리 백업을 복원하고 백엔드와 화면을 시작한다. CLI는 실행하지 않는다.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -SourceEnvironment $source -DatabaseBackup $backup -ScratchRoot $scratch
+```
+
+`$source`는 해당 PC에 있는 기존 환경 루트, `$backup`은 그 PC에서 `backup.ps1`로 만든 논리 백업 폴더, `$scratch`는 보호 실행 계약을 만족하는 전용 소형 볼륨의 디렉터리다. 원본이 별도 포트에서 실행 중이면 `-DatabaseBackup` 대신 `-SourceDatabasePort`를 지정하면 된다. 표준 3320·18090·5180을 다른 프로세스가 사용하면 설치는 중단한다. 기존 설치의 전용 관리 절차로 포트를 확보한다.
+
+공통 파일은 스크립트, 승인 NOVA 1.0 PNG 6개, CC0 음원 155개, 음원 카탈로그·권리 증거, 해시 manifest다. 자산은 `assets/characters/nova/1.0/`, `assets/audio/`에 있다. 해시는 [캐릭터 manifest](nova-1.0-references.json) 및 [음원 manifest](../../tools/windows/ifnova-audio.sha256)를 참조한다. 키, DB 및 백업, DPAPI, 등록·승인 정보와 설치 ID는 각 PC의 로컬 자료다. JDK 21, Node 24, MariaDB 11.8, FFmpeg/ffprobe 9.1과 Git을 사용한다. 이후 `start.ps1`로 시작하며 화면은 http://127.0.0.1:5180 이다.
+
+회사 전용 시험 DB에서 관리자 로그인, IFNOVA 전략 2(en-US 쇼츠, 자막 끔), 콘텐츠 한 편당 3,000원 활성 정책을 확인했다. [V2-05 청구 대조](../reports/V2-05_BILLING_RECONCILIATION.md)의 보수적 예약 기준 1,851.3원/USD를 등록했다. 발효 후 72시간에 만료하므로 실제 발송 전에 갱신한다. 시스템 전체 일간·월간 예산 및 지출 제어는 생산 승인 전에 확인한다. 실제 계정의 Allowed models, 요율·청구 증거, Foley 특징 및 청취, Drive, 실제 Vision·구독 및 추가 과금 조건, Worker PC 등록·기동 확인, L1/L2 승인도 확인한다. 표준 시작은 Worker 및 REAL을 비활성으로 유지한다.
+
 집 Windows PC는 상시 운영 후보이고, 회사 Windows PC는 개발 및 승인된 일회성 실제 제작 시험 후보이다. 회사 PC의 시험과 집 PC 운영에는 별도 Windows 계정·설치 UUID·MariaDB·비밀 설정·교환 폴더·scratch·결과물 경로를 사용한다. 집 PC의 등록 파일과 운영 DB를 회사 시험에 복제하지 않는다. 회사 PC의 실제 시험도 아래 실행 승인과 청구·품질 근거가 준비된 후 수행한다.
 
 ## 시작 전 환경 준비
@@ -32,6 +48,24 @@
 | 음원 특징 자료 | `%USERPROFILE%\AI-Studio-Assets\audio-2026-12-ifnova-r2\sound-features-1.json`. 기존 `library.json`과 CC0 파일을 보존하고 청취·확인된 자료를 사용한다. |
 | 시험 DB·설정·키 | 별도 MariaDB의 DB·전용 계정과 회사 시험 설치의 보호된 로컬 설정을 제공한다. `AI_STUDIO_DB_URL`, `AI_STUDIO_DB_USER`, `AI_STUDIO_DB_PASSWORD`, `GEMINI_API_KEY`, `FAL_KEY`, `FAL_BILLING_KEY`를 백엔드 프로세스에서만 제공한다. 운영 DB·DPAPI·비밀을 복사하지 않는다. |
 | Google Drive | 시험용 대상 계정·공유 권한·동기화 폴더 경로를 확인한다. 초기 사용은 승인된 최종 파일의 수동 전달이다. |
+
+### 회사 PC 실제 제작 시험 설치 (2026-12-07 준비, 제품 `3a4cc62`)
+
+| 항목 | 위치·상태 |
+| --- | --- |
+| 작업 트리 | `C:\Users\PC-94\Desktop\ai-studio\ai-studio-v2-05c-real-test` (`3a4cc62` detached). JAR는 `backend\build\libs\backend-0.1.0-SNAPSHOT.jar` |
+| 시험 MariaDB | `127.0.0.1:3320`, 데이터 `%USERPROFILE%\AI-Studio-RealTest\mariadb`. DB `ai_studio`, 계정 `ai_studio_migrate`(DDL)·`ai_studio_app`(권한 템플릿). V1~V26 적용, 실행 정책 OFF. 작업 DB(3306)·운영 DB와 분리 |
+| 설정·시작 | `%USERPROFILE%\AI-Studio-RealTest\application-realtest.properties`(비밀 없음), `start-backend.ps1`. 비밀은 `secrets\`(사용자 전용 ACL)의 `db-*.pw`, `gemini.key`, `fal.key`, `fal-billing.key`에서 백엔드 프로세스에만 넘긴다. `ANTHROPIC_`·`OPENAI_`·`CODEX_API` 등 금지 접두사 환경변수는 시작 시 제거한다 |
+| 교환·저장 | `%USERPROFILE%\AI-Studio-RealTest\{exchange,storage,research-verified}`. scratch는 전용 볼륨 `S:\s
+ealtest-v205c`(32 GiB 이하 전용 볼륨이어야 보호 FFmpeg 실행기가 준비된다) |
+| 사용자 입력 도구 | `set-provider-key.ps1 <gemini, fal, fal-billing 중 하나>`(키를 화면에 표시하지 않고 `secrets\*.key`에 저장). `register-readiness.ps1`: 관리 연결로 `subscription_check`를 등록한다. 사용자가 항목마다 y로 확인한 경우에만 쓴다. `-Readiness`는 준비 근거 문서 해시를 등록한다. `readiness-evidence.md`는 준비 근거 초안이며, 약관상 자동 실행 허용은 "미확인"으로 적는다 |
+| 캐릭터 | 회사 PC에는 NOVA 1.0만 있다(6개 SHA가 `nova-1.0-references.json`과 일치, 328×690 PNG 5장과 1678×937 통합 시트). 1.1은 226×433 저해상도에 회색 배경이다. 사용자가 1.0 사용을 확인하면 `docs/guides/nova-1.0-references.json`을 `%USERPROFILE%\AI-Studio-UI-Test\characters\references.json`으로 복사한다. 그러면 신규 요청이 1.0을 고정한다. 파일명·버전은 바꾸지 않는다 |
+| 음원 특징 | `sound-features-1.json`은 어느 worktree·데이터 폴더에도 없고 승인된 자동 생성 도구도 없다(사람이 청취·확인해 `checkedBy`를 기록하는 설계). 파일이 없으면 행동 효과음 없이 배경음만으로 렌더한다. 제작 차단 사유는 아니다 |
+| Google Drive | 회사 PC에 Drive for Desktop이 설치돼 있지 않다. 설치·로그인하거나, 승인된 최종 MP4를 브라우저로 `AI-Studio/{channelId}/{yyyy-MM}/{contentId}/`에 수동 업로드한다 |
+| 주소 | 백엔드 `http://127.0.0.1:18090`, 화면 `http://127.0.0.1:5180`(Vite, `AI_STUDIO_BACKEND_URL=http://127.0.0.1:18090`) |
+| 닫힌 지출 경로 | SKU 4개 `enabled=false`, `billing-reconciled`·권리 미기재, `real-dispatch-enabled=false`, `vision-model` 비어 있음(신규 미디어 작업은 `MEDIA_VISION_UNAPPROVED` 보류), 설치 등록·기동 확인·`subscription_check`·`readiness_sha256` 없음 |
+
+시작: MariaDB `"C:\Program Files\MariaDB 11.8\bin\mariadbd.exe" --defaults-file=%USERPROFILE%\AI-Studio-RealTest\mariadb\my.ini --bind-address=127.0.0.1 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --default-time-zone=+00:00 --max-connections=300 --console` → 백엔드 `powershell -File %USERPROFILE%\AI-Studio-RealTest\start-backend.ps1` → 화면 `frontend`에서 `$env:AI_STUDIO_BACKEND_URL='http://127.0.0.1:18090'; npm.cmd run dev -- --host 127.0.0.1 --port 5180 --strictPort`. 관리자 생성과 PC 등록은 같은 스크립트에 인자를 붙인다(`start-backend.ps1 admin create --login admin`, `start-backend.ps1 admin register-worker-pc --login admin`, 콘솔 대화형).
 
 현재 코드가 조립하는 원문과 출력 형식은 [IMPL11 프롬프트 보고서](../reports/V2-05C_IMPL11_PROMPTS.md)에 있다.
 
@@ -78,7 +112,7 @@ D3의 이용 조건·추가 과금 차단, 구독 확인 및 Windows 격리 근�
 
 1. RV1 종결, V22→V23 보존, 응답 유실·재시작, Windows Job Object의 기존 검증 공백과 D3·U5·공급자 청구 증거를 먼저 확인한다. 회사 PC 시험 승인과 집 PC 운영 승인을 구분한다.
 2. 전용 설치에서 이번 기동을 확인하고 공급자 최대 예약과 요청 제작비 3,000원 상한을 확인한다. L1은 요청 한 건의 지정 교환에 한정한다. 전체 자동 제작 권한은 L1에 포함되지 않으며, 이후 L2 또는 사용자가 지정한 단계별 별도 승인 범위를 따른다. 승인된 백엔드 launcher가 Worker 자식을 시작한다. 별도 REAL Worker 프로세스를 직접 실행하는 단계는 없다. 종료 시 먼저 grant와 지출 상태를 정리하고 백엔드를 정상 종료한 뒤 자식이 종료됐는지 확인한다. [로컬 Worker 가이드](LOCAL_WORKER_GUIDE.md)
-3. 관리자 화면에서 IFNOVA 제작 버튼을 누르고 요청 ID와 비용 상한을 확인한다. 신규 전략은 주제를 입력하지 않아도 DISCOVER에서 후보를 발굴한다. 승인된 대본과 실제 음성으로 길이를 정하고 필요한 승인·불명 결과·비용 가드에서는 보류한다. 자막과 립싱크를 사용하지 않는다. [단계별 실행](V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md)
+3. 관리자 화면에서 IFNOVA 제작 버튼을 누르고 요청 ID와 비용 상한을 확인한다. 신규 전략은 주제를 입력하지 않아도 DISCOVER에서 후보를 발굴한다. 승인된 대본과 실제 음성으로 길이를 정하고 필요한 승인·불명 결과·비용 가드에서는 보류한다. 자막과 립싱크를 사용하지 않는다. 사람이 단계마다 `worker run`을 실행하는 이전 `v2-media-2` [절차](V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md)는 사용하지 않는다.
 4. MP4 해시와 기술·의미 QC, 원장 합계와 통화, 공급자 요청 ID와 실제 Billing Events, 미결 예약을 대조한다. 승인된 최종 결과만 Drive로 전달한다. YouTube 게시 경로는 수동이다.
 5. 오류나 불명 결과가 생기면 해당 grant를 철회하고 필요 시 실행 정책 OFF와 별도 지출 차단을 적용한 뒤 Worker를 종료한다. 공급자 요청의 실행·청구를 확인할 때까지 재발송하지 않는다. 기존 요청 ID와 확정된 파일을 유지한 채 기존 복구 절차를 이용한다.
 

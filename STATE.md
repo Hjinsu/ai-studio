@@ -1,4 +1,13 @@
 # 작업 상태
+
+## 2026-12-07 · V2-05C Windows 표준화
+
+- 제품 원격 HEAD `3a4cc621728a0b00465390181ef73e669172fc30` (PR #14). 로컬 준비 브랜치 `chore/v2-05c-first-real-prep`의 `a0b38d3`를 인수하고 새 fal 키 형식 호환 변경을 적용했다.
+- 회사 환경 `C:/AI-Studio`로 이전. 원본 및 복원 DB는 Flyway V26, 관리자·채널·요청·미디어 각각 0건. 3,000원 채널 정책 행도 0건. MariaDB 3320, 백엔드 18090 UP, 화면 5180 HTTP 200. bootJar 및 npm ci 성공.
+- NOVA 1.0 승인 이미지 6개, CC0 카탈로그 155개 SHA-256 일치. 특징 파일 미확인. 원본 및 49개 worktree 보존, 21개 승인 대기 후보 약 2.15 GiB. 설치의 backup 폴더 참조.
+- 이전 전후 Gemini 모델 200, fal Assets 200 및 무인증 401, Billing Events 200. 생성 권한, Allowed models, 요율·청구, 구독·Vision·Drive 및 실행 승인은 별도 확인 대상이다.
+- 회사 시험 DB에서 `admin` 활성화와 최초 웹 로그인 기록을 확인했다. IFNOVA 전략 2(en-US 쇼츠, 자막 끔), 쇼츠당 3,000원 활성 정책, 보수적 예약 환율 1,851.3원/USD(72시간)를 회사 시험 UI에서 등록했다. 시스템 지출은 차단 상태다. 시험 PC 등록 및 기동 확인은 기존 승인 절차를 따른다. Worker와 REAL은 비활성이다. [실행 가이드](docs/guides/OPERATING_WORKER_HOME_PC.md)
+
 기준선: v0.1 설계 패키지 + ADR-006~066 승인(2026-11-25). 실제 계정 및 API 미연동.
 현재 상태: T02 DONE (2026-11-25 최종 승인). T03-A6 최종 명세 승인(ChatGPT APPROVE). FD-01~16 유지, T03-B만 FV-01~06을 조건으로 착수 승인. [T02 통합 보고서](docs/reports/T02_REPORT.md), [최종 독립 검토](docs/reviews/T02_FINAL_PATCH_REVIEW.md).
 | ID | 상태 | 작업 |
@@ -14,6 +23,63 @@
 | T09 | TODO | 성과 분석, 단일 채널 실험 |
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
+
+### V2-05C 최초 실제 제작 준비 · 회사 PC 시험 설치 (2026-12-07 KST, Claude Code)
+
+- PR #14 병합 확인. 제품 HEAD `3a4cc62`(`feat/v2-05c-local-worker`). 작업 브랜치 `chore/v2-05c-first-real-prep`(기준 `3a4cc62`). 제품 코드 변경 없음.
+- **Worker 검증 공백 4건 종결.** 근거는 [IMPL3 보고서](docs/reports/V2-05C_IMPL3_READINESS.md)의 RV1 수정·회귀 대응표와 아래 표적 시험이다. 시험은 격리 임시 MariaDB 11.8(127.0.0.1:3357)에서 실행했고 FFmpeg 9.1을 썼다. 결과는 단위 41/41, 통합 11/11, 건너뜀 0이다.
+  - RV1 5건: `CliRunnerTest` 4, `LocalWorkerServerTest` 6, `EditTimelineTest` 16, `LocalWorkerFailureIT` 5. 미확인 종료·grant 보류 원자성, 큰 입력의 기한, 범위·넘침 거부, 재생·역순 호출 거부와 만료 lease, 후보 페이지 탐색을 다룬다.
+  - V22→V23: 기존에는 데이터가 있는 V22 업그레이드 시험이 없었다. `DatabaseUpgradeIT.upgradesV22WorkerAutomationKeepingPausesCountersAndRuns`를 추가했다. 보류 grant, 증가한 카운터, ADOPTED·UNCONFIRMED 실행 행이 V23~V26 적용 뒤 그대로 남는다. 새 열의 기본값과 넓어진 실행 키의 중복 거부도 확인한다.
+  - 응답 유실·재시작: `LocalWorkerFailureIT`의 `restartRollsBackTheUnconfirmedRunWhenTheGrantCannotBePaused`, `restartPausesAnExitedEditWhenAdoptionIsUnconfirmed`와 `LocalWorkerE2eIT` 2(claim 응답 유실 재통지 포함). 재시작 뒤 미채택 결과는 자동 재채택하지 않고 사람 확인으로 보류한다. 이는 설계 §4-4의 안전 동작이며 결함이 아니다.
+  - Windows Job Object: `WindowsJobProcessTest` 6. 실제 Windows Job에서 소유 job 생성, 기한 종료 확인, 취소 범위, 런처 JVM 강제 종료 시 job 닫힘, commit 한도, 외부 job 비호환 거부를 확인한다. `CliRunnerTest`에서 허용 환경과 트리 종료도 확인한다. 실제 구독 CLI를 Job 안에서 실행하는 것은 L1 실행 때 처음 확인된다.
+- **회사 PC 시험 설치.** 위치·주소·시작 명령은 [최초 제작 가이드](docs/guides/OPERATING_WORKER_HOME_PC.md)의 "회사 PC 실제 제작 시험 설치" 절에 있다.
+  - 별도 MariaDB `127.0.0.1:3320`에 DB `ai_studio`와 migration·앱 계정을 분리했다. V1~V26(24건)을 적용하고 앱 권한 템플릿(105 권한)을 넣었다. 실행 정책은 OFF다.
+  - worktree `ai-studio-v2-05c-real-test`(`3a4cc62`)의 JAR로 백엔드 `127.0.0.1:18090`(health UP)과 화면 `127.0.0.1:5180`을 기동했다. REAL Worker 자식은 0개다(미등록이라 대기).
+  - 설치 UUID와 CLI·Node·FFmpeg 경로·해시를 설정에 고정했다: Claude Code 2.1.337, Codex 0.172.0, Node 24.21.0.
+- **누락 자산(사용자 제공 필요).**
+  - NOVA 1.1 승인 원본 6개: 이 PC에서 승인 SHA와 일치하는 파일을 찾지 못했다. 1.0만 있다.
+  - 등록본 `%USERPROFILE%\AI-Studio-UI-Test\characters
+ova.1\{reference.jpg,front.png,front_three_quarter.png,side.png,back_three_quarter.png,back.png}`, `%USERPROFILE%\AI-Studio-UI-Test\characterseferences.json`.
+  - `%USERPROFILE%\AI-Studio-Assetsudio-2026-12-ifnova-r2\sound-features-1.json`.
+  - 음원 155개는 파일·SHA가 모두 일치한다.
+- **구독·공급자 확인.** 공식 문서 기준 결과와 미확인 항목은 DECISIONS.md "D3 구독 CLI 자동 실행의 이용 조건 미확인" 제안에 기록했다. 공급자 요율:
+  - Gemini TTS `gemini-3.8-flash-tts`: 백만 토큰당 입력 $0.50·출력 $9.00(2026-12-31까지). 2027-01-01부터 $1.00·$18.00.
+  - Nano Banana 2 Edit: 1K $0.08/장.
+  - Wan 2.6 i2v flash: 720p $0.05/초.
+  - fal Billing Events에는 `BILLING` 프리셋 키가 필요하다. 잔액이 잠금 기준 아래로 떨어지면 요청이 거부된다.
+  - 모든 SKU 발송에는 `billing-reconciled=true`, 권리 증거 5항목, 최대 청구 검증(Gemini는 기존 위험 수용)이 필요하다. 현재 모두 미기재다.
+- **실제 제작 전 남은 차단.**
+  - D3 이용 조건 결정.
+  - 관리자 생성, IFNOVA 채널·예산 정책·환율 등록(새 DB).
+  - 누락 자산.
+  - 공급자 키와 SKU 권리·청구 증거·활성화.
+  - 운영 PC 등록·기동 확인.
+  - `subscription_check` 2건과 `readiness_sha256` 등록(관리 연결).
+  - U5 Vision 모델 지정과 실제 이미지 입력 시험.
+  - L1 → L2 → `real-dispatch-enabled=true`.
+- 실제 유료 호출·구독 Worker 실행·운영 DB 변경·PR 병합은 하지 않았다. 브랜치는 로컬 커밋까지만 했고 푸시는 사용자 승인 대기다.
+- **후속(같은 날): 구독 방식 유지와 환경 준비.**
+  - 사용자는 Claude·Codex 구독 로그인 자동 실행을 유지하기로 했다. 약관상 자동 실행 허용은 "미확인" 그대로 `readiness-evidence.md` 초안과 DECISIONS.md 제안에 남긴다. 허용됐다고 등록하지 않는다.
+  - 설치 폴더에 세 파일을 추가했다(Git 밖).
+    - `set-provider-key.ps1`: 키를 화면에 표시하지 않고 저장한다.
+    - `register-readiness.ps1`: 사용자가 항목마다 y로 확인할 때만 `subscription_check`와 `readiness_sha256`을 쓴다. `account_sha256`은 소문자 계정 이메일의 SHA-256, `arguments_sha256`은 `SubscriptionCli` 고정 인자 한 줄의 SHA-256으로 정했다(코드는 이 두 값을 비교하지 않는다).
+    - `readiness-evidence.md`: 준비 근거 초안.
+  - NOVA 1.0: 원본·등록본 6개가 `nova-1.0-references.json`의 SHA와 일치한다. 등록본은 `AI-Studio-UI-Test\characters
+ova.0`이다. `references.json`은 사용자 확인 전이라 설치하지 않았다. 코드는 버전을 고정하지 않으며, manifest에 적힌 파일만 신규 요청에 고정한다.
+  - `sound-features-1.json`: 어디에도 없다. 승인 생성 도구도 없다(사람 청취 설계). 없으면 Foley 없이 렌더하므로 차단 사유가 아니다.
+  - Drive for Desktop은 회사 PC에 설치돼 있지 않다.
+  - 관리자 생성은 콘솔 숨은 입력(`System.console()`)이 필요해 사용자가 실행해야 한다. 채널·예산·환율은 관리자 로그인 뒤 화면에서 등록한다. 채널 설정의 "콘텐츠 전략 = IFNOVA"와 "자체 자막 꺼짐"이 전략 2와 v2-media-3 조건이다.
+- **후속 2(같은 날): 키·캐릭터·보호 실행기.**
+  - 키 파일 3개를 확인했다. 무료 조회만으로 점검했고 생성·과금 호출은 없다.
+    - Gemini 200. `gemini-3.8-flash-tts` 조회 가능.
+    - FAL_BILLING_KEY 200.
+    - **FAL_KEY 401**: `:` 이후 secret이 없는 형식이다. 사용자 재입력이 필요하다.
+  - NOVA 1.0 manifest를 `AI-Studio-UI-Test\characterseferences.json`으로 설치했다. 해시는 원본과 일치한다.
+  - scratch가 C:에 있어 보호 FFmpeg 실행기가 "Media execution preparation failed"로 거부했다(전용 32 GiB 이하 볼륨 필요). 기존 전용 볼륨 `S:\sealtest-v205c`(AISCRATCH 16 GB)로 옮긴 뒤 경고가 사라졌다.
+  - CLI 상태: Claude는 Pro 구독 로그인(만료 2026-12-19~22), Codex는 ChatGPT 로그인이다. API 키 계열 환경변수는 없다.
+  - `codex debug models` 12개 모델이 모두 이미지 입력을 지원한다. 후보는 `gpt-6.2-sol`이며 설정에는 주석으로만 남겼다.
+  - SKU 조건 초안은 `AI-Studio-RealTest\sku-evidence-draft.md`에 정리했다. Nano Banana 청구 대조 근거가 없고, 권리(B4)는 세 SKU 모두 미결이다.
+
 
 ### V2-05C-IMPL11 · 운영 Vision, 단일 손실 인코딩, IFNOVA 전략 2 (2026-12-07 KST, Codex)
 

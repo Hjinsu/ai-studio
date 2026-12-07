@@ -299,10 +299,12 @@ class SupplierContractTest {
                 .reply(200, "{\"status\":\"COMPLETED\"}").reply(200, "{\"status\":\"COMPLETED\"}")
                 .reply(200, billed("fal-ai/flux/schnell", 1200000));
         var input = image(720, 1280);
-        var original = new FalQueueSupplier(sku, input, http, () -> FAL_KEY, JSON, CLOCK, null);
+        String inferenceKey = "fal_sk_" + "mock-inference-key";
+        String billingKey = "fal_sk_" + "mock-billing-key";
+        var original = new FalQueueSupplier(sku, input, http, () -> inferenceKey, () -> billingKey, JSON, CLOCK, null);
         var quote = original.quote();
         var job = ((Accepted) original.submit(permit(quote, input), input)).jobId();
-        var expired = new FalQueueSupplier(sku, input, http, () -> FAL_KEY, JSON,
+        var expired = new FalQueueSupplier(sku, input, http, () -> inferenceKey, () -> billingKey, JSON,
                 Clock.fixed(sku.validUntil().plusSeconds(1), ZoneOffset.UTC), null);
         assertThatThrownBy(expired::quote).isInstanceOfSatisfying(ProviderBlocked.class,
                 e -> assertThat(e.code()).isEqualTo("PROVIDER_PRICE_EXPIRED"));
@@ -312,6 +314,8 @@ class SupplierContractTest {
         assertThat(recovery.proof().amount()).isEqualByComparingTo("0.0012");
         assertThat(recovery.proof().currency()).isEqualTo(quote.currency());
         assertThat(http.calls).extracting(ProviderHttp.Call::method).containsExactly("POST", "GET", "GET", "GET");
+        assertThat(http.calls.getFirst().headers()).containsEntry("authorization", "Key " + inferenceKey);
+        assertThat(http.calls.getLast().headers()).containsEntry("authorization", "Key " + billingKey);
     }
 
     @Test

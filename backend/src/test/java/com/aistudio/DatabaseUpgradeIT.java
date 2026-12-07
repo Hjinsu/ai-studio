@@ -143,6 +143,65 @@ class DatabaseUpgradeIT {
                         .replaceAll("AUTO_INCREMENT=\\d+ ", ""));
     }
 
+    /** A V22 Worker state (paused grant, grown counters, an unconfirmed run) survives V23..latest unchanged. */
+    @Test
+    void upgradesV22WorkerAutomationKeepingPausesCountersAndRuns() {
+        var old = TestDatabases.create();
+        Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
+                .cleanDisabled(true).target("22").load().migrate();
+        var jdbc = new JdbcTemplate(old.dataSource());
+        var fixtures = new ContentFixtures(jdbc);
+        long channel = fixtures.channel();
+        long config = fixtures.config(channel, 1);
+        jdbc.update("""
+                INSERT INTO production_request (channel_id, channel_config_id, requested_by, content_type,
+                    pipeline_version, request_key, request_hash, limit_krw, status, created_at)
+                VALUES (?, ?, ?, 'SHORTS', 'v2-media-3', 'v22-a', SHA2('v22-a', 256), 3000, 'RUNNING', UTC_TIMESTAMP(6))
+                """, channel, config, fixtures.admin());
+        long request = jdbc.queryForObject("SELECT id FROM production_request WHERE request_key = 'v22-a'", Long.class);
+        jdbc.update("INSERT INTO request_automation_grant (production_request_id, mode, state, reason, version, "
+                + "started_by) VALUES (?, 'FAKE', 'PAUSED', 'WORKER_RUN_UNCONFIRMED', 3, ?)", request, fixtures.admin());
+        jdbc.update("INSERT INTO worker_task (production_request_id, task, failure_no, wait_no, failure_limit, version) "
+                + "VALUES (?, 'SCRIPT', 2, 1, 2, 4)", request);
+        long task = jdbc.queryForObject("SELECT id FROM worker_task", Long.class);
+        jdbc.update("""
+                INSERT INTO worker_run (production_request_id, worker_task_id, job_id, exchange_attempt, lease_epoch, role,
+                    worker_instance, state, exit_class) VALUES
+                    (?, ?, 41, 1, 7, 'CLAUDE', '00000000-0000-0000-0000-000000000001', 'ADOPTED', 'OK'),
+                    (?, ?, 41, 1, 7, 'CODEX', '00000000-0000-0000-0000-000000000001', 'UNCONFIRMED', NULL)
+                """, request, task, request, task);
+        String grants = "SELECT production_request_id, mode, state, reason, version, started_by, created_at, updated_at "
+                + "FROM request_automation_grant";
+        String tasks = "SELECT id, production_request_id, task, failure_no, wait_no, failure_limit, version FROM worker_task";
+        String runs = "SELECT id, production_request_id, worker_task_id, job_id, exchange_attempt, lease_epoch, role, "
+                + "worker_instance, state, exit_class, created_at, updated_at FROM worker_run ORDER BY id";
+        var grantRows = jdbc.queryForList(grants);
+        var taskRows = jdbc.queryForList(tasks);
+        var runRows = jdbc.queryForList(runs);
+
+        var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
+                .cleanDisabled(true).load();
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(4);
+        latest.validate();
+        assertThat(jdbc.queryForList(grants)).isEqualTo(grantRows);
+        assertThat(jdbc.queryForList(tasks)).isEqualTo(taskRows);
+        assertThat(jdbc.queryForList(runs)).isEqualTo(runRows);
+        // the paused grant stays paused as FAKE, counters never reset, and old runs belong to stage exchanges
+        assertThat(jdbc.queryForMap("SELECT state, mode, execution_level FROM request_automation_grant"))
+                .containsEntry("state", "PAUSED").containsEntry("mode", "FAKE").containsEntry("execution_level", null);
+        assertThat(jdbc.queryForObject("SELECT approved_retries FROM worker_task", Integer.class)).isZero();
+        assertThat(jdbc.queryForList("SELECT exchange_kind FROM worker_run", String.class)).containsOnly("STAGE");
+        assertThat(jdbc.queryForList("SELECT approval_version FROM worker_run", Integer.class)).containsOnlyNulls();
+        assertThat(jdbc.queryForObject("SELECT execution_level FROM worker_automation_feature", String.class))
+                .isEqualTo("OFF");
+        // the widened run key still refuses a second run of the same exchange and role
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO worker_run (production_request_id, worker_task_id, job_id, exchange_attempt, lease_epoch,
+                    role, worker_instance, state) VALUES (?, ?, 41, 1, 7, 'CODEX',
+                    '00000000-0000-0000-0000-000000000002', 'AUTHORIZED')
+                """, request, task)).hasMessageContaining("uk_wr_run");
+    }
+
     private static Flyway flyway(String target) {
         var configuration = Flyway.configure()
                 .dataSource(DB.dataSource())
