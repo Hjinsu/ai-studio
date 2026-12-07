@@ -19,7 +19,9 @@ class SubscriptionCliTest {
     @Test
     void visionAttachesOnlyHashBoundImagesThroughThePinnedCodexChild() throws Exception {
         var json = JsonMapper.builder().build();
-        var image = root.resolve("image-00.png");
+        // The worker resolves its exchange root to a real path; Windows runners give @TempDir as an 8.3 short path.
+        Path directory = root.toRealPath();
+        var image = directory.resolve("image-00.png");
         Files.write(image, new byte[] {1, 2, 3, 4, 5, 6, 7, 8});
         String sha = LocalWorkerProtocol.sha256(Files.readAllBytes(image));
         var input = new com.aistudio.production.localworker.VisionTasks.Input(
@@ -32,13 +34,13 @@ class SubscriptionCliTest {
                     calls.incrementAndGet();
                     assertThat(arguments).containsSubsequence("--model", "approved-model", "--image", image.toString(), "-");
                     assertThat(new String(prompt, StandardCharsets.UTF_8)).contains("CONTINUOUS_MOTION", sha, "APPEARANCE")
-                            .doesNotContain(root.toString());
+                            .doesNotContain(directory.toString());
                     return new CliRunner.Result(CliRunner.Exit.OK,
                             "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"{}\"}}\n"
                                     + "{\"type\":\"turn.completed\"}", 5);
                 });
         var job = Map.of("kind", "VISION", "request", json.writeValueAsString(input),
-                "inputSha256", sha, "imageDirectory", root);
+                "inputSha256", sha, "imageDirectory", directory);
         assertThat(cli.run("CLAUDE", job, () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
         assertThat(cli.run("CODEX", job, () -> false).exit()).isEqualTo(CliRunner.Exit.OK);
         Files.writeString(image, "tampered");
