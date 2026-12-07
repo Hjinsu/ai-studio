@@ -301,7 +301,30 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
             return completed(requestId, charged, currency, charge.priceVersion(), evidence, Role.SOURCE_IMAGE, mime, bytes, id,
                     Map.of("seed", result.path("seed").asLong(-1)));
         }
+        return videoResult(id, charge.priceVersion(), charged, evidence, result);
+    }
+
+    /** Reads files using the already committed charge of this exact job. No Billing Events requery. */
+    public ProviderResult videoWithCommittedCharge(JobId job, RecoveryCharge charge, ExecutionProof proof) {
+        String id = own(job);
+        if (!(input instanceof ProviderInputs.Video) || !sku.sku().equals(charge.sku())
+                || !sku.currency().equals(charge.currency()) || !charge.currency().equals(proof.currency())
+                || !("fal-" + id).equals(proof.providerRequestId())
+                || sku.rights() == null || !sku.rights().complete()) {
+            throw new IllegalArgumentException("Video recovery does not match its committed charge");
+        }
+        JsonNode result = readJson(resultUri(id));
+        if (result == null) {
+            throw new IllegalStateException("fal result unavailable");
+        }
+        return videoResult(id, charge.priceVersion(), proof.amount(), proof.evidenceReference(), result);
+    }
+
+    private ProviderResult videoResult(String id, String priceVersion, java.math.BigDecimal charged, String evidence,
+            JsonNode result) {
         var video = (ProviderInputs.Video) input;
+        String requestId = "fal-" + id;
+        String currency = sku.currency();
         JsonNode file = result.path("video");
         if (!"video/mp4".equals(file.path("content_type").asString(""))
                 || Math.abs(file.path("duration").asDouble(-1) - video.durationSeconds()) > 0.25) {
@@ -311,7 +334,7 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         if (bytes == null) {
             throw new IllegalStateException("fal video download incomplete");
         }
-        return completed(requestId, charged, currency, charge.priceVersion(), evidence, Role.SOURCE_VIDEO, "video/mp4", bytes, id,
+        return completed(requestId, charged, currency, priceVersion, evidence, Role.SOURCE_VIDEO, "video/mp4", bytes, id,
                 Map.of("width", file.path("width").asInt(), "height", file.path("height").asInt(),
                         "fps", file.path("fps").asDouble(), "duration", file.path("duration").asDouble(),
                         "startFrameSha256", video.startFrameSha256()));

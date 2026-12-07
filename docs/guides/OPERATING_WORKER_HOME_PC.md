@@ -12,14 +12,28 @@
 6. Gemini TTS와 fal의 Nano Banana·Wan에는 백엔드 프로세스 전용 `GEMINI_API_KEY`, `FAL_KEY`를 사용한다. 기본 이름은 `ai-studio.production.media.providers.{gemini-key-env,fal-key-env}`에서 지정할 수 있다. fal Billing Events 조회용 `FAL_BILLING_KEY`의 권한은 별도로 확인한다. `ai-studio.production.media.providers.skus`에 승인된 endpoint, 모델, 단가·통화·과금 단위와 유효기간을 등록하기 전 공식 문서와 계정을 대조한다. 환율과 실패·재시도 비용을 포함해 요청별 최대치를 예약하고, 실제 발송 전에 TTS 상한 근거 및 Billing Events의 요청 ID 귀속을 확인한다. [공급자와 청구 준비](../v2/V2-05_PAID_OPERATION_READINESS_PLAN.md)
 7. Drive for Desktop의 별도 폴더와 대상 계정·공유 권한을 확인한다. 현재 앱에서 최종 파일을 내려받고, 승인된 파일만 `AI-Studio/{channelId}/{yyyy-MM}/{contentId}/`에 수동 전달한다. 동일 콘텐츠의 새 revision은 별도 하위 폴더를 사용한다. 로컬 복사와 실제 Drive 동기화 완료를 별도로 확인한다. 제품의 자동 Drive 전달 및 OAuth는 최초 MP4 생성의 선행 조건이 아니다. [전달 설계](../v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md)
 
+2026-12-07 공개 요율 확인값은 `gemini-3.8-flash-tts` 백만 토큰당 입력 $0.50·출력 $9.00(12월 31일까지), `fal-ai/nano-banana-2/edit` 기본 장당 $0.08, `wan/v2.6/image-to-video/flash` 720p 초당 $0.05다. 예약 산정에는 계정·유효기간·환율·실제 청구 증거를 별도로 확인하고 Wan의 무음 할인은 승인된 최대 예약 산정에 반영하지 않는다. [Gemini 요율](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash-tts) · [Nano Banana 요율](https://fal.ai/models/fal-ai/nano-banana-2/edit) · [Wan 요율](https://fal.ai/models/wan/v2.6/image-to-video/flash)
+
 ## 첫 실제 제작의 현재 차단 항목
 
 | 연결 | 현재 상태 |
 | --- | --- |
 | Claude 작성·Codex 검수, Script/Scenes 동결, Claude EditPlan·Codex 검수 | 기존 Worker 경로와 REAL 권한 경계가 있다. 실제 구독 조건·격리·해당 설치 실행 증거가 필요하다. |
-| Nano Banana·Wan·Gemini TTS, 음성 타임라인 | 개별 어댑터와 타임라인은 구현돼 있다. `v2-media-3` REAL 요청의 `AttemptStageWork`와 실제 공급자 설정 연결은 미구현이다. FAKE bean과 LEGACY 경로를 대신 사용하지 않는다. |
+| Nano Banana·Wan·Gemini TTS, 음성 타임라인 | `v2-media-3` REAL `AttemptStageWork`에 기존 어댑터를 연결했다. 운영 Vision 채택 전에는 신규 작업을 `MEDIA_VISION_UNAPPROVED`로 보류한다. `ai-studio.production.media.real-attempt-suppliers` 및 유료 발송은 기본 OFF다. |
 | 이미지·영상 Vision 및 최종 의미 QC | Fake 해시 계보와 기술 QC가 있다. 승인 설계의 U5 모델·비용, 실제 미디어 입력, 판정 채택과 최종 실패 처리 연결이 필요하다. |
-| 로컬 음원·FFmpeg·전달 | 음원/믹스/FFmpeg/다운로드는 Fake E2E 근거가 있다. 실제 음원 특징 파일, 사용 권리, 실제 파일 QC와 수동 Drive 전달을 확인한다. |
+| 로컬 음원·FFmpeg·전달 | 음원/믹스/FFmpeg/다운로드는 Fake E2E 근거가 있다. 운영 음원 특징 파일, 권리, 실제 파일 QC와 수동 Drive 전달을 확인한다. 최종 합성은 단일 그래프지만 기존 클립 정규화도 별도 손실 인코딩을 하므로 공급자 원본부터 최종본까지 손실 1회는 아직 달성하지 않았다. |
+
+회사 PC의 실제 제작 시험 준비 파일과 설정은 다음과 같다.
+
+| 준비물 | 설치 위치 및 확인 |
+| --- | --- |
+| NOVA 1.1 원본 6개 | `%USERPROFILE%\AI-Studio-Assets\characters\nova\1.1\`. 원본 이름과 무관하게 [승인 manifest](nova-1.1-references.json)의 SHA가 일치해야 한다. |
+| NOVA 1.1 등록본 | `%USERPROFILE%\AI-Studio-UI-Test\characters\nova\1.1\`에 `reference.jpg`, `front.png`, `front_three_quarter.png`, `side.png`, `back_three_quarter.png`, `back.png`. 캐릭터 루트 바로 아래에 승인 manifest를 `references.json`으로 둔다. |
+| 음원 특징 자료 | `%USERPROFILE%\AI-Studio-Assets\audio-2026-12-ifnova-r2\sound-features-1.json`. 기존 `library.json`과 CC0 파일을 보존하고 청취·확인된 자료를 사용한다. |
+| 시험 DB·설정·키 | 별도 MariaDB의 DB·전용 계정과 회사 시험 설치의 보호된 로컬 설정을 제공한다. `AI_STUDIO_DB_URL`, `AI_STUDIO_DB_USER`, `AI_STUDIO_DB_PASSWORD`, `GEMINI_API_KEY`, `FAL_KEY`, `FAL_BILLING_KEY`를 백엔드 프로세스에서만 제공한다. 운영 DB·DPAPI·비밀을 복사하지 않는다. |
+| Google Drive | 시험용 대상 계정·공유 권한·동기화 폴더 경로를 확인한다. 초기 사용은 승인된 최종 파일의 수동 전달이다. |
+
+현재 코드가 조립하는 원문과 출력 형식은 [IMPL10 프롬프트 보고서](../reports/V2-05C_IMPL10_PROMPTS.md)에 있다.
 
 ### 실제 Vision 입력 준비
 

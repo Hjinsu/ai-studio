@@ -610,6 +610,23 @@ public class EffectAttemptService {
 
     public record ImageJob(String providerRequestId, String inputSha256) {}
 
+    public record VideoJob(String providerRequestId, String inputSha256, long itemId, Reserved reservation) {}
+
+    /** Recovery view for a dispatched video owned by this step. */
+    public VideoJob videoJob(StepOwner owner, long operationId) {
+        return transactions.execute(() -> {
+            requireStep(owner);
+            var attempt = requireAttempt(owner, operationId);
+            Long itemId = files.item(operationId);
+            if (!attempt.dispatched() || !attempt.logicalTarget().startsWith("video:") || itemId == null) {
+                throw new IllegalArgumentException("Operation is not a dispatched video");
+            }
+            var operation = costs.operation(operationId);
+            return new VideoJob(attempt.providerRequestId(), attempt.inputSha256(), itemId,
+                    new Reserved(operation.originalCurrency(), operation.estimateOriginal()));
+        });
+    }
+
     /** An accepted image job owned by the current step, for a read-only supplier recovery. */
     public ImageJob imageJob(StepOwner owner, long operationId) {
         return transactions.execute(() -> {

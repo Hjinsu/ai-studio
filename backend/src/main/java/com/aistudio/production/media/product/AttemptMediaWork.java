@@ -82,7 +82,12 @@ public final class AttemptMediaWork implements AttemptStageWork {
     }
 
     /** How one attempt of an effect is requested; a supplier priced in its own currency answers per attempt. */
-    private record Priced(String currency, BigDecimal maximum, Send send, EffectAttemptService.DispatchPrice price) {}
+    private record Priced(String currency, BigDecimal maximum, Send send, EffectAttemptService.DispatchPrice price,
+            String supplierInput) {
+        Priced(String currency, BigDecimal maximum, Send send, EffectAttemptService.DispatchPrice price) {
+            this(currency, maximum, send, price, null);
+        }
+    }
 
     @FunctionalInterface
     private interface Pricing {
@@ -99,6 +104,7 @@ public final class AttemptMediaWork implements AttemptStageWork {
     private final AttemptApprovals approvals;
     private final AttemptMedia media;
     private final NanoBananaSceneImages nanoImages;
+    private final RealAttemptSuppliers real;
 
     public AttemptMediaWork(EffectAttemptService attempts, ScriptApprovalService scripts, Plans plans,
             Providers providers, Prices prices, AttemptApprovals approvals, AttemptMedia media) {
@@ -113,6 +119,7 @@ public final class AttemptMediaWork implements AttemptStageWork {
         this.scripts = scripts;
         this.plans = plans;
         this.providers = providers;
+        this.real = providers instanceof RealAttemptSuppliers paid ? paid : null;
         this.prices = prices;
         this.approvals = approvals;
         this.media = media;
@@ -122,13 +129,16 @@ public final class AttemptMediaWork implements AttemptStageWork {
     public Outcome run(Context context) {
         StepOwner owner = context.owner();
         try {
-            resume(owner); // before anything can stop this run: what was sent is settled whatever changed since
+            resume(context); // before anything can stop this run: what was sent is settled whatever changed since
             if (context.recoveryOnly()) { // cancelled: what was sent is settled, what was not is released, nothing starts
                 attempts.open(owner).forEach(open -> attempts.closeSuperseded(owner, open.operationId()));
                 throw new Stop(State.HOLD, "MEDIA_CANCELLED");
             }
             Plan plan = plans.load(owner.requestId());
             check(owner, plan);
+            if (real != null) {
+                real.requireVision(context);
+            }
             attempts.pointTo(owner, plan.specHash(), providers.reviewer());
             for (var open : attempts.open(owner)) {
                 attempts.closeSuperseded(owner, open.operationId());
@@ -157,13 +167,14 @@ public final class AttemptMediaWork implements AttemptStageWork {
      * Finishes what an earlier run left open, by the operation's own id: a policy or input that changed meanwhile gives
      * the next effect another key, and the effect that was already sent must still be queried and settled (I-RV-02).
      */
-    private void resume(StepOwner owner) {
+    private void resume(Context context) {
+        StepOwner owner = context.owner();
         for (var open : attempts.open(owner)) {
             if (!open.dispatched() && !open.settled()) {
                 continue;
             }
             Result result = open.settled() ? new Result(Status.SETTLED, open.operationId(), null)
-                    : query(owner, open.operationId());
+                    : query(context, open.operationId());
             finish(owner, result);
         }
     }
@@ -201,10 +212,13 @@ public final class AttemptMediaWork implements AttemptStageWork {
     private void narrate(Context context, Plan plan) {
         BigDecimal after = BigDecimal.ZERO; // at least one short clip, its image and both reviews per shot
         for (int i = 0; i < plan.spec().shots().size(); i++) {
-            after = after.add(shotCost(ShotTimeline.BUCKET_SHORT / ShotTimeline.FPS));
+            after = after.add(shotCost(context, ShotTimeline.BUCKET_SHORT / ShotTimeline.FPS));
         }
-        effect(context, plan, NARRATION, ttsInput(plan), prices.narration(), after, true,
-                job -> providers.narrate(job, plan.script(), plan.scriptHash()));
+        Pricing pricing = real == null ? null : target -> price(context, target,
+                () -> real.prepareNarration(context, plan.script()), (job, p) -> real.narrate(job, plan.script(),
+                        plan.scriptHash(), p));
+        effect(context, plan, NARRATION, ttsInput(context, plan), prices.narration(), after, true,
+                job -> providers.narrate(job, plan.script(), plan.scriptHash()), pricing);
         timeline(context, plan); // the measured plan must hold before any image is paid for
     }
 
@@ -212,14 +226,14 @@ public final class AttemptMediaWork implements AttemptStageWork {
         Measured measured = timeline(context, plan);
         BigDecimal after = BigDecimal.ZERO;
         for (var planned : measured.plan().shots()) {
-            after = after.add(shotCost(planned.bucketSeconds()));
+            after = after.add(shotCost(context, planned.bucketSeconds()));
         }
         List<AttemptRender.Shot> rendered = new ArrayList<>();
         List<VisionQuality.Adopted> quality = new ArrayList<>();
         for (var planned : measured.plan().shots()) {
             Shot shot = plan.spec().shots().stream().filter(s -> s.id().equals(planned.id())).findFirst().orElseThrow();
-            BigDecimal clipPrice = prices.clipPerSecond().multiply(BigDecimal.valueOf(planned.bucketSeconds()));
-            after = after.subtract(shotCost(planned.bucketSeconds()));
+            BigDecimal clipPrice = clipCost(context, planned.bucketSeconds());
+            after = after.subtract(shotCost(context, planned.bucketSeconds()));
             List<Reference> references = ProductionSpec.referenceFiles(shot, plan.catalog());
             boolean nano = nanoImages != null && !references.isEmpty();
             String imageKey = "image:" + shot.id();
@@ -235,12 +249,15 @@ public final class AttemptMediaWork implements AttemptStageWork {
             // an adopted scene image is reused only after its stored file passes verification, before the clip is priced
             String startHash = !nano ? image.resultSha256()
                     : FixtureCatalog.sha256(media.read(context, ProductionStage.IMAGE, image, Role.NORMALIZED_IMAGE));
+            Pricing clipPricing = real == null ? null : target -> price(context, target,
+                    () -> real.prepareVideo(context, shot, media.read(context, ProductionStage.IMAGE, image,
+                            Role.NORMALIZED_IMAGE), planned.bucketSeconds()), real::clip);
             Adopted clip = reviewed(context, plan, "video:" + shot.id(),
                     ProductionSpec.videoInput(shot, startHash, planned.bucketSeconds(), plan.catalog()),
                     clipPrice, after,
                     job -> providers.clip(job, shot, media.read(context, ProductionStage.IMAGE, image,
                             Role.NORMALIZED_IMAGE), planned.bucketSeconds(), references),
-                    result -> ShotTimeline.requireClip(planned, media.frames(context, result), 0), null,
+                    result -> ShotTimeline.requireClip(planned, media.frames(context, result), 0), clipPricing,
                     new VisionTarget(VisionQuality.Kind.VIDEO, references, media.stored(context, ProductionStage.IMAGE,
                             image.target(), Role.NORMALIZED_IMAGE).identity().sha256(), measured.plan().sha256(), quality));
             rendered.add(new AttemptRender.Shot(planned.id(), planned.sceneId(), planned.startFrame(), planned.frames(),
@@ -257,6 +274,19 @@ public final class AttemptMediaWork implements AttemptStageWork {
                 quality.isEmpty() ? null : List.copyOf(quality)))) {
             throw new Stop(State.HOLD, "MEDIA_INPUT_CHANGED");
         }
+    }
+
+    private Priced price(Context context, Target target, java.util.function.Supplier<RealAttemptSuppliers.Prepared> prepare,
+            java.util.function.BiFunction<Job, RealAttemptSuppliers.Prepared, Observation> send) {
+        var reserved = attempts.reserved(context.owner(), target);
+        if (reserved != null) {
+            return new Priced(reserved.currency(), reserved.maximum(), job -> {
+                throw new IllegalStateException("A sent or closed attempt is never sent again");
+            }, null);
+        }
+        var prepared = prepare.get();
+        return new Priced(prepared.quote().currency(), prepared.quote().maximumAmount(),
+                job -> send.apply(job, prepared), prepared.price(), prepared.input().json());
     }
 
     /**
@@ -340,12 +370,16 @@ public final class AttemptMediaWork implements AttemptStageWork {
         while (true) {
             Target target = attempts.current(owner, key);
             Priced priced = pricing == null ? new Priced("KRW", maximum, send, null) : pricing.price(target);
-            Long item = files ? media.item(context, target, input) : null;
+            Long item = files ? media.item(context, target, input, priced.supplierInput()) : null;
+            if (item != null && priced.supplierInput() != null
+                    && !priced.supplierInput().equals(media.supplierInput(context, item, input))) {
+                throw new Stop(State.HOLD, "MEDIA_INPUT_CHANGED");
+            }
             Result result = attempts.execute(owner, new Call(target, input, plan.specHash(), priced.currency(),
                             priced.maximum(), after, item, priced.price()),
                     id -> priced.send().send(new Job(id, item == null ? 0 : item, context)));
             if (result.status() == Status.RECOVERY_REQUIRED && result.operationId() != null) {
-                result = query(owner, result.operationId());
+                result = query(context, result.operationId());
             }
             finish(owner, result);
             boolean lost = attempts.lost(owner, result.operationId());
@@ -356,15 +390,18 @@ public final class AttemptMediaWork implements AttemptStageWork {
                 // charged or possibly charged: only a person may pay for it again
                 String code = lost ? "MEDIA_RESULT_UNRECOVERABLE" : "MEDIA_EXECUTED_FAILED";
                 long approval = decided(owner, code, "operation:" + result.operationId());
-                authorize(owner, Kind.RECOVERY_RETRY, target, "hold-decision:" + approval, maximum, after, code);
+                authorize(owner, Kind.RECOVERY_RETRY, target, "hold-decision:" + approval,
+                        retryMaximum(maximum, priced), after, code);
                 continue;
             }
-            authorize(owner, Kind.UNEXECUTED_RETRY, target, null, maximum, after, "MEDIA_UNEXECUTED_LIMIT");
+            authorize(owner, Kind.UNEXECUTED_RETRY, target, null, retryMaximum(maximum, priced), after,
+                    "MEDIA_UNEXECUTED_LIMIT");
         }
     }
 
     /** Proved files first (no call), then the free status query; never a second send. */
-    private Result query(StepOwner owner, long operationId) {
+    private Result query(Context context, long operationId) {
+        StepOwner owner = context.owner();
         if (!attempts.dispatched(owner, operationId)) {
             return new Result(Status.RECOVERY_REQUIRED, operationId, null); // reserved only: nothing to ask for
         }
@@ -380,8 +417,9 @@ public final class AttemptMediaWork implements AttemptStageWork {
         }
         Observation observation;
         try {
-            observation = providers.poll(operationId);
-        } catch (RuntimeException e) {
+            observation = real != null && context.stage() == ProductionStage.IMAGE
+                    ? real.poll(context, operationId) : providers.poll(operationId);
+        } catch (RuntimeException | java.io.IOException e) {
             observation = null;
         }
         if (proved && !(observation instanceof Observation.Produced)) {
@@ -474,7 +512,7 @@ public final class AttemptMediaWork implements AttemptStageWork {
     /** Recomputed from the adopted narration each time; same input, same plan. */
     private Measured timeline(Context context, Plan plan) {
         Adopted narration = attempts.adopted(context.owner().requestId(), NARRATION);
-        if (narration == null || !narration.inputSha256().equals(ttsInput(plan))) {
+        if (narration == null || !narration.inputSha256().equals(ttsInput(context, plan))) {
             throw new Stop(State.HOLD, "MEDIA_NARRATION_MISSING");
         }
         Wav wav = Wav.parse(media.read(context, ProductionStage.TTS, narration, Role.PCM_AUDIO));
@@ -487,7 +525,7 @@ public final class AttemptMediaWork implements AttemptStageWork {
                 scene.shots().stream().map(shot -> new ShotTimeline.Shot(shot.id(), shot.segmentIds(),
                         shot.transitionFrames(), musts(plan.spec(), shot))).toList())).toList();
         var pauses = plan.spec().pauses().stream().map(p -> new ShotTimeline.Pause(p.afterSegmentId(), p.ms())).toList();
-        var timeline = ShotTimeline.plan(alignment, scenes, pauses, new ShotTimeline.Inputs(plan.specHash(), ttsInput(plan),
+        var timeline = ShotTimeline.plan(alignment, scenes, pauses, new ShotTimeline.Inputs(plan.specHash(), ttsInput(context, plan),
                 pcmHash, PlanningJson.encode(alignment).hash(), plan.bucketMarginFrames()));
         Map<String, Integer> planned = new LinkedHashMap<>();
         plan.spec().pauses().forEach(pause -> planned.put(pause.afterSegmentId(), pause.ms()));
@@ -525,13 +563,24 @@ public final class AttemptMediaWork implements AttemptStageWork {
         return musts;
     }
 
-    private BigDecimal shotCost(int seconds) {
+    private BigDecimal clipCost(Context context, int seconds) {
+        return real == null ? prices.clipPerSecond().multiply(BigDecimal.valueOf(seconds)) : real.clipKrw(context, seconds);
+    }
+
+    private BigDecimal retryMaximum(BigDecimal maximum, Priced price) {
+        return real == null ? maximum : real.krw(price.currency(), price.maximum());
+    }
+
+    private BigDecimal shotCost(Context context, int seconds) {
         BigDecimal image = nanoImages == null ? prices.image() : prices.image().max(nanoImages.maximumKrw());
-        return image.add(prices.clipPerSecond().multiply(BigDecimal.valueOf(seconds)))
+        return image.add(clipCost(context, seconds))
                 .add(prices.review().multiply(BigDecimal.TWO));
     }
 
-    private static String ttsInput(Plan plan) {
+    private String ttsInput(Context context, Plan plan) {
+        if (real != null) {
+            return CanonicalJson.sha256(Map.of("kind", "tts", "script", plan.scriptHash(), "profile", context.profileHash()));
+        }
         return CanonicalJson.sha256(Map.of("kind", "tts", "script", plan.scriptHash()));
     }
 

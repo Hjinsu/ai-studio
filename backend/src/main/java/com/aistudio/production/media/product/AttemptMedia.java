@@ -34,15 +34,33 @@ public class AttemptMedia {
 
     /** The item of exactly this attempt, created once while the step is held; a changed input never reuses it. */
     long item(Context context, Target target, String inputSha256) {
+        return item(context, target, inputSha256, null);
+    }
+
+    long item(Context context, Target target, String inputSha256, String supplierInput) {
         String key = target.key() + "@" + target.generation() + "." + target.retry();
         Long existing = items.find(context.owner().requestId(), context.stage(), key);
         if (existing != null) {
             return existing;
         }
         int ordinal = items.items(context.owner().requestId(), context.stage()).size() + 1;
+        var input = supplierInput == null ? Map.of("inputSha256", inputSha256, "target", target.key())
+                : Map.of("inputSha256", inputSha256, "target", target.key(), "supplierInput", supplierInput);
         assets.freezeInputs(context, List.of(new LocalMediaAssets.Input(context.stage(), key, ordinal,
-                PlanningJson.encode(Map.of("inputSha256", inputSha256, "target", target.key())))));
+                PlanningJson.encode(input))));
         return items.find(context.owner().requestId(), context.stage(), key);
+    }
+
+    String supplierInput(Context context, long itemId, String inputSha256) {
+        var item = items.items(context.owner().requestId(), context.stage()).stream()
+                .filter(candidate -> candidate.id() == itemId).findFirst().orElseThrow();
+        if (PlanningJson.matches(item.inputJson(), item.inputSha256())) {
+            var frozen = json.readTree(item.inputJson());
+            if (inputSha256.equals(frozen.path("inputSha256").asString(""))) {
+                return frozen.path("supplierInput").asString(null);
+            }
+        }
+        throw MediaFailure.blocked("MEDIA_INPUT_INTEGRITY", "Frozen supplier input differs");
     }
 
     Stored stored(Context context, ProductionStage stage, String target, Role role) {
