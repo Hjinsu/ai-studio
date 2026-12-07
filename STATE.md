@@ -1,5 +1,10 @@
 # 작업 상태
 
+## 2026-12-07 · V2-05C 집 PC 보호 FFmpeg 등록 사전점검
+
+- 등록과 표준 기동 모두 같은 로컬 Spring 설정을 읽는다. 집 PC에 보호 미디어 실행기 활성 설정 및 승인 글꼴 경로·해시가 빠져 있었다. 기존 승인 Noto Sans KR Bold OTF와 라이선스의 SHA-256을 확인해 표준 자산 경로에 배치했다. FFmpeg/ffprobe 실행 파일은 기존 해시와 일치했다.
+- `S:/s/ai-studio-home`는 생성 저장소와 별도인 NTFS 볼륨이고 총 16 GiB, 약 13 GiB 여유와 쓰기 접근을 확인했다. 제품 JAR의 보호 실행기로 Windows Job Object, 자막 렌더링, H.264 인코딩·디코딩 사전점검을 통과했다. Worker·REAL·자동 실행·지출은 OFF다. DB migration이나 유료 호출은 없다.
+
 ## 2026-12-07 · V2-05C Windows 운영 스크립트 수정
 
 - `tools/windows/common.ps1`은 DACL만 적용한다. 비승격 Windows PowerShell 5.1.19041.6456에서 기존 secrets 폴더에 두 번 적용해 현재 사용자와 SYSTEM만 허용되고 소유자·그룹이 유지됨을 확인했다. PowerShell 7.7.0 x64 임시 실행본에서도 별도 디렉터리의 DACL과 관리자 웹 세션 초기화·재사용을 검증했다.

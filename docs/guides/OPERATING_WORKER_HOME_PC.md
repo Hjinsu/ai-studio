@@ -2,6 +2,8 @@
 
 Windows 설치 스크립트 수정본은 `tools/windows`에서 관리한다. 기존 설치에서는 해당 스크립트만 `C:/AI-Studio/scripts`에 반영한다. `enter-provider-keys.ps1`은 미등록 키의 숨김 입력과 비과금 조회를 진행한다. `configure-home-admin.ps1`은 설치의 관리자 암호를 숨김 입력으로 받아 시스템 일간·월간 정책을 적용하고 지출 OFF를 확인한다. 스크립트는 secrets 디렉터리의 소유자나 감사 설정을 수정하지 않는다.
 
+Worker를 등록하기 전 두 PC 모두 `config/secrets/application-source.properties`에 `ai-studio.production.media.enabled=true`와 FFmpeg, ffprobe, 글꼴 각각의 절대 경로 및 SHA-256을 설정한다. 글꼴 속성은 `ai-studio.production.media.font-path`, `font-sha256`, `font-family`다. 기존 승인 글꼴은 Noto Sans KR Bold OTF 및 SIL OFL 라이선스이며 해시는 [V2-04 검증 기록](../reports/V2-04_PRODUCT_REPORT.md)에 있다. 등록과 표준 기동 모두 같은 설정 파일 및 `config/installation.json`의 scratch 경로를 사용한다. 보호 실행기는 전용 볼륨과 Windows Job Object에서 도구 기능, 자막 렌더링, H.264 인코딩·디코딩을 검증한다. 이 단계에서 Worker 자동 실행, REAL 발송, 제작 자동 시작 및 지출은 OFF로 둔다.
+
 ## 집 PC 설치 및 MYBOX · 2026-12-07
 
 표준 앱은 `C:/AI-Studio/app`, 운영 설정은 `config`, 승인 자산은 `assets`, 결과는 `data`에 둔다. `scripts/start.ps1`은 MariaDB 3320, 백엔드 18090, 화면 5180을 loopback에서 시작한다. 집 PC DB는 V26이고 원본 3306과 분리돼 있다. 논리 백업은 `backup/home-db-v18`, Git 미러와 worktree 백업은 `backup/home-git`에 있다. Foley 청취 자료는 `data/output/foley-review-20261207/listen-ko.html`에서 열 수 있다. 15개 후보의 행동·재질·표면, 48kHz 임팩트 샘플과 확인자를 기록한 뒤 승인 스키마에 옮긴다.
