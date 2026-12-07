@@ -5,7 +5,7 @@
 - **IMPLEMENTED** · PR #15 제품 기준 설치, 집 PC V18 논리 백업·복원 및 V26 migration, 서비스 스모크, 자산·Foley 자료 이전, worktree 20개 백업.
 - **IMPLEMENTED** · Windows DACL·웹 세션 수정, 관리자 인증과 집 PC 예산 적용, 기존 환율 유효기간 반영, 3종 API 키 비과금 인증. 사용자 승인으로 worktree 18개 삭제.
 - **DONE** · 집 PC Worker DPAPI, 기동 확인, 보호 FFmpeg 검증 및 Java Properties 경로 수정. 이 항목의 완료는 집 PC 운영 확인 범위다.
-- **IN PROGRESS** · 활성 Codex 작업 공간과 그 공통 Git 메타데이터를 가진 worktree 2개는 경로 사용 종료 후 정리. Foley는 105개 증거 대조 완료, 로컬 모델 및 자동 승인 검증 대기.
+- **IN PROGRESS** · 활성 Codex 작업 공간과 그 공통 Git 메타데이터를 가진 worktree 2개는 경로 사용 종료 후 정리. Foley는 원본 메타데이터 기반 검증과 부족 분류 보충을 진행한다.
 - **BLOCKED** · 최초 실제 제작. Foley 청취와 준비 증거, 구독 자동 실행 조건, L1/L2, 공급자 실제 생성·청구 증거, REAL·지출 승인이 필요하다.
 - **PROPOSED** · 재시도 및 원격 검증을 포함한 MYBOX 자동 전달. 공식 PAT 계약 확인과 합성 MP4 준비 완료. 최종 승인 기록 설계와 MYBOX 실계정 시험이 남았다.
 

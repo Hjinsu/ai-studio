@@ -1,6 +1,20 @@
 # 결정 기록
 
-## Foley 자동 검증 계약 · 제안
+## Foley 원본 분류와 기술 측정 · 사용자 승인
+
+별도 음원 분류 모델의 도입을 중단한다. 제공자의 원본 파일 설명에 행동과 재질이 명확하고, 원본 및 설치 파일의 SHA-256과 재사용 권리 증거를 확인한 경우만 기술 측정 대상으로 삼는다. FFmpeg의 48 kHz 디코딩과 단일 공격 구간 측정으로 충격 위치를 검증한다. 정보가 부족한 음원은 후보에서 제외한다.
+
+`sound-features-1.json`의 `source`는 제공자 증거와 원본 파일 해시에 연결된다. 기존 사람 청취의 `checkedBy`는 기존 사람 검증에만 사용한다. Claude 편집 입력은 서버가 행동·재질로 제한한 후보와 제공자 물체 유형을 포함한다. 사용 가능한 후보가 없으면 기존 영상 제작이 계속된다.
+
+- UCS는 분류 기준이다. 음원 사용 권리는 각 제공자의 증거로 확인한다. [UCS](https://universalcategorysystem.com/)
+- 기존 OpenGameArt CC0 원본과 보관된 권리 페이지를 우선한다. Kenney Impact Sounds와 BVKER Foley는 CC0 보충 후보이며, Kenney 파일 다운로드는 이번 환경에서 HTTP 403이었다. [Kenney](https://kenney.nl/assets/impact-sounds) · [BVKER](https://bvker.com/foley-sound-effects/)
+- Freesound CC0 음원 권리와 API 이용 허가는 별개다. 상업적 자동 수집에 무료 API를 사용하지 않는다. Sonniss는 상업 영상 동기화를 허용하지만 효과음 라이브러리로의 재배포를 금지하므로 공통 번들 후보에서 제외한다. [Freesound API 조건](https://freesound.org/docs/api/terms_of_use.html) · [Sonniss 번들 라이선스](https://sonniss.com/gdc-bundle-license/)
+
+## MYBOX 자동 전송 조건 · 사용자 승인
+
+최초 계정·대상 폴더를 운영 PC에서 승인한다. 개별 영상의 업로드 확인을 추가하지 않는다. 자동 전송 대상은 요청·실행 성공, 현행 콘텐츠 revision, 승인 대본과 일치하는 manifest, 기술 QC PASS 및 같은 MP4 SHA-256에 대한 최종 Codex Vision PASS를 모두 갖춘 파일이다. 영상 변경 또는 확인 불능에는 발송을 보류한다. YouTube 게시 권한은 부여하지 않는다. 이 결정은 아래의 개별 최종 승인 제안을 대체한다.
+
+## Foley 자동 모델 검증 계약 · 중단된 이력
 
 `sound-features-1.json`의 선택 조건은 비어 있지 않은 사람 확인자 `checkedBy`와 유효한 48 kHz 충격 샘플을 요구한다. 이 필드에는 자동 분석 출처를 넣지 않는다. 머신 증거는 별도 버전에서 분류 근거와 정책을 모델·모델 해시·레이블 집합·입력 파일 해시와 함께 기록한다.
 

@@ -1106,6 +1106,12 @@ export interface components {
         ProductionMedia: {
             /** @enum {string} */
             mode: "FAKE" | "V2_MEDIA_2";
+            delivery?: {
+                /** @enum {string} */
+                status: "WAITING" | "RETRYABLE" | "INELIGIBLE" | "AUTH_REQUIRED" | "VERIFY_PENDING" | "DELIVERED";
+                remoteId: string | null;
+                remoteBytes: string | null;
+            } | null;
             qc: {
                 status: string;
             };

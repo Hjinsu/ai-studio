@@ -46,7 +46,13 @@ public record EditInput(String inputSha256, List<Shot> shots, List<Event> events
      * (then the sound is not used for a precisely placed hit).
      */
     public record Sound(String id, String sha256, EditPlan.Kind kind, Long impactSample, long lengthSamples,
-            int minGainDb, int maxGainDb, boolean loopable) {
+            int minGainDb, int maxGainDb, boolean loopable,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            String sourceObject) {
+        public Sound(String id, String sha256, EditPlan.Kind kind, Long impactSample, long lengthSamples,
+                int minGainDb, int maxGainDb, boolean loopable) {
+            this(id, sha256, kind, impactSample, lengthSamples, minGainDb, maxGainDb, loopable, null);
+        }
         public Sound(String id, String sha256, EditPlan.Kind kind, Long impactSample, long lengthSamples,
                 int minGainDb, int maxGainDb) {
             this(id, sha256, kind, impactSample, lengthSamples, minGainDb, maxGainDb, false);

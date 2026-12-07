@@ -1,5 +1,9 @@
 # 최초 실제 IFNOVA 제작 및 운영 Worker 가이드
 
+MYBOX 제품 전달은 `ai-studio.mybox.enabled` 기본 OFF이며 V27 적용과 전용 앱 계정 권한 반영이 필요하다. `token-file`은 보호된 PAT 파일, `root-id`는 실계정 시험에서 확인한 `AI-Studio` 폴더 ID, `enrolled-after`는 전송 적용 시점의 ISO-8601 UTC 시간이다. 활성화 전 기존 요청이 대상에서 제외되는지 확인한다. 합성 파일 검증 기록의 ID 및 계정 정보는 Git에 넣지 않는다.
+
+제작 화면의 MYBOX 전달 상태를 확인한다. PAT 만료에는 로컬 토큰을 교체하면 다음 조회에서 인증을 재확인한다. 결과 불명 전송은 중복 업로드를 막기 위해 동일 경로의 파일 ID·크기·다운로드 해시만 대조한다. 영상 원본은 보존한다. 이 기능은 YouTube로 게시하지 않는다.
+
 `application-source.properties`의 Windows 경로는 `C:/AI-Studio/...`처럼 슬래시로 적는다. Java Properties는 홑 역슬래시를 이스케이프 문자로 해석한다. 보호 FFmpeg 오류를 재현할 때는 실행 파일 직접 호출에 더해 Spring이 실제 설정 파일을 읽은 상태에서 보호 미디어 실행기의 준비 상태를 확인한다.
 
 Windows 설치 스크립트 수정본은 `tools/windows`에서 관리한다. 기존 설치에서는 해당 스크립트만 `C:/AI-Studio/scripts`에 반영한다. `enter-provider-keys.ps1`은 미등록 키의 숨김 입력과 비과금 조회를 진행한다. `configure-home-admin.ps1`은 설치의 관리자 암호를 숨김 입력으로 받아 시스템 일간·월간 정책을 적용하고 지출 OFF를 확인한다. 스크립트는 secrets 디렉터리의 소유자나 감사 설정을 수정하지 않는다.
@@ -14,7 +18,7 @@ MYBOX 웹에서 **설정 → 계정 및 개인 액세스 토큰 관리 → 토�
 
 설치의 `scripts/set-mybox-token.ps1`을 실행하면 PAT를 숨김 입력으로 받아 저장한다. 이 스크립트는 기존 토큰이 있는 경우 중단한다. 파일을 쓰는 동안 네트워크 요청은 하지 않는다.
 
-Foley 자동 분석 준비에는 `tools/analyze-foley-evidence.py`로 기존 측정 TSV와 오디오 카탈로그를 대조한다. 결과는 검증용 JSON으로 저장한다. 자동 분석은 기존 사람 확인 필드인 `checkedBy`를 채우지 않는다.
+Foley 등록은 `tools/build-source-foley.py`로 카탈로그·보관된 원본 메타데이터·기존 FFmpeg 측정 TSV·공식 원본 ZIP을 대조한다. 승인된 음원의 `sound-features-1.json`과 해당 해시의 `foley-source-evidence-1.json`을 음원 루트에 함께 배치한다. 제공자 근거는 기존 사람 확인 필드인 `checkedBy`에 기록하지 않는다.
 
 이 설치는 합성 시험 MP4와 SHA-256을 `data/output/mybox-smoke`에 준비했다. 승인된 계정 및 폴더에서 공식 API로 업로드하고, 원격 ID 및 크기 확인 뒤 공식 다운로드로 SHA-256을 대조하는 것이 시험 범위다. 제품의 자동 전달은 아직 구현되지 않았다. [파일 업로드](https://developers.mybox.naver.com/docs/files_upload) · [파일 다운로드](https://developers.mybox.naver.com/docs/files_download)
 

@@ -1917,6 +1917,13 @@ components:
       required: [mode, qc, assets]
       properties:
         mode: { type: string, enum: [FAKE, V2_MEDIA_2] }
+        delivery:
+          type: [object, 'null']
+          required: [status, remoteId, remoteBytes]
+          properties:
+            status: { type: string, enum: [WAITING, RETRYABLE, INELIGIBLE, AUTH_REQUIRED, VERIFY_PENDING, DELIVERED] }
+            remoteId: { type: [string, 'null'] }
+            remoteBytes: { type: [string, 'null'] }
         qc:
           type: object
           required: [status]

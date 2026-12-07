@@ -122,6 +122,11 @@ class ActionEventsTest {
         var outside = new SoundFeatures.Feature(sha, valid.actions(), valid.materials(), 4800L,
                 valid.checkedBy(), valid.surfaces());
         assertThat(new SoundFeatures.Loaded(java.util.Map.of(sha, outside), sha).forEvent(library, verified)).isEmpty();
+        var uncertain = new SoundFeatures.Source("foley-source-onset-1", sha, sha, sound.sourceUrl(),
+                "CC0-1.0", "shoe", null);
+        var excluded = new SoundFeatures.Feature(sha, valid.actions(), valid.materials(), 1200L,
+                null, valid.surfaces(), uncertain);
+        assertThat(new SoundFeatures.Loaded(java.util.Map.of(sha, excluded), sha).forEvent(library, verified)).isEmpty();
     }
 
     private static double[] noise(int length, double level) {
