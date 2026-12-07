@@ -33,6 +33,7 @@ import tools.jackson.databind.json.JsonMapper;
  * supported here and stays disabled.
  */
 public final class FalQueueSupplier implements ProductionMediaSupplier {
+    private static final String FAL_KEY_PATTERN = "(?:fal_sk_[A-Za-z0-9_-]{12,512}|[^:\\s]{4,128}:[^:\\s]{4,256})";
     static final String QUEUE_HOST = "queue.fal.run";
     static final String MEDIA_HOST_SUFFIX = ".fal.media";
     static final long MAX_JSON_BYTES = 2L * 1024 * 1024;
@@ -107,7 +108,7 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
     }
 
     String credential() {
-        return SupplierChecks.key(key, "[^:\\s]{4,128}:[^:\\s]{4,256}");
+        return SupplierChecks.key(key, FAL_KEY_PATTERN);
     }
 
     public void verifyReferenceDispatch() {
@@ -426,7 +427,7 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
     }
 
     String billingCredential() {
-        return SupplierChecks.key(billingKey, "[^:\\s]{4,128}:[^:\\s]{4,256}");
+        return SupplierChecks.key(billingKey, FAL_KEY_PATTERN);
     }
 
     private record Billing(java.math.BigDecimal amount, String evidence) {}

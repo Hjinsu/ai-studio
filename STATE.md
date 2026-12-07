@@ -1,4 +1,13 @@
 # 작업 상태
+
+## 2026-12-07 · V2-05C Windows 표준화
+
+- 제품 원격 HEAD `3a4cc621728a0b00465390181ef73e669172fc30` (PR #14). 로컬 준비 브랜치 `chore/v2-05c-first-real-prep`의 `a0b38d3`를 인수하고 새 fal 키 형식 호환 변경을 적용했다.
+- 회사 환경 `C:/AI-Studio`로 이전. 원본 및 복원 DB는 Flyway V26, 관리자·채널·요청·미디어 각각 0건. 3,000원 채널 정책 행도 0건. MariaDB 3320, 백엔드 18090 UP, 화면 5180 HTTP 200. bootJar 및 npm ci 성공.
+- NOVA 1.0 승인 이미지 6개, CC0 카탈로그 155개 SHA-256 일치. 특징 파일 미확인. 원본 및 49개 worktree 보존, 21개 승인 대기 후보 약 2.15 GiB. 설치의 backup 폴더 참조.
+- 이전 전후 Gemini 모델 200, fal Assets 200 및 무인증 401, Billing Events 200. 생성 권한, Allowed models, 요율·청구, 구독·Vision·Drive 및 실행 승인은 별도 확인 대상이다.
+- 회사 시험 DB에서 `admin` 활성화와 최초 웹 로그인 기록을 확인했다. IFNOVA 전략 2(en-US 쇼츠, 자막 끔), 쇼츠당 3,000원 활성 정책, 보수적 예약 환율 1,851.3원/USD(72시간)를 회사 시험 UI에서 등록했다. 시스템 지출은 차단 상태다. 시험 PC 등록 및 기동 확인은 기존 승인 절차를 따른다. Worker와 REAL은 비활성이다. [실행 가이드](docs/guides/OPERATING_WORKER_HOME_PC.md)
+
 기준선: v0.1 설계 패키지 + ADR-006~066 승인(2026-11-25). 실제 계정 및 API 미연동.
 현재 상태: T02 DONE (2026-11-25 최종 승인). T03-A6 최종 명세 승인(ChatGPT APPROVE). FD-01~16 유지, T03-B만 FV-01~06을 조건으로 착수 승인. [T02 통합 보고서](docs/reports/T02_REPORT.md), [최종 독립 검토](docs/reviews/T02_FINAL_PATCH_REVIEW.md).
 | ID | 상태 | 작업 |
