@@ -698,3 +698,17 @@ V10의 `ck_pd_response`는 DISCOVER 응답 존재와 유료 provider_operation �
 - 서버가 원본·프레임·정책·승인 입력에 결합한 판정을 한 번 채택한다. 프레임 검수는 연속 움직임·음성·립싱크를 판정하지 않는다. 거부는 기존 장면별 재생성 상한 및 비용 규칙을 사용하고, 불명은 사람 확인으로 보류한다. 최종 시각 검수 거부 시 영상 전달을 보류한다.
 - 신규 v2-media-3 클립의 무음 파생본은 영상 스트림 복사로 만들고 최종 편집 그래프에서 스케일·CFR·크롭과 최종 손실 인코딩을 수행한다. 기존 정규화본과 동결된 계획은 저장된 해시로 재개한다.
 - 신규 IFNOVA 요청에는 `ifnova-strategy-2`를 사용한다. 전략 1은 기존 동결 요청의 SHA 조회용으로 유지한다. 소재는 과학과 상상에서 자유롭게 발굴하며 조회수·유행 여부를 필수 입력으로 삼지 않는다. YouTube Agent 및 Video Editing 지침과 출력 계약을 유지한다.
+
+### 제안 · D3 구독 CLI 자동 실행의 이용 조건 미확인 (2026-12-07 KST, Claude Code) · 사용자 결정 필요
+
+- 근거(2026-12-07 공식 문서 확인):
+  - Anthropic Consumer Terms 3절은 API 키나 Anthropic의 명시 허용이 없는 봇·스크립트 등 자동화 접근을 금지한다.
+  - Claude Code [법률·준수](https://code.claude.com/docs/en/legal-and-compliance)에 따르면, 사용자가 수정하지 않은 Claude Code에 본인 구독으로 로그인하는 것은 허용되지만 제품을 만드는 개발자에게는 API 키를 안내한다. 공지된 사용량 한도는 "ordinary, individual usage"를 전제로 한다.
+  - `claude -p`는 스크립트·CI용으로 [문서화](https://code.claude.com/docs/en/headless)되어 있다. 그러나 구독 로그인으로 무인 반복 실행해도 된다는 명시는 찾지 못했다.
+  - Codex [인증 문서](https://learn.chatgpt.com/docs/auth)는 자동화에 API 키를 기본으로 권장한다. ChatGPT 로그인은 신뢰된 스크립트·스케줄러·비공개 러너용으로 안내한다.
+- 영향: 현재 REAL 실행은 백엔드가 구독 로그인 CLI를 자식 프로세스로 무인 실행한다. Codex 쪽은 문서상 경로가 있다. Claude 쪽은 약관상 허용 여부가 미확인이다. `subscription_check`와 `readiness_sha256`에 구독 조건 확인을 기록하기 전에 이 해석을 확정해야 한다.
+- 선택지:
+  1. 사용자가 Anthropic에 확인하거나 약관 해석을 승인한 뒤 현재 구조를 유지한다.
+  2. Claude 역할만 API 키 과금으로 전환한다. 이는 설계 변경이며, 비용 원장과 3,000원 상한에 Claude 호출 비용을 포함해야 한다.
+  3. L1을 사람이 지켜보는 한 건 실행으로 제한하고 L2 무인 반복은 보류한다.
+- 결정 전까지 L1·L2 승인과 구독 확인 기록을 진행하지 않는다. 코드 변경은 없다.

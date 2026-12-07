@@ -33,6 +33,19 @@
 | 시험 DB·설정·키 | 별도 MariaDB의 DB·전용 계정과 회사 시험 설치의 보호된 로컬 설정을 제공한다. `AI_STUDIO_DB_URL`, `AI_STUDIO_DB_USER`, `AI_STUDIO_DB_PASSWORD`, `GEMINI_API_KEY`, `FAL_KEY`, `FAL_BILLING_KEY`를 백엔드 프로세스에서만 제공한다. 운영 DB·DPAPI·비밀을 복사하지 않는다. |
 | Google Drive | 시험용 대상 계정·공유 권한·동기화 폴더 경로를 확인한다. 초기 사용은 승인된 최종 파일의 수동 전달이다. |
 
+### 회사 PC 실제 제작 시험 설치 (2026-12-07 준비, 제품 `3a4cc62`)
+
+| 항목 | 위치·상태 |
+| --- | --- |
+| 작업 트리 | `C:\Users\PC-94\Desktop\ai-studio\ai-studio-v2-05c-real-test` (`3a4cc62` detached). JAR는 `backend\build\libs\backend-0.1.0-SNAPSHOT.jar` |
+| 시험 MariaDB | `127.0.0.1:3320`, 데이터 `%USERPROFILE%\AI-Studio-RealTest\mariadb`. DB `ai_studio`, 계정 `ai_studio_migrate`(DDL)·`ai_studio_app`(권한 템플릿). V1~V26 적용, 실행 정책 OFF. 작업 DB(3306)·운영 DB와 분리 |
+| 설정·시작 | `%USERPROFILE%\AI-Studio-RealTest\application-realtest.properties`(비밀 없음), `start-backend.ps1`. 비밀은 `secrets\`(사용자 전용 ACL)의 `db-*.pw`, `gemini.key`, `fal.key`, `fal-billing.key`에서 백엔드 프로세스에만 넘긴다. `ANTHROPIC_`·`OPENAI_`·`CODEX_API` 등 금지 접두사 환경변수는 시작 시 제거한다 |
+| 교환·저장 | `%USERPROFILE%\AI-Studio-RealTest\{exchange,storage,scratch,research-verified}` |
+| 주소 | 백엔드 `http://127.0.0.1:18090`, 화면 `http://127.0.0.1:5180`(Vite, `AI_STUDIO_BACKEND_URL=http://127.0.0.1:18090`) |
+| 닫힌 지출 경로 | SKU 4개 `enabled=false`, `billing-reconciled`·권리 미기재, `real-dispatch-enabled=false`, `vision-model` 비어 있음(신규 미디어 작업은 `MEDIA_VISION_UNAPPROVED` 보류), 설치 등록·기동 확인·`subscription_check`·`readiness_sha256` 없음 |
+
+시작: MariaDB `"C:\Program Files\MariaDB 11.8\bin\mariadbd.exe" --defaults-file=%USERPROFILE%\AI-Studio-RealTest\mariadb\my.ini --bind-address=127.0.0.1 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --default-time-zone=+00:00 --max-connections=300 --console` → 백엔드 `powershell -File %USERPROFILE%\AI-Studio-RealTest\start-backend.ps1` → 화면 `frontend`에서 `$env:AI_STUDIO_BACKEND_URL='http://127.0.0.1:18090'; npm.cmd run dev -- --host 127.0.0.1 --port 5180 --strictPort`. 관리자 생성과 PC 등록은 같은 스크립트에 인자를 붙인다(`start-backend.ps1 admin create --login admin`, `start-backend.ps1 admin register-worker-pc --login admin`, 콘솔 대화형).
+
 현재 코드가 조립하는 원문과 출력 형식은 [IMPL11 프롬프트 보고서](../reports/V2-05C_IMPL11_PROMPTS.md)에 있다.
 
 ### 실제 Vision 입력 준비
@@ -78,7 +91,7 @@ D3의 이용 조건·추가 과금 차단, 구독 확인 및 Windows 격리 근�
 
 1. RV1 종결, V22→V23 보존, 응답 유실·재시작, Windows Job Object의 기존 검증 공백과 D3·U5·공급자 청구 증거를 먼저 확인한다. 회사 PC 시험 승인과 집 PC 운영 승인을 구분한다.
 2. 전용 설치에서 이번 기동을 확인하고 공급자 최대 예약과 요청 제작비 3,000원 상한을 확인한다. L1은 요청 한 건의 지정 교환에 한정한다. 전체 자동 제작 권한은 L1에 포함되지 않으며, 이후 L2 또는 사용자가 지정한 단계별 별도 승인 범위를 따른다. 승인된 백엔드 launcher가 Worker 자식을 시작한다. 별도 REAL Worker 프로세스를 직접 실행하는 단계는 없다. 종료 시 먼저 grant와 지출 상태를 정리하고 백엔드를 정상 종료한 뒤 자식이 종료됐는지 확인한다. [로컬 Worker 가이드](LOCAL_WORKER_GUIDE.md)
-3. 관리자 화면에서 IFNOVA 제작 버튼을 누르고 요청 ID와 비용 상한을 확인한다. 신규 전략은 주제를 입력하지 않아도 DISCOVER에서 후보를 발굴한다. 승인된 대본과 실제 음성으로 길이를 정하고 필요한 승인·불명 결과·비용 가드에서는 보류한다. 자막과 립싱크를 사용하지 않는다. [단계별 실행](V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md)
+3. 관리자 화면에서 IFNOVA 제작 버튼을 누르고 요청 ID와 비용 상한을 확인한다. 신규 전략은 주제를 입력하지 않아도 DISCOVER에서 후보를 발굴한다. 승인된 대본과 실제 음성으로 길이를 정하고 필요한 승인·불명 결과·비용 가드에서는 보류한다. 자막과 립싱크를 사용하지 않는다. 사람이 단계마다 `worker run`을 실행하는 이전 `v2-media-2` [절차](V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md)는 사용하지 않는다.
 4. MP4 해시와 기술·의미 QC, 원장 합계와 통화, 공급자 요청 ID와 실제 Billing Events, 미결 예약을 대조한다. 승인된 최종 결과만 Drive로 전달한다. YouTube 게시 경로는 수동이다.
 5. 오류나 불명 결과가 생기면 해당 grant를 철회하고 필요 시 실행 정책 OFF와 별도 지출 차단을 적용한 뒤 Worker를 종료한다. 공급자 요청의 실행·청구를 확인할 때까지 재발송하지 않는다. 기존 요청 ID와 확정된 파일을 유지한 채 기존 복구 절차를 이용한다.
 

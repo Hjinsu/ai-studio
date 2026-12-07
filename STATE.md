@@ -15,6 +15,42 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C 최초 실제 제작 준비 · 회사 PC 시험 설치 (2026-12-07 KST, Claude Code)
+
+- PR #14 병합 확인. 제품 HEAD `3a4cc62`(`feat/v2-05c-local-worker`). 작업 브랜치 `chore/v2-05c-first-real-prep`(기준 `3a4cc62`). 제품 코드 변경 없음.
+- **Worker 검증 공백 4건 종결.** 근거는 [IMPL3 보고서](docs/reports/V2-05C_IMPL3_READINESS.md)의 RV1 수정·회귀 대응표와 아래 표적 시험이다. 시험은 격리 임시 MariaDB 11.8(127.0.0.1:3357)에서 실행했고 FFmpeg 9.1을 썼다. 결과는 단위 41/41, 통합 11/11, 건너뜀 0이다.
+  - RV1 5건: `CliRunnerTest` 4, `LocalWorkerServerTest` 6, `EditTimelineTest` 16, `LocalWorkerFailureIT` 5. 미확인 종료·grant 보류 원자성, 큰 입력의 기한, 범위·넘침 거부, 재생·역순 호출 거부와 만료 lease, 후보 페이지 탐색을 다룬다.
+  - V22→V23: 기존에는 데이터가 있는 V22 업그레이드 시험이 없었다. `DatabaseUpgradeIT.upgradesV22WorkerAutomationKeepingPausesCountersAndRuns`를 추가했다. 보류 grant, 증가한 카운터, ADOPTED·UNCONFIRMED 실행 행이 V23~V26 적용 뒤 그대로 남는다. 새 열의 기본값과 넓어진 실행 키의 중복 거부도 확인한다.
+  - 응답 유실·재시작: `LocalWorkerFailureIT`의 `restartRollsBackTheUnconfirmedRunWhenTheGrantCannotBePaused`, `restartPausesAnExitedEditWhenAdoptionIsUnconfirmed`와 `LocalWorkerE2eIT` 2(claim 응답 유실 재통지 포함). 재시작 뒤 미채택 결과는 자동 재채택하지 않고 사람 확인으로 보류한다. 이는 설계 §4-4의 안전 동작이며 결함이 아니다.
+  - Windows Job Object: `WindowsJobProcessTest` 6. 실제 Windows Job에서 소유 job 생성, 기한 종료 확인, 취소 범위, 런처 JVM 강제 종료 시 job 닫힘, commit 한도, 외부 job 비호환 거부를 확인한다. `CliRunnerTest`에서 허용 환경과 트리 종료도 확인한다. 실제 구독 CLI를 Job 안에서 실행하는 것은 L1 실행 때 처음 확인된다.
+- **회사 PC 시험 설치.** 위치·주소·시작 명령은 [최초 제작 가이드](docs/guides/OPERATING_WORKER_HOME_PC.md)의 "회사 PC 실제 제작 시험 설치" 절에 있다.
+  - 별도 MariaDB `127.0.0.1:3320`에 DB `ai_studio`와 migration·앱 계정을 분리했다. V1~V26(24건)을 적용하고 앱 권한 템플릿(105 권한)을 넣었다. 실행 정책은 OFF다.
+  - worktree `ai-studio-v2-05c-real-test`(`3a4cc62`)의 JAR로 백엔드 `127.0.0.1:18090`(health UP)과 화면 `127.0.0.1:5180`을 기동했다. REAL Worker 자식은 0개다(미등록이라 대기).
+  - 설치 UUID와 CLI·Node·FFmpeg 경로·해시를 설정에 고정했다: Claude Code 2.1.337, Codex 0.172.0, Node 24.21.0.
+- **누락 자산(사용자 제공 필요).**
+  - NOVA 1.1 승인 원본 6개: 이 PC에서 승인 SHA와 일치하는 파일을 찾지 못했다. 1.0만 있다.
+  - 등록본 `%USERPROFILE%\AI-Studio-UI-Test\characters
+ova.1\{reference.jpg,front.png,front_three_quarter.png,side.png,back_three_quarter.png,back.png}`, `%USERPROFILE%\AI-Studio-UI-Test\characterseferences.json`.
+  - `%USERPROFILE%\AI-Studio-Assetsudio-2026-12-ifnova-r2\sound-features-1.json`.
+  - 음원 155개는 파일·SHA가 모두 일치한다.
+- **구독·공급자 확인.** 공식 문서 기준 결과와 미확인 항목은 DECISIONS.md "D3 구독 CLI 자동 실행의 이용 조건 미확인" 제안에 기록했다. 공급자 요율:
+  - Gemini TTS `gemini-3.8-flash-tts`: 백만 토큰당 입력 $0.50·출력 $9.00(2026-12-31까지). 2027-01-01부터 $1.00·$18.00.
+  - Nano Banana 2 Edit: 1K $0.08/장.
+  - Wan 2.6 i2v flash: 720p $0.05/초.
+  - fal Billing Events에는 `BILLING` 프리셋 키가 필요하다. 잔액이 잠금 기준 아래로 떨어지면 요청이 거부된다.
+  - 모든 SKU 발송에는 `billing-reconciled=true`, 권리 증거 5항목, 최대 청구 검증(Gemini는 기존 위험 수용)이 필요하다. 현재 모두 미기재다.
+- **실제 제작 전 남은 차단.**
+  - D3 이용 조건 결정.
+  - 관리자 생성, IFNOVA 채널·예산 정책·환율 등록(새 DB).
+  - 누락 자산.
+  - 공급자 키와 SKU 권리·청구 증거·활성화.
+  - 운영 PC 등록·기동 확인.
+  - `subscription_check` 2건과 `readiness_sha256` 등록(관리 연결).
+  - U5 Vision 모델 지정과 실제 이미지 입력 시험.
+  - L1 → L2 → `real-dispatch-enabled=true`.
+- 실제 유료 호출·구독 Worker 실행·운영 DB 변경·PR 병합은 하지 않았다. 브랜치는 로컬 커밋까지만 했고 푸시는 사용자 승인 대기다.
+
+
 ### V2-05C-IMPL11 · 운영 Vision, 단일 손실 인코딩, IFNOVA 전략 2 (2026-12-07 KST, Codex)
 
 - [PR #13](https://github.com/Hjinsu/ai-studio/pull/13)의 병합 HEAD `800abefb10f5925ef8182d9525b5ba1b612fe6f4`에서 `feat/v2-05c-real-vision`을 생성했다. 운영 Vision 교환·미디어 제작·전략 지침·V26·앱 권한 템플릿·표적 시험과 문서를 변경했다.
