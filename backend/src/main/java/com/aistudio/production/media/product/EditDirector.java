@@ -33,7 +33,9 @@ final class EditDirector {
             String renderPlanSha256, String pcmSha256, String librarySha256, String featuresSha256,
             List<Map<String, Object>> scenes, Map<String, int[]> segmentsMs, List<EditInput.Shot> shots,
             Map<String, String> clipSha256, List<ActionEvents.Event> events, List<EditInput.Sound> sounds,
-            Map<String, List<String>> candidates, long totalSamples) {}
+            Map<String, List<String>> candidates, long totalSamples,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            List<VisionQuality.Adopted> quality) {}
 
     /** One shot as the composer cuts it. */
     record EditedShot(int useStartFrame, String look, String transitionOut) {}
@@ -125,7 +127,7 @@ final class EditDirector {
         return new Request(SCHEMA, requestId, guidance.version(), GuidancePacks.sha256(guidance.text()),
                 guidance.text(), planSha256, plan.pcmSha256(), library == null ? "" : library.librarySha256(), features.sha256(),
                 sceneText, plan.segmentsMs(), shots, clipSha, events, sounds, candidates,
-                (long) plan.frames() * EditInput.SAMPLES_PER_FRAME);
+                (long) plan.frames() * EditInput.SAMPLES_PER_FRAME, plan.quality());
     }
 
     private static EditInput.Sound sound(AudioLibrary.Sound sound, Long impact) {

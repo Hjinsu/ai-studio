@@ -149,9 +149,12 @@ final class FakeAttemptSuppliers implements AttemptMediaWork.Providers {
 
     @Override
     public Observation review(long operationId, String subject, String resultSha256) {
-        return new Observation.Executed("local-review-" + operationId, "COMPLETED", "PASS",
-                CanonicalJson.sha256(Map.of("subject", subject, "result", resultSha256)), null, proof(operationId),
-                "local fake review");
+        throw new IllegalStateException("Fixture Vision requires stored media");
+    }
+
+    Observation review(long operationId, VisionQuality.Evidence evidence) {
+        return new Observation.Executed("local-review-" + operationId, "COMPLETED", evidence.verdict().name(),
+                evidence.sha256(), null, proof(operationId), evidence.reason());
     }
 
     @Override

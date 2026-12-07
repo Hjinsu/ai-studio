@@ -25,6 +25,9 @@ public class EditTasks {
     public record Task(long id, long requestId, int revision, String inputJson, String inputSha256, String state,
             String planJson, String planSha256) {}
 
+    /** The adopted Codex exchange that authorized the applied plan. Older imports may lack a worker run. */
+    public record ReviewRun(long id, int exchangeAttempt, long leaseEpoch) {}
+
     private final JdbcTemplate jdbc;
     private final LockRetryingTransactions transactions;
 
@@ -38,6 +41,16 @@ public class EditTasks {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM request_automation_grant WHERE production_request_id = ?)
                 """, Boolean.class, requestId));
+    }
+
+    public ReviewRun adoptedReview(Task task) {
+        return jdbc.query("""
+                SELECT id, exchange_attempt, lease_epoch FROM worker_run
+                WHERE production_request_id = ? AND job_id = ? AND exchange_kind = 'EDIT'
+                  AND role = 'CODEX' AND state = 'ADOPTED'
+                ORDER BY id DESC LIMIT 1
+                """, (rs, n) -> new ReviewRun(rs.getLong(1), rs.getInt(2), rs.getLong(3)),
+                task.requestId(), task.id()).stream().findFirst().orElse(null);
     }
 
     /** The newest revision, or null. */
