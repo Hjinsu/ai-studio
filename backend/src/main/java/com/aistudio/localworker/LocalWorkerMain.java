@@ -255,7 +255,12 @@ public final class LocalWorkerMain {
             String result = editRole(token, "CODEX", job, cancelled);
             if (result != null) {
                 publish(exchange.resolve("visionResult").resolve(name), result);
-                client.call("submitted", Map.of("token", token));
+                var submission = Map.of("token", token);
+                try {
+                    client.call("submitted", submission);
+                } catch (java.net.http.HttpTimeoutException unavailable) {
+                    client.call("submitted", submission);
+                }
             }
             return true;
         } finally {

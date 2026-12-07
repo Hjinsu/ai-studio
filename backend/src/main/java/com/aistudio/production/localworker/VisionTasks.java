@@ -121,7 +121,14 @@ public class VisionTasks {
             String result = jdbc.queryForObject("""
                     SELECT result_json FROM production_vision_task WHERE production_request_id=? AND input_sha256=?
                     """, String.class, id, input.hash());
-            return result == null ? null : new Review(request, json.readValue(result, Result.class));
+            if (result == null) {
+                return null;
+            }
+            var verdict = json.readValue(result, Result.class);
+            if (!valid(request, input.hash(), verdict)) {
+                throw new IllegalStateException("Stored Vision verdict failed input validation");
+            }
+            return new Review(request, verdict);
         });
     }
 
