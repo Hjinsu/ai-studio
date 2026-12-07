@@ -12,6 +12,10 @@ Worker를 등록하기 전 두 PC 모두 `config/secrets/application-source.prop
 
 MYBOX 웹에서 **설정 → 계정 및 개인 액세스 토큰 관리 → 토큰 생성**으로 발급한다. 토큰 유효기간은 30·60·90·180일이다. 운영 토큰 보관 위치는 보호된 `C:/AI-Studio/config/secrets/mybox.key`를 사용한다. API는 계정 소유 일반 폴더를 지원하며 공유받은 폴더와 암호 폴더는 지원 범위에서 제외된다. [공식 시작 안내](https://developers.mybox.naver.com/getting-started)
 
+설치의 `scripts/set-mybox-token.ps1`을 실행하면 PAT를 숨김 입력으로 받아 저장한다. 이 스크립트는 기존 토큰이 있는 경우 중단한다. 파일을 쓰는 동안 네트워크 요청은 하지 않는다.
+
+Foley 자동 분석 준비에는 `tools/analyze-foley-evidence.py`로 기존 측정 TSV와 오디오 카탈로그를 대조한다. 결과는 검증용 JSON으로 저장한다. 자동 분석은 기존 사람 확인 필드인 `checkedBy`를 채우지 않는다.
+
 이 설치는 합성 시험 MP4와 SHA-256을 `data/output/mybox-smoke`에 준비했다. 승인된 계정 및 폴더에서 공식 API로 업로드하고, 원격 ID 및 크기 확인 뒤 공식 다운로드로 SHA-256을 대조하는 것이 시험 범위다. 제품의 자동 전달은 아직 구현되지 않았다. [파일 업로드](https://developers.mybox.naver.com/docs/files_upload) · [파일 다운로드](https://developers.mybox.naver.com/docs/files_download)
 
 ## 현재 Windows 표준 설치 · 2026-12-07
