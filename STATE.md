@@ -15,6 +15,13 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL9 통합 및 최초 실제 제작 준비 (2026-12-07 KST, Codex)
+
+- 대상 `feat/v2-05c-local-worker`의 원격 기준 `6f1fabebdddd56ec50256d89348bc8be7aaefcbd`, 구현 `4322bada5bc23fb2dddfce26d17f74982336a918`. [Draft PR #12](https://github.com/Hjinsu/ai-studio/pull/12)를 생성했다. 이전 단위 3/3·통합 3/3을 유지하고 로컬에서 재실행하지 않았다. 최신 HEAD의 CI는 PR 체크에서 확인한다. 병합은 사용자 별도 승인 대상이다.
+- `tools/worker/prepare-vision-frames.ps1`과 [최초 제작 가이드](docs/guides/OPERATING_WORKER_HOME_PC.md)를 반영했다. FFmpeg 9.1로 기존 Fake MP4에서 기본 프레임 6장을 추출해 각 SHA를 확인했고, 기대 SHA 불일치 및 결과 폴더 충돌을 거부했다. 실제 Vision과 음성·연속 움직임은 미검수로 표시한다. migration, API 및 앱 제품 경로 변경은 없다.
+- 사용자 정책에 따라 회사 PC를 운영과 분리한 실제 제작 시험 후보로 준비한다. 회사 PC에서 JDK 21 toolchain, Node 24.21.0, MariaDB 11.8 설치, FFmpeg/ffprobe 9.1, Codex CLI 0.172.0 및 Claude Code 2.1.336을 확인했다. 지정 후보 경로의 음원 카탈로그 155개 및 기존 catalog hash는 일치했다. NOVA 1.1 원본·등록 manifest와 음원 특징 파일은 표준 경로에서 발견되지 않았다. 현재 작업 트리의 전용 .env 및 확인한 프로세스의 직접 API 키 설정도 없었다. 로그인·Drive 계정·공급자 권리·요율·청구 조회는 미검증이다.
+- 실제 제작 차단은 REAL `v2-media-3`의 `AttemptStageWork` 및 실제 Vision 채택 연결, 승인 설계 U5 모델·비용과 D3 과금 차단, 기존 Worker 검증 공백 및 공급자 청구 증거다. L1은 지정 교환 한 건의 승인이고 전체 무인 제작은 후속 별도 승인 범위다. 다음 작업은 이 계약을 확정해 REAL 구성·미디어 품질 검수 경로를 연결하고 시험 설치 승인 근거를 준비하는 것이다. 회사/집 어느 PC에서도 실제 호출·Worker·DB 변경·REAL 활성화는 하지 않았다. Linux 서버는 V2-06으로 보류한다.
+
 ### V2-05C-IMPL9 · 누적 품질 교환 및 Fake Vision · IMPLEMENTED (2026-12-07 KST, Codex)
 
 - 사용자가 IMPL6~8 제품 반영을 승인했다. 원격 `feat/v2-05c-local-worker`의 [PR #11](https://github.com/Hjinsu/ai-studio/pull/11) 병합 HEAD `6f1fabebdddd56ec50256d89348bc8be7aaefcbd`에서 `feat/v2-05c-quality-vision`을 생성했다. 승인된 [V2-05C §6·§7](https://github.com/Hjinsu/ai-studio/blob/c1501b0/docs/v2/V2-05C_LOCAL_WORKER_AND_EDIT_DIRECTOR_DESIGN.md)과 V2-05B §11의 기술·의미 검수 분리, 동결 계보 및 시도 제한을 적용했다.

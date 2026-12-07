@@ -1,15 +1,40 @@
-# 집 PC 운영 Worker 최초 등록
+# 최초 실제 IFNOVA 제작 및 운영 Worker 가이드
 
-회사 PC는 개발·Fake·격리 DB 시험 전용이다. 실제 운영은 집 Windows PC 한 대에서만 한다. 회사 PC에서 만들어진 경로, 사용자, 설치 ID, 활성화 파일, DB를 운영 설정으로 복사하지 않는다. 두 PC의 개발은 각각의 로컬 설정과 DB에서 계속할 수 있다. 회사 PC의 개발·시험 절차는 [로컬 테스트 가이드](LOCAL_TEST_GUIDE.md)를 따른다.
+집 Windows PC는 상시 운영 후보이고, 회사 Windows PC는 개발 및 승인된 일회성 실제 제작 시험 후보이다. 회사 PC의 시험과 집 PC 운영에는 별도 Windows 계정·설치 UUID·MariaDB·비밀 설정·교환 폴더·scratch·결과물 경로를 사용한다. 집 PC의 등록 파일과 운영 DB를 회사 시험에 복제하지 않는다. 회사 PC의 실제 시험도 아래 실행 승인과 청구·품질 근거가 준비된 후 수행한다.
 
-## 운영 배포 승인 뒤 집 PC에서 등록
+## 시작 전 환경 준비
 
-1. 집 PC의 승인된 운영 MariaDB에서만 승인된 migration과 운영 권한 템플릿을 적용한다. 별도 관리 연결로 `app_installation`에 `PRODUCTION`과 집 PC에서 새로 만든 설치 UUID를 준비한다. 동일한 UUID를 집 PC의 로컬 `ai-studio.installation-id` 설정에 둔다.
-2. 집 PC에서 실제 실행할 Claude, Codex, Node, Java 21, FFmpeg 및 ffprobe를 준비한다. 운영 설정에는 집 PC에서 확인한 절대 경로와 CLI·FFmpeg·ffprobe 해시를 넣는다. 교환 폴더, scratch, 캐릭터 및 음원 경로를 각자 설정한다. 등록용 유지관리 연결의 권한과 기존 프로세스·자산 검사 기준은 [로컬 Worker 가이드](LOCAL_WORKER_GUIDE.md)를 따른다.
-3. Worker와 유료 발송을 비활성으로 둔 상태에서, 집 PC의 운영 Windows 계정으로 `admin register-worker-pc --login <관리자>`를 실행한다. 대화형 숨은 입력으로 비밀번호를 확인한다. Windows DPAPI 활성화 파일은 집 PC에서 새로 만든다. 운영 인증 정보, DPAPI 파일, API 키, 실제 운영 DB 데이터는 저장소나 GitHub에 올리지 않는다.
+1. 병합 승인 후 `git fetch origin`으로 승인 제품 브랜치 `origin/feat/v2-05c-local-worker`의 SHA를 확인한다. 승인 SHA를 별도 작업 트리에 체크아웃한다. 개발 및 무과금 회귀에는 [로컬 테스트 가이드](LOCAL_TEST_GUIDE.md)를 적용한다.
+2. Java 21, Node 24 LTS, FFmpeg·ffprobe와 MariaDB 11.8을 확인한다. `java -version`, `node --version`, `ffmpeg -version`, `ffprobe -version`을 확인하고 Gradle에서 받은 JDK는 해당 프로세스에 지정한다. `AI_STUDIO_DB_URL`, `AI_STUDIO_DB_USER`, `AI_STUDIO_DB_PASSWORD`는 대상 설치 전용 DB로 설정하고 운영 migration 및 앱 계정을 구분한다. 승인 전에는 시험용 MariaDB에만 migration을 적용한다.
+3. 프로젝트 루트에서 `gradlew.bat :backend:bootRun`을 실행하고 `/actuator/health`를 확인한다. 별도 터미널의 `frontend`에서 `npm.cmd ci`와 `npm.cmd run dev`를 실행한다. 운영 배포·계정·권한은 [로컬 실행 가이드](LOCAL_RUN_GUIDE.md)와 아래 등록 절차를 함께 따른다.
+4. `claude.cmd --version`, `codex.cmd --version` 및 실행 파일의 승인된 경로·해시를 확인한다. 실행 Windows 계정에서 `claude.cmd auth status`, `codex.cmd login status`로 구독 로그인 방식과 상태를 확인한다. 로그인 상태만으로 구독 자동화 허용, 사용량 한도 또는 추가 과금 차단을 승인하지 않는다. 시험 계정의 실제 키와 토큰은 이 문서나 Git에 넣지 않는다.
+5. NOVA 1.1 승인 원본 6개와 `references.json`을 별도 캐릭터 루트에 등록하고 파일별 SHA와 버전을 확인한다. CC0 라이브러리 `ifnova-audio-2026-12-ops-r2` 155개는 별도 음원 루트에 등록하고 사용 파일의 권리·해시·청취 및 실제 Foley 후보에 필요한 `sound-features-1.json`을 확인한다. [캐릭터 등록](CHARACTER_LIBRARY_GUIDE.md) · [음원 등록](AUDIO_LIBRARY_GUIDE.md)
+6. Gemini TTS, fal Nano Banana 및 Wan에 사용할 키와 청구 조회 권한은 시험 설치의 보호된 설정에 둔다. 승인 SKU의 실제 endpoint, 모델, 단가, 환율, 과금 단위와 실패·재시도 비용을 공식 문서와 계정에서 대조하고 요청별 최대치를 예약한다. TTS 상한 근거 및 fal Billing Events의 요청 ID 귀속·읽기 권한을 실제 발송 전에 확인한다. 키 이름과 REAL 등록 방식은 승인된 실행 구성 문서에 고정한다. [공급자와 청구 준비](../v2/V2-05_PAID_OPERATION_READINESS_PLAN.md)
+7. Drive for Desktop의 별도 폴더와 대상 계정·공유 권한을 확인한다. 현재 앱에서 최종 파일을 내려받고, 승인된 파일만 `AI-Studio/{channelId}/{yyyy-MM}/{contentId}/`에 수동 전달한다. 동일 콘텐츠의 새 revision은 별도 하위 폴더를 사용한다. 로컬 복사와 실제 Drive 동기화 완료를 별도로 확인한다. 제품의 자동 Drive 전달 및 OAuth는 최초 MP4 생성의 선행 조건이 아니다. [전달 설계](../v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md)
+
+## 첫 실제 제작의 현재 차단 항목
+
+| 연결 | 현재 상태 |
+| --- | --- |
+| Claude 작성·Codex 검수, Script/Scenes 동결, Claude EditPlan·Codex 검수 | 기존 Worker 경로와 REAL 권한 경계가 있다. 실제 구독 조건·격리·해당 설치 실행 증거가 필요하다. |
+| Nano Banana·Wan·Gemini TTS, 음성 타임라인 | 개별 어댑터와 타임라인은 구현돼 있다. `v2-media-3` REAL 요청의 `AttemptStageWork`와 실제 공급자 설정 연결은 미구현이다. FAKE bean과 LEGACY 경로를 대신 사용하지 않는다. |
+| 이미지·영상 Vision 및 최종 의미 QC | Fake 해시 계보와 기술 QC가 있다. 승인 설계의 U5 모델·비용, 실제 미디어 입력, 판정 채택과 최종 실패 처리 연결이 필요하다. |
+| 로컬 음원·FFmpeg·전달 | 음원/믹스/FFmpeg/다운로드는 Fake E2E 근거가 있다. 실제 음원 특징 파일, 사용 권리, 실제 파일 QC와 수동 Drive 전달을 확인한다. |
+
+### 실제 Vision 입력 준비
+
+- Codex CLI 0.172.0의 비대화형 `exec --image <FILE>...`는 이미지 한 장 또는 여러 장을 받는다. Claude Code의 이미지 파일 참조 안내는 일반 세션 기능이며, 현재 보호된 `claude -p` 실행 경로에 이미지 여러 장이 실제로 전달되는지는 시험이 필요하다. 두 CLI의 직접 동영상 첨부를 지원하는 공식 계약은 이번 확인 범위에서 찾지 못했다. [Codex CLI 해당 버전](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/exec/src/cli.rs) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) · [Claude Code 파일 참조](https://code.claude.com/docs/en/common-workflows)
+- `tools/worker/prepare-vision-frames.ps1`에 `-Video`, 저장된 원본 해시 `-ExpectedSha256`, `-RequestId`, 샷 또는 final을 뜻하는 `-Subject`, 새 로컬 `-OutputDirectory`를 준다. 동일 볼륨의 임시 폴더에서 JPEG와 manifest를 만든 뒤 이동한다. 샘플 seek 시각은 원본 프레임의 정확한 PTS를 보증하지 않는다. 생성 결과는 입력 자료이며 `NOT_EVALUATED`로 남긴다. 계약 검증 전에는 외부 CLI에 전달하지 않는다.
+- 실제 판정 채택 때는 요청·샷 ID, 원본 미디어 SHA, 프레임 manifest SHA, 각 프레임 SHA, 승인된 참조·대본·장면 해시 및 검수 모델·정책 버전을 함께 검증한다. 정지 프레임은 외형·구도 등에 참고할 수 있다. 연속 움직임, 깜빡임, 립싱크, 내레이션과 효과음의 타이밍·청취 품질은 프레임만으로 통과 처리하지 않는다. 기술 QC는 기존 FFmpeg/ffprobe로 수행하고 의미 판정이 불명확하면 사람 검토로 넘긴다.
+
+## 해당 설치의 등록 승인 뒤 등록
+
+1. 승인된 대상 설치의 MariaDB에 승인 migration과 권한 템플릿을 적용한다. 별도 관리 연결의 `app_installation`에 제품이 요구하는 `PRODUCTION` 유형과 해당 설치 전용 UUID를 준비한다. 같은 UUID를 로컬 `ai-studio.installation-id`에 둔다. 회사 시험 설치의 이 유형은 제품의 REAL 등록 계약에 필요한 값이며 실제 운영 DB와 분리한다.
+2. 대상 PC에서 Claude, Codex, Node, Java 21, FFmpeg 및 ffprobe를 준비하고 확인한 경로와 해시를 설정한다. 교환 폴더, scratch, 캐릭터 및 음원 경로도 해당 설치에 지정한다. 유지관리 연결의 권한과 프로세스·자산 검사 기준은 [로컬 Worker 가이드](LOCAL_WORKER_GUIDE.md)를 따른다.
+3. Worker와 유료 발송을 비활성으로 둔 상태에서, 대상 Windows 계정으로 `admin register-worker-pc --login <관리자>`를 실행한다. 대화형 숨은 입력으로 비밀번호를 확인하고 해당 계정에 새 Windows DPAPI 활성화 파일을 만든다. 인증 정보, DPAPI 파일, API 키 및 DB 데이터는 로컬에 보관한다.
 4. 백엔드를 시작하고 **시스템 → 운영 Worker**에서 환경 확인 결과를 보고 이번 기동을 확인한다. 재시작할 때마다 새 확인이 필요하다. `admin revoke-worker-pc`는 해당 등록과 기동 확인을 무효화한다.
 
-등록과 철회는 일반 백엔드와 분리한 집 PC 유지관리 연결에서 수행한다. 등록은 `operating_pc_registration`의 INSERT, 철회는 `revoked_at` UPDATE와 설치의 `boot_id` UPDATE가 필요하다. 두 명령 모두 해당 행의 조회와 감사 쓰기 권한이 필요하다. 일반 백엔드는 등록 해시 조회와 `boot_id` 갱신 권한만 사용한다.
+등록과 철회는 일반 백엔드와 분리한 해당 설치의 유지관리 연결에서 수행한다. 등록은 `operating_pc_registration`의 INSERT, 철회는 `revoked_at` UPDATE와 설치의 `boot_id` UPDATE가 필요하다. 두 명령 모두 해당 행의 조회와 감사 쓰기 권한이 필요하다. 일반 백엔드는 등록 해시 조회와 `boot_id` 갱신 권한만 사용한다.
 
 `ai-studio.local-worker.cli.{claude,codex,codex-node}-{path,sha256}` 및 `ai-studio.production.media.{ffmpeg,ffprobe}-{path,sha256}`을 운영 PC에 설정한다. `ai-studio.local-worker.activation-file`은 운영 Windows 계정 보호 폴더의 새 파일 경로이고, `ai-studio.local-worker.registration-expires-at`은 합의한 UTC 만료 시각이다. 등록을 갱신할 때는 기존 등록을 먼저 철회한다. 등록 명령 결과를 받지 못하면 DB에 등록이 커밋됐는지와 보호 파일이 만들어졌는지 확인한 뒤 재시도한다.
 
@@ -33,3 +58,13 @@ D3의 이용 조건·추가 과금 차단, 구독 확인 및 Windows 격리 근�
 - `POST /api/v1/operating-worker/requests/{id}/revoke`로 해당 요청의 REAL grant를 철회한다. 이전 grant는 다시 활성화되지 않는다.
 
 승인은 활성 신청에만 적용된다. 실행기가 `begin` 및 직전 재확인, heartbeat, 결과 채택에서 만료·철회·정책 변경·파일 변조를 검사한다. 철회와 OS 프로세스 생성 사이의 짧은 간격은 남으므로, 이미 시작했을 가능성이 있으면 자식을 종료하고 결과 채택을 차단한다. 상태가 불명확한 실행은 기존 수동 확인 및 lease 안전 절차를 따른다.
+
+## 승인 후 시작, 정산 및 중단
+
+1. RV1 종결, V22→V23 보존, 응답 유실·재시작, Windows Job Object의 기존 검증 공백과 D3·U5·공급자 청구 증거를 먼저 확인한다. 회사 PC 시험 승인과 집 PC 운영 승인을 구분한다.
+2. 전용 설치에서 이번 기동을 확인하고 공급자 최대 예약과 요청 제작비 3,000원 상한을 확인한다. L1은 요청 한 건의 지정 교환에 한정한다. 전체 자동 제작 권한은 L1에 포함되지 않으며, 이후 L2 또는 사용자가 지정한 단계별 별도 승인 범위를 따른다. Worker 시작과 종료 단계를 [로컬 Worker 가이드](LOCAL_WORKER_GUIDE.md)에서 확인한다.
+3. 관리자 화면에서 IFNOVA 요청을 생성하고 요청 ID와 비용 상한을 확인한다. 대본·장면 승인, 참조 버전 및 음원 권리를 확인하고 공급자 발송·영상 QC·최종 사람 확인을 순서대로 기록한다. [단계별 실행](V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md)
+4. MP4 해시와 기술·의미 QC, 원장 합계와 통화, 공급자 요청 ID와 실제 Billing Events, 미결 예약을 대조한다. 승인된 최종 결과만 Drive로 전달한다. YouTube 게시 경로는 수동이다.
+5. 오류나 불명 결과가 생기면 해당 grant를 철회하고 필요 시 실행 정책 OFF와 별도 지출 차단을 적용한 뒤 Worker를 종료한다. 공급자 요청의 실행·청구를 확인할 때까지 재발송하지 않는다. 기존 요청 ID와 확정된 파일을 유지한 채 기존 복구 절차를 이용한다.
+
+Linux 이전은 첫 실제 제작 검증 이후 V2-06에서 검토한다. 목표는 집 PC 없이 전체 파이프라인을 실행하는 것이다. 현재 서버의 Ubuntu 24.04.5 LTS, 2 vCPU, RAM 1.9 GiB, 디스크 58 GB 중 가용 52 GB, MariaDB 10.11.14, Java 17, Node/Nginx 미설치를 이후 호환성·렌더 용량 산정에 사용한다.
