@@ -1,5 +1,23 @@
 # 작업 상태
 
+## 2026-12-07 · V2-05C Windows 운영 스크립트 수정
+
+- `tools/windows/common.ps1`은 DACL만 적용한다. 비승격 Windows PowerShell 5.1.19041.6456에서 기존 secrets 폴더에 두 번 적용해 현재 사용자와 SYSTEM만 허용되고 소유자·그룹이 유지됨을 확인했다. PowerShell 7.7.0 x64 임시 실행본에서도 별도 디렉터리의 DACL과 관리자 웹 세션 초기화·재사용을 검증했다.
+- 공통 `configure-home-admin.ps1`은 Utility 모듈과 `-SessionVariable`로 관리자 API 세션을 초기화한다. 기존 관리자 로그인, 시스템 DAY 10,000원·MONTH 100,000원, 쇼츠 3,000원, 지출 OFF를 확인했다. 회사의 1,851.3원/USD 예약 환율을 만료 시각 2026-12-10 14:26 KST 그대로 3320의 V26 DB에 감사 기록과 함께 이전했다. 원본 증거 및 이전 절차는 집 PC의 보호된 백업에 있다.
+- `enter-provider-keys.ps1`은 미등록 키만 숨김 입력으로 받아 기존 환경 확인 스크립트의 비과금 조회를 실행한다. 제품 JAR·DB 스키마 변경 없이 설치본 스크립트만 동기화했다.
+
+## 2026-12-07 · V2-05C 집 PC Windows 표준화 · Codex
+
+- 표준 저장소는 `C:/AI-Studio/app`, 작업 브랜치는 `chore/windows-home-handoff`, 제품 기준은 PR #15의 `304b3565ffb080b3612c6ad5b3a340745d4f1fc3`이다. 원격 제품 브랜치와 번들의 REVISION을 대조했다. 회사 작업 문서에서 시스템 예산, 별도 시험 PC 등록 및 Vision 입력 결과, Foley와 Drive 시험 기록을 인수했다. 별도 회사 소스나 MYBOX 구현은 발견되지 않았다.
+- 집 PC MariaDB 3306의 `ai_studio`만 논리 덤프해 SHA-256을 기록했다. 표준 설치의 독립 3320에 복원하고 기존 DEFINER 및 앱 권한을 복구했다. 복원본에 V19~V26을 적용하고 Flyway 검증과 누락 DEFINER 0건을 확인했다. 기존 서비스와 원본은 보존했다.
+- `:backend:bootJar`, `npm ci`, MariaDB ping, 백엔드 health UP, 프런트엔드 HTTP 200을 확인했다. 3320의 기본 시간대를 UTC로 설정하고 표준 재기동을 확인했다. 기존 관리자·채널·제작 요청 각각 1건 및 DB가 참조하는 작업 파일 29개 SHA-256 일치를 확인했다.
+- IFNOVA en-US 쇼츠, 자막 OFF, `ifnova` 전략 선택, 영상당 3,000원 정책을 확인했다. 제품 `304b356`은 새 IFNOVA 요청에 전략 2를 적용한다. 기존 요청의 동결 전략은 유지한다. 관리자 숨김 입력 전에는 시스템 정책이 일간 6,000원·월간 186,000원이다. 회사의 1,851.3원/USD 유효기간은 12월 10일 14:26 KST이다. 집 DB에는 12월 4일에 만료된 이전 기록만 있어 회사 유효기간을 보존하는 등록이 필요하다. 3종 공급자 키의 저장본은 발견되지 않았다.
+- NOVA 1.0 이미지 6개와 CC0 음원 155개를 설치 및 검증했다. 회사의 Foley 측정 105개와 청취 후보 15개를 `data/output/foley-review-20261207`에 보존했다. 후보 해시 15/15 일치. 한글이 깨진 원본 HTML은 보존하고 라벨을 정정한 `listen-ko.html`을 추가했다. 청취자 확인과 실제 충격 위치 승인 기록은 자료에 없다.
+- Git 미러와 worktree 20개의 HEAD·파일·변경 패치를 보호된 `backup/home-git`에 저장했다. 미러와 표준 저장소의 `git fsck --full` 통과. 기존 worktree 삭제는 일괄 승인 대기다.
+- 집 PC 설치 UUID, Vision 모델 및 실행 파일 해시를 기록했다. DPAPI 등록과 기동 확인은 별도 운영 단계다. Worker, REAL, 자동 제작 실행과 지출은 OFF다. 유료 공급자·Claude 작업·게시·MYBOX 업로드는 실행하지 않았다.
+- MYBOX 공식 개인 PAT, 폴더 생성·파일 업로드 및 다운로드 계약을 확인했고 로컬 합성 MP4와 해시를 준비했다. 제품 자동 전달과 계정 인증은 미완료다.
+- 다음 작업은 관리자 로그인·예산 적용, 비과금 인증, 집 PC DPAPI 등록과 기동 확인이다. MYBOX에서는 승인과 QC 상태를 연결하는 전달 기록과 원격 검증 계약을 검토한다. 문서 변경은 로컬 브랜치에 보존하며 `git diff --check` 및 Gitleaks 문서 diff 검사 통과.
+
 ## 2026-12-07 · V2-05C Windows 표준화
 
 - 제품 원격 HEAD `3a4cc621728a0b00465390181ef73e669172fc30` (PR #14). 로컬 준비 브랜치 `chore/v2-05c-first-real-prep`의 `a0b38d3`를 인수하고 새 fal 키 형식 호환 변경을 적용했다.

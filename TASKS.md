@@ -1,5 +1,12 @@
 # AI Studio — 작업 배정표
 
+## V2-05C · 집 PC Windows 표준화
+
+- **IMPLEMENTED** · PR #15 제품 기준 설치, 집 PC V18 논리 백업·복원 및 V26 migration, 서비스 스모크, 자산·Foley 자료 이전, worktree 20개 백업.
+- **IN PROGRESS** · 관리자 인증과 집 PC 예산 적용, 기존 환율 유효기간 반영, 비과금 API 키 인증, Worker DPAPI 및 기동별 확인.
+- **BLOCKED** · 최초 실제 제작. Foley 청취와 준비 증거, 구독 자동 실행 조건, L1/L2, 공급자 실제 생성·청구 증거, REAL·지출 승인이 필요하다.
+- **PROPOSED** · 재시도 및 원격 검증을 포함한 MYBOX 자동 전달. 공식 PAT 계약 확인과 합성 MP4 준비 완료. 기존 worktree 삭제와 MYBOX 실계정 시험은 별도 승인 대상이다.
+
 ## 현재 우선 작업 · Windows 표준화
 
 - **IMPLEMENTED** · 회사 `C:/AI-Studio` 이전 및 스모크, 원본과 worktree 보존, 집 PC 설치 번들 제공.

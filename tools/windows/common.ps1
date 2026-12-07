@@ -11,14 +11,20 @@ function Read-Key($file) {
  $v
 }
 function Protect-Directory($path) {
- $acl=New-Object Security.AccessControl.DirectorySecurity
- $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
- $acl.SetOwner($sid)
- $acl.SetAccessRuleProtection($true,$false)
- foreach($principal in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))) {
-  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($principal,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+ $directory=Get-Item -LiteralPath $path -Force
+ if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+  throw 'Secret and runtime directories must be ordinary directories.'
  }
- Set-Acl -LiteralPath $path -AclObject $acl
+ $acl=[Security.AccessControl.DirectorySecurity]::new()
+ $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+ # Mark only the DACL as modified. Keep the existing owner, group and SACL.
+ $acl.SetSecurityDescriptorSddlForm("D:P(A;OICI;FA;;;$($sid.Value))(A;OICI;FA;;;SY)",
+  [Security.AccessControl.AccessControlSections]::Access)
+ if ($PSVersionTable.PSEdition -eq 'Desktop') {
+  $directory.SetAccessControl($acl)
+ } else {
+  [IO.FileSystemAclExtensions]::SetAccessControl($directory,$acl)
+ }
 }
 function Maria($tool,$port,$argv,$secret) {
  $previous=$env:MYSQL_PWD
