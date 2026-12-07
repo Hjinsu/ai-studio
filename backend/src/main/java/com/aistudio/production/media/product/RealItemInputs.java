@@ -43,10 +43,9 @@ public final class RealItemInputs {
         }
         if (profile.contentStrategy() != null) {
             // Fixed channel narration style (frozen with the strategy pack); the hook cue is the only addition.
-            var pack = com.aistudio.production.content.ContentStrategies.require(profile.contentStrategy());
-            if (!pack.sha256().equals(profile.contentStrategySha256())) {
-                throw MediaFailure.blocked("MEDIA_STRATEGY_CHANGED", "Content strategy differs from the frozen pack");
-            }
+            var pack = com.aistudio.production.content.ContentStrategies.find(profile.contentStrategy(),
+                    profile.contentStrategySha256()).orElseThrow(() ->
+                            MediaFailure.blocked("MEDIA_STRATEGY_CHANGED", "Content strategy differs from the frozen pack"));
             String style = pack.narrationStyle();
             return hook ? style + " Open the first line as a natural, curious hook." : style;
         }

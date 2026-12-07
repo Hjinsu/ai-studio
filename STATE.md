@@ -15,6 +15,25 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL11 · 운영 Vision, 단일 손실 인코딩, IFNOVA 전략 2 (2026-12-07 KST, Codex)
+
+- [PR #13](https://github.com/Hjinsu/ai-studio/pull/13)의 병합 HEAD `800abefb10f5925ef8182d9525b5ba1b612fe6f4`에서 `feat/v2-05c-real-vision`을 생성했다. 운영 Vision 교환·미디어 제작·전략 지침·V26·앱 권한 템플릿·표적 시험과 문서를 변경했다.
+- REAL 신규 발송은 여전히 운영 Vision 준비 검사를 거친다. 기존 L2 정책에 운영 모델과 Codex 시각 검수 범위를 고정하고 이미지·클립·최종 영상의 원본 SHA와 프레임 목록, 승인 대본/장면·편집·QC 근거를 입력에 결합한다. 채택 결과는 같은 입력 해시와 정책에 묶인다. 프레임이 보증할 수 없는 음성·연속 움직임 등은 미검수 상태다. 품질 거부·불명·복구와 비용 3,000원 상한을 유지한다.
+- 신규 `v2-media-3` 클립은 공급자 원본과 무음 영상 스트림 복사본을 저장한다. 최종 편집 그래프에서 스케일·CFR·편집과 로컬 영상 손실 인코딩을 한 번 수행하고 마지막 mux는 영상 스트림을 복사한다. 기존 정규화본 및 해시 참조는 재생성하지 않는다.
+- 신규 IFNOVA 요청의 `ifnova-strategy-2`가 자유로운 과학·상상 소재 발굴, 근거 검증, NOVA의 상황 체험과 예산 안의 제작을 안내한다. 주제 입력 없이 제작 요청을 시작하는 기존 흐름과 동결된 전략 1, 두 Skill 지침 및 출력 JSON 계약을 유지한다. [프롬프트 확인](docs/reports/V2-05C_IMPL11_PROMPTS.md)
+- `gradlew.bat :backend:test`에서 `VisionTasksTest`, `SubscriptionCliTest`, `ContentStrategyPromptTest`, `FrozenPromptsTest`, `MigrationConventionTest` 표적 단위 25/25를 확인했다. `:backend:integrationTest`의 `LocalWorkerE2eIT`, `AttemptPipelineRequestIT`, `RealWorkerApprovalsIT`, `DatabaseUpgradeIT`, `DatabaseBootstrapIT`, `ContentUpgradeIT`가 통과했다. Vision 채택 fixture에서 L2 Codex 단독, 한 번의 시작·채택, 승인 해시 일치와 미디어 발송 0건을 확인했다. V26은 loopback 임시 MariaDB에만 적용했다. Fake MP4는 38.77초·1080×1920·30fps이며, 클립 12개에서 복사 전후 영상 패킷 SHA가 일치했다. FFmpeg에서 프레임 6장 추출, OpenAPI 생성 타입 일치도 확인했다.
+- 실제 제작 전 운영 모델·구독 이용 조건·추가 과금 차단, 계정별 공급자 요율 및 실제 청구 증거, 기존 Worker 검증 공백, L1 및 L2 실행 범위 확인이 필요하다. 자산과 격리 시험 설치 요구는 [최초 제작 가이드](docs/guides/OPERATING_WORKER_HOME_PC.md)에 있다. 실제 유료 호출·구독 Worker·운영 DB 변경을 하지 않았다.
+- **마무리(2026-12-07 KST, Claude Code 인수):** `d9ff073`의 [CI](https://github.com/Hjinsu/ai-studio/actions/runs/47730261225)는 6/7이었고 Windows 백엔드 단위의 `SubscriptionCliTest.visionAttachesOnlyHashBoundImagesThroughThePinnedCodexChild` 1건이 실패했다. 원인은 시험이다. Windows runner의 `@TempDir`는 8.3 짧은 경로(`RUNNER~1`)인데 `VisionTasks.attachments`는 실제 경로가 아닌 이미지 폴더를 거부한다. 운영 `LocalWorkerMain`은 `--exchange-root`를 `toRealPath()`로 해석하므로 제품 동작은 맞다. 시험만 실제 경로를 쓰도록 수정했고 제품 코드는 바꾸지 않았다. 로컬 `gradlew :backend:test --tests '*SubscriptionCliTest'` 9/9 통과. 수정 커밋의 CI는 PR #14 해당 HEAD에서 확인한다. 기존 시험 결과는 인정하고 전체 재시험·전체 리뷰는 하지 않았다.
+- **실제 제작까지 남은 항목.** IMPL11 범위의 프로그램 구현은 완료다. 아래는 승인·환경 항목이며 코드 변경이 아니다.
+  - 기존 Worker 검증 공백 확인: RV1 종결, V22→V23 보존, 응답 유실·재시작, Windows Job Object. 확인 중 결함이 나오면 그 결함만 수정한다.
+  - D3: 구독 자동화 이용 조건, 사용량 한도, 추가 과금 OFF 확인. 운영 관리 연결에서 `readiness_sha256` 등록.
+  - U5: 운영 계정의 Codex 모델을 `ai-studio.local-worker.vision-model`에 지정하고 실제 이미지 입력을 1회 시험한다. 실제 시험은 승인 후에만 한다.
+  - 공급자 키(`GEMINI_API_KEY`, `FAL_KEY`, `FAL_BILLING_KEY`), 승인 SKU, 환율, 계정별 실제 청구 증거.
+  - 대상 설치: 격리 MariaDB에 V1~V26 적용과 권한 템플릿, `PRODUCTION` 설치 UUID, 운영 PC 등록, 이번 기동 확인.
+  - 자산: NOVA 1.1 원본·등록본 6개와 `references.json`, 음원 155개와 `sound-features-1.json`.
+  - 실행 승인: L1(요청 1건 지정 교환) → 성공 후 L2 → 유료 발송 허용. 제작비 상한 3,000원은 유지한다.
+- PR #14 병합, 실제 유료 호출·구독 Worker 실행, 운영 DB 변경은 사용자 별도 승인 사항이다. 참고: 가이드가 링크한 `V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md`는 수동 `worker run`·`v2-media-2` 기준의 이전 절차다. 현재 흐름은 가이드 §승인 후 시작을 따른다.
+
 ### V2-05C-IMPL10 · REAL 공급자 연결 · IMPLEMENTED (2026-12-07 KST, Codex)
 
 - [PR #12](https://github.com/Hjinsu/ai-studio/pull/12) 병합과 IMPL9 제품 승인 확인. 원격 제품 기준 `c736d5c962e66078b0b9bb31d23081d3340f71bf`에서 `feat/v2-05c-real-production`을 생성했다. 변경은 Attempt 미디어 연결·Wan 복구, 표적 시험, [운영 가이드](docs/guides/OPERATING_WORKER_HOME_PC.md) 및 [프롬프트 보고서](docs/reports/V2-05C_IMPL10_PROMPTS.md)다.

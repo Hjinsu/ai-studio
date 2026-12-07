@@ -154,6 +154,9 @@ public final class LocalWorkerMain {
         }
         String token = task.path("token").asString();
         String name = task.path("requestFile").asString();
+        if ("VISION".equals(task.path("kind").asString(""))) {
+            return vision(task, token, name);
+        }
         if ("EDIT".equals(task.path("kind").asString(""))) {
             return edit(task, token, name);
         }
@@ -211,6 +214,54 @@ public final class LocalWorkerMain {
             publish(exchange.resolve("draftScript").resolve(name), draftEnvelope);
             publish(exchange.resolve("resultScript").resolve(name), reviewEnvelope);
             client.call("submitted", Map.of("token", token));
+            return true;
+        } finally {
+            renewals.shutdownNow();
+        }
+    }
+
+    private boolean vision(JsonNode task, String token, String name) throws IOException, InterruptedException {
+        if (!real || !name.matches("[0-9]+-1-[0-9]+\\.json")) {
+            client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_NAME"));
+            return true;
+        }
+        byte[] request;
+        try {
+            request = read(exchange.resolve("visionRequest").resolve(name));
+        } catch (IOException missing) {
+            client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_MISSING"));
+            return true;
+        }
+        String hash = LocalWorkerProtocol.sha256(request);
+        long requestId = task.path("requestId").asLong();
+        if (requestId <= 0 || !hash.equals(task.path("requestSha256").asString())) {
+            client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_MISMATCH"));
+            return true;
+        }
+        var cancelled = new AtomicBoolean();
+        var renewals = Executors.newSingleThreadScheduledExecutor();
+        renewals.scheduleAtFixedRate(() -> {
+            try {
+                if (client.call("renew", Map.of("token", token)).path("cancelled").asBoolean(true)) {
+                    cancelled.set(true);
+                }
+            } catch (Exception e) {
+                cancelled.set(true);
+            }
+        }, 5, 5, TimeUnit.SECONDS);
+        try {
+            var job = Map.<String, Object>of("kind", "VISION", "request", new String(request, StandardCharsets.UTF_8),
+                    "inputSha256", hash, "imageDirectory", exchange.resolve("visionAssets").resolve(requestId + "-" + hash));
+            String result = editRole(token, "CODEX", job, cancelled);
+            if (result != null) {
+                publish(exchange.resolve("visionResult").resolve(name), result);
+                var submission = Map.of("token", token);
+                try {
+                    client.call("submitted", submission);
+                } catch (java.net.http.HttpTimeoutException unavailable) {
+                    client.call("submitted", submission);
+                }
+            }
             return true;
         } finally {
             renewals.shutdownNow();

@@ -61,23 +61,37 @@ public final class ContentStrategies {
         }
     }
 
-    private static final Map<String, Pack> PACKS = Map.of(IFNOVA, load(IFNOVA, "ifnova-strategy-1", IFNOVA_FILES));
+    private static final Pack LEGACY = load(IFNOVA, "ifnova-strategy-1", Map.of());
+    private static final Pack CURRENT = load(IFNOVA, "ifnova-strategy-2", Map.of(
+            "ifnova/master-prompt.md", "ifnova-v2/master-prompt.md",
+            "ifnova/discovery-strategy.md", "ifnova-v2/discovery-strategy.md",
+            "ifnova/selection-strategy.md", "ifnova-v2/selection-strategy.md",
+            "ifnova/research-strategy.md", "ifnova-v2/research-strategy.md",
+            "ifnova/script-strategy.md", "ifnova-v2/script-strategy.md",
+            "ifnova/direction-strategy.md", "ifnova-v2/direction-strategy.md"));
 
     private ContentStrategies() {}
 
     public static Optional<Pack> find(String id) {
-        return Optional.ofNullable(id == null ? null : PACKS.get(id));
+        return IFNOVA.equals(id) ? Optional.of(CURRENT) : Optional.empty();
+    }
+
+    public static Optional<Pack> find(String id, String sha256) {
+        if (IFNOVA.equals(id) && LEGACY.sha256().equals(sha256)) {
+            return Optional.of(LEGACY);
+        }
+        return find(id).filter(pack -> pack.sha256().equals(sha256));
     }
 
     public static Pack require(String id) {
         return find(id).orElseThrow(() -> new IllegalArgumentException("Unknown content strategy " + id));
     }
 
-    private static Pack load(String id, String version, List<String> names) {
+    private static Pack load(String id, String version, Map<String, String> replacements) {
         Map<String, String> files = new LinkedHashMap<>();
         StringBuilder digest = new StringBuilder(version).append('\n');
-        for (String name : names) {
-            String text = read(name);
+        for (String name : IFNOVA_FILES) {
+            String text = read(replacements.getOrDefault(name, name));
             files.put(name, text);
             digest.append(name).append('\n').append(CanonicalJson.sha256Hex(text)).append('\n');
         }

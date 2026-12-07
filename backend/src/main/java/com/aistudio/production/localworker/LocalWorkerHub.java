@@ -64,7 +64,7 @@ public class LocalWorkerHub {
         }
 
         List<String> roles() {
-            return List.of("CLAUDE", "CODEX"); // an edit plan is reviewed by Codex like a stage draft
+            return VisionTasks.KIND.equals(kind) ? List.of("CODEX") : List.of("CLAUDE", "CODEX");
         }
     }
 
@@ -96,6 +96,7 @@ public class LocalWorkerHub {
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Claimed> claimed = new LinkedHashMap<>();
     private final Map<String, String> lastAdoptedEdit = new LinkedHashMap<>();
+    private VisionTasks vision;
 
     LocalWorkerHub(LocalWorkerMapper mapper, com.aistudio.production.execution.ProductionExecutor executor, WorkerPorts.Files files,
             UserWorkerFlow flow, UserWorkerFlow.Selection selection, EditTasks edits, Path exchange, JsonMapper json,
@@ -119,6 +120,11 @@ public class LocalWorkerHub {
         this.clock = clock;
         this.transactions = transactions;
         this.control = control;
+    }
+
+    LocalWorkerHub withVision(VisionTasks tasks) {
+        this.vision = tasks;
+        return this;
     }
 
     /**
@@ -161,6 +167,14 @@ public class LocalWorkerHub {
             }
         }
         mapper.completeEnded();
+        if (real() && vision != null) {
+            for (long taskId : vision.claimable()) {
+                var task = openVision(taskId, instance);
+                if (task != null) {
+                    return task;
+                }
+            }
+        }
         for (long taskId : edits.claimable(mode)) {
             Map<String, Object> task = openEdit(taskId, instance);
             if (task != null) {
@@ -192,6 +206,36 @@ public class LocalWorkerHub {
         Repeat() {
             super(null, null, false, false);
         }
+    }
+
+    private Map<String, Object> openVision(long taskId, String instance) {
+        var task = vision.read(taskId);
+        if (task == null || busy(task.requestId()) || !vision.ready(task.requestId()) || !vision.eligible(task)) {
+            return null;
+        }
+        var row = mapper.task(task.requestId(), VisionTasks.KIND);
+        if (row == null || row.exhausted()) {
+            return null;
+        }
+        int epoch = mapper.claims(VisionTasks.KIND, task.id(), 1);
+        String filename = task.id() + "-1-" + epoch + ".json";
+        byte[] bytes = task.input().getBytes(StandardCharsets.UTF_8);
+        try {
+            publish(exchange.resolve("visionRequest").resolve(filename), bytes);
+        } catch (IOException failed) {
+            return null;
+        }
+        Integer version = offer(task.requestId(), VisionTasks.KIND, row.id(), VisionTasks.KIND, task.id(), 1, epoch,
+                instance, List.of("CODEX"));
+        if (version == null) {
+            return null;
+        }
+        Instant now = clock.instant();
+        String token = HexFormat.of().formatHex(bytes(24));
+        claimed.put(token, new Claimed(token, instance, VisionTasks.KIND, null, task.requestId(), VisionTasks.KIND,
+                task.id(), 1, epoch, filename, now, now, version));
+        return Map.of("token", token, "kind", VisionTasks.KIND, "requestId", task.requestId(),
+                "requestFile", filename, "requestSha256", task.sha256());
     }
 
     private Map<String, Object> openEdit(long taskId, String instance) {
@@ -357,7 +401,7 @@ public class LocalWorkerHub {
         return transactions.execute(() -> {
             lockRequest(c.requestId());
             boolean allowed = runnableLocked(c)
-                    && (!"CODEX".equals(role) || "EXITED_OK".equals(state(c, "CLAUDE")));
+                    && (!"CODEX".equals(role) || VisionTasks.KIND.equals(c.kind()) || "EXITED_OK".equals(state(c, "CLAUDE")));
             if (real()) {
                 Integer issued = mapper.approvalVersion(c.kind(), c.jobId(), c.attempt(), c.epoch(), role);
                 allowed = allowed && java.util.Objects.equals(c.approvalVersion(), issued)
@@ -416,7 +460,38 @@ public class LocalWorkerHub {
             release(c);
             return "SUPERSEDED";
         }
+        if (VisionTasks.KIND.equals(c.kind())) {
+            return submittedVision(c);
+        }
         return EDIT.equals(c.kind()) ? submittedEdit(c) : submittedStage(c);
+    }
+
+    private String submittedVision(Claimed c) {
+        try {
+            String result = new String(readResult(exchange.resolve("visionResult").resolve(c.name())),
+                    StandardCharsets.UTF_8);
+            boolean adopted = transactions.execute(() -> {
+                guardAdoption(c);
+                try {
+                    if (!vision.adopt(vision.read(c.jobId()), result)) {
+                        return false;
+                    }
+                } catch (IOException invalid) {
+                    return false;
+                }
+                recordAdopted(c);
+                return true;
+            });
+            if (adopted) {
+                lastAdoptedEdit.put(c.instance(), c.token());
+                release(c);
+                return "ADOPTED";
+            }
+        } catch (IOException | RuntimeException invalid) {
+            log.warn("Operational Vision result could not be adopted for request {}", c.requestId());
+        }
+        fail(c, Failure.RESULT_INVALID);
+        return "RESULT_INVALID";
     }
 
     private String submittedStage(Claimed c) {
@@ -595,6 +670,9 @@ public class LocalWorkerHub {
                 // Retain the evidence and require a person before another execution.
                 uncertain = true;
             }
+            if (VisionTasks.KIND.equals(c.kind()) && "EXITED_OK".equals(state(c, "CODEX"))) {
+                uncertain = true;
+            }
             if (uncertain) {
                 mapper.pause(c.requestId(), "WORKER_UNCONFIRMED");
             }
@@ -660,6 +738,9 @@ public class LocalWorkerHub {
             var current = edits.current(c.requestId());
             return current != null && current.id() == c.jobId() && "ISSUED".equals(current.state())
                     && mapper.editWaiting(c.requestId());
+        }
+        if (VisionTasks.KIND.equals(c.kind())) {
+            return vision != null && vision.pending(c.jobId());
         }
         var owner = c.prepared().session().owner();
         return mapper.leaseHeld(owner.requestId(), owner.leaseOwner(), owner.leaseEpoch()) == 1;

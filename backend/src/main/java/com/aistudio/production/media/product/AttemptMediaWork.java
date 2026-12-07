@@ -138,6 +138,9 @@ public final class AttemptMediaWork implements AttemptStageWork {
             check(owner, plan);
             if (real != null) {
                 real.requireVision(context);
+                if (plan.spec().shots().stream().anyMatch(shot -> ProductionSpec.referenceFiles(shot, plan.catalog()).isEmpty())) {
+                    throw new Stop(State.HOLD, "MEDIA_REFERENCE_REQUIRED");
+                }
             }
             attempts.pointTo(owner, plan.specHash(), providers.reviewer());
             for (var open : attempts.open(owner)) {
@@ -238,14 +241,15 @@ public final class AttemptMediaWork implements AttemptStageWork {
             boolean nano = nanoImages != null && !references.isEmpty();
             String imageKey = "image:" + shot.id();
             BigDecimal afterImage = after.add(clipPrice).add(prices.review());
-            var imageVision = new VisionTarget(VisionQuality.Kind.IMAGE, references, "", measured.plan().sha256(), quality);
+            var imageVision = new VisionTarget(VisionQuality.Kind.IMAGE, references, "", measured.plan().sha256(), quality,
+                    shot, null);
             Adopted image = !nano
                     ? reviewed(context, plan, imageKey, ProductionSpec.imageInput(shot, plan.catalog()),
                             prices.image(), afterImage, job -> providers.image(job, shot, references), result -> { },
                             null, imageVision)
                     : reviewed(context, plan, imageKey, nanoImages.identity(shot, references).hash(),
                             nanoImages.maximumKrw(), afterImage, null, result -> { },
-                            target -> sceneImage(context.owner(), target, shot, references), imageVision);
+                            target -> sceneImage(context, target, shot, references), imageVision);
             // an adopted scene image is reused only after its stored file passes verification, before the clip is priced
             String startHash = !nano ? image.resultSha256()
                     : FixtureCatalog.sha256(media.read(context, ProductionStage.IMAGE, image, Role.NORMALIZED_IMAGE));
@@ -259,7 +263,8 @@ public final class AttemptMediaWork implements AttemptStageWork {
                             Role.NORMALIZED_IMAGE), planned.bucketSeconds(), references),
                     result -> ShotTimeline.requireClip(planned, media.frames(context, result), 0), clipPricing,
                     new VisionTarget(VisionQuality.Kind.VIDEO, references, media.stored(context, ProductionStage.IMAGE,
-                            image.target(), Role.NORMALIZED_IMAGE).identity().sha256(), measured.plan().sha256(), quality));
+                            image.target(), Role.NORMALIZED_IMAGE).identity().sha256(), measured.plan().sha256(), quality,
+                            shot, image));
             rendered.add(new AttemptRender.Shot(planned.id(), planned.sceneId(), planned.startFrame(), planned.frames(),
                     planned.overlapBefore(), planned.overlapAfter(), planned.need(), image.target(),
                     media.stored(context, ProductionStage.IMAGE, image.target(), Role.NORMALIZED_IMAGE).identity().sha256(),
@@ -284,9 +289,13 @@ public final class AttemptMediaWork implements AttemptStageWork {
                 throw new IllegalStateException("A sent or closed attempt is never sent again");
             }, null);
         }
+        real.requireVision(context);
         var prepared = prepare.get();
         return new Priced(prepared.quote().currency(), prepared.quote().maximumAmount(),
-                job -> send.apply(job, prepared), prepared.price(), prepared.input().json());
+                job -> {
+                    real.requireVision(context);
+                    return send.apply(job, prepared);
+                }, prepared.price(), prepared.input().json());
     }
 
     /**
@@ -294,20 +303,28 @@ public final class AttemptMediaWork implements AttemptStageWork {
      * renewal or an expired quote does not stop its adopted result. Only an attempt that may still send is quoted now,
      * with the current price, rights, credentials, reference files and exchange rate.
      */
-    private Priced sceneImage(StepOwner owner, Target target, Shot shot, List<Reference> references) {
-        var reserved = attempts.reserved(owner, target);
+    private Priced sceneImage(Context context, Target target, Shot shot, List<Reference> references) {
+        var reserved = attempts.reserved(context.owner(), target);
         if (reserved != null) {
             return new Priced(reserved.currency(), reserved.maximum(), job -> {
                 throw new IllegalStateException("A sent or closed attempt is never sent again");
             }, null);
         }
+        if (real != null) {
+            real.requireVision(context);
+        }
         var prepared = nanoImages.prepare(shot, references);
         return new Priced(prepared.quote().currency(), prepared.quote().maximumAmount(),
-                job -> prepared.send(job.operationId()), prepared.price());
+                job -> {
+                    if (real != null) {
+                        real.requireVision(context);
+                    }
+                    return prepared.send(job.operationId());
+                }, prepared.price());
     }
 
     private record VisionTarget(VisionQuality.Kind kind, List<Reference> references, String predecessorSha256,
-            String contextSha256, List<VisionQuality.Adopted> evidence) {}
+            String contextSha256, List<VisionQuality.Adopted> evidence, Shot shot, Adopted startImage) {}
 
     /** Generates, reviews and, after a rejection, generates again within the approved limit. */
     private Adopted reviewed(Context context, Plan plan, String key, String input, BigDecimal maximum, BigDecimal after,
@@ -318,6 +335,23 @@ public final class AttemptMediaWork implements AttemptStageWork {
             technical.accept(result);
             Target target = attempts.current(owner, key);
             long policy = attempts.policyGeneration();
+            if (real != null) {
+                var evidence = operationalEvidence(context, plan, key, result, vision, policy);
+                Review verdict = attempts.recordOperationalVision(owner, result.operationId(), policy, evidence.verdict(),
+                        evidence.sha256());
+                if (verdict == null) {
+                    continue;
+                }
+                if (verdict == Review.UNCERTAIN) {
+                    decided(owner, "MEDIA_REVIEW_UNCERTAIN", "vision:" + evidence.sha256());
+                }
+                if (verdict != Review.REJECT) {
+                    vision.evidence().add(new VisionQuality.Adopted(result.operationId(), null, policy, evidence));
+                    return result;
+                }
+                authorize(owner, Kind.QUALITY_RETRY, target, null, maximum, after, "MEDIA_QUALITY_LIMIT");
+                continue;
+            }
             String subject = "review:" + key + "." + target.generation() + "." + target.retry() + ".p" + policy;
             VisionQuality.Evidence evidence = providers instanceof FakeAttemptSuppliers
                     ? fixtureEvidence(context, plan, key, result, vision) : null;
@@ -351,11 +385,33 @@ public final class AttemptMediaWork implements AttemptStageWork {
 
     private VisionQuality.Evidence fixtureEvidence(Context context, Plan plan, String key, Adopted result,
             VisionTarget vision) {
+        var input = visionInput(context, plan, key, result, vision);
+        Role role = vision.kind() == VisionQuality.Kind.IMAGE ? Role.NORMALIZED_IMAGE : Role.NORMALIZED_VIDEO;
+        return VisionQuality.fixture(input, media.read(context, ProductionStage.IMAGE, result, role));
+    }
+
+    private VisionQuality.Evidence operationalEvidence(Context context, Plan plan, String key, Adopted result,
+            VisionTarget vision, long policy) {
+        var input = visionInput(context, plan, key, result, vision);
+        try {
+            var reviewed = real.vision().shot(context, input, vision.shot(), result, vision.startImage(), policy);
+            if (reviewed == null) {
+                throw new Stop(State.HOLD, com.aistudio.production.localworker.VisionTasks.PENDING);
+            }
+            return new VisionQuality.Evidence(VisionQuality.SCHEMA, reviewed.input().model(), input,
+                    Review.valueOf(reviewed.result().verdict()), reviewed.result().reason(),
+                    reviewed.input().notEvaluated(), reviewed);
+        } catch (java.io.IOException e) {
+            throw MediaFailure.retry("MEDIA_VISION_INPUT_INVALID", "Could not stage approved Vision attachments", e);
+        }
+    }
+
+    private VisionQuality.Input visionInput(Context context, Plan plan, String key, Adopted result,
+            VisionTarget vision) {
         Role role = vision.kind() == VisionQuality.Kind.IMAGE ? Role.NORMALIZED_IMAGE : Role.NORMALIZED_VIDEO;
         var stored = media.stored(context, ProductionStage.IMAGE, result.target(), role);
-        var input = new VisionQuality.Input(vision.kind(), key, stored.identity().sha256(), plan.scriptHash(),
+        return new VisionQuality.Input(vision.kind(), key, stored.identity().sha256(), plan.scriptHash(),
                 plan.specHash(), vision.references(), vision.predecessorSha256(), vision.contextSha256());
-        return VisionQuality.fixture(input, media.read(context, ProductionStage.IMAGE, result, role));
     }
 
     /** One logical effect until its current attempt has an adopted result. Unknown outcomes are only ever queried. */

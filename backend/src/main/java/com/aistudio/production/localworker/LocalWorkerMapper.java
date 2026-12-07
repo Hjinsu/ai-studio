@@ -173,6 +173,8 @@ interface LocalWorkerMapper {
             SELECT DISTINCT w.production_request_id FROM worker_run w
             JOIN request_automation_grant g ON g.production_request_id = w.production_request_id
             WHERE g.mode = #{mode} AND (w.state IN ('STARTING', 'RUNNING')
+               OR (w.exchange_kind = 'VISION' AND w.exit_class = 'OK' AND w.state IN ('EXITED', 'PUBLISHED')
+                   AND EXISTS (SELECT 1 FROM production_vision_task t WHERE t.id = w.job_id AND t.result_json IS NULL))
                OR (w.exchange_kind = 'EDIT' AND w.exit_class = 'OK' AND w.state IN ('EXITED', 'PUBLISHED')
                    AND EXISTS (SELECT 1 FROM production_edit_task t
                                WHERE t.id = w.job_id AND t.production_request_id = w.production_request_id

@@ -144,7 +144,7 @@ final class MotionProbe {
      * {@code i + 2}, the same measure as {@link #analyze}. Zero means no displaced texture.
      */
     static double[] frameStrengths(byte[] samples) {
-        int frames = samples.length / FRAME_BYTES;
+        int frames = frameCount(samples);
         if (frames < 4 || frames > MAX_CLIP_FRAMES || samples.length % FRAME_BYTES != 0) {
             throw MediaFailure.blocked("MEDIA_MOTION_PROBE", "Invalid clip samples for event analysis");
         }
@@ -153,6 +153,10 @@ final class MotionProbe {
             strengths[i] = localizedMotion(samples, i * FRAME_BYTES, (i + 2) * FRAME_BYTES);
         }
         return strengths;
+    }
+
+    static int frameCount(byte[] samples) {
+        return samples.length / FRAME_BYTES;
     }
 
     /** @param source filters, ending with a comma, that cut the clip to what the edit shows; empty for the whole clip */

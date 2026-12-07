@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -79,7 +80,8 @@ class RealWorkerApprovalsIT {
         RealWorkerApprovals fixtureApproval(JdbcTemplate jdbc, BudgetControlLock control,
                 LockRetryingTransactions transactions, LocalWorkerMapper mapper, MediaProfileMapper profiles,
                 AuditService audit, JsonMapper json) {
-            return new RealWorkerApprovals(jdbc, control, transactions, mapper, profiles, audit, json, READY::get);
+            return new RealWorkerApprovals(jdbc, control, transactions, mapper, profiles, audit, json, READY::get)
+                    .withVisionModel("approved-test-model");
         }
     }
 
@@ -221,7 +223,51 @@ class RealWorkerApprovalsIT {
                 SELECT COUNT(*) FROM audit_event WHERE action = 'REAL_WORKER_RUN_DENIED'
                 """, Integer.class)).isEqualTo(4);
         hub.closeAll();
+        verifyVisionExchange(actor, admin.id());
         READY.set(false);
+    }
+
+    private void verifyVisionExchange(Actor actor, long adminId) throws Exception {
+        long requestId = request(actor);
+        transactions.run(() -> {
+            control.shared();
+            approvals.grantUserStart(requestId, adminId);
+        });
+        long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id=? AND stage='IMAGE'",
+                Long.class, requestId);
+        jdbc.update("""
+                UPDATE production_request SET status='RUNNING',lease_owner='vision-test',lease_epoch=1,
+                    lease_until=UTC_TIMESTAMP(6)+INTERVAL 3 MINUTE WHERE id=?
+                """, requestId);
+        var tasks = new VisionTasks(jdbc, json, approvals, mapper, control, transactions, "approved-test-model",
+                exchange.toString());
+        var context = new com.aistudio.production.contract.MediaStageWork.Context(
+                new StepOwner(requestId, step, "vision-test", 1), 1, 1, 1, 1, 1, ProductionStage.IMAGE,
+                "{}", EVIDENCE, List.of(), () -> false, false);
+        assertThat(tasks.request(context, "IMAGE", EVIDENCE, List.of("VISUAL"), List.of(), Map.of(),
+                List.of(new VisionTasks.Image(new byte[] {1,2,3,4,5,6,7,8}, null)))).isNull();
+        jdbc.update("UPDATE production_step SET status='RETRY_WAIT',last_error_code=? WHERE id=?", VisionTasks.PENDING, step);
+        jdbc.update("UPDATE production_request SET lease_owner=NULL,lease_until=NULL WHERE id=?", requestId);
+        var hub = fixtureHub().withVision(tasks);
+        String instance = UUID.randomUUID().toString();
+        var offer = hub.claim(instance);
+        assertThat(offer).containsEntry("kind", VisionTasks.KIND);
+        String token = (String) offer.get("token");
+        assertThat(hub.begin(instance, token, "CLAUDE")).isFalse();
+        assertThat(hub.begin(instance, token, "CODEX")).isTrue();
+        assertThat(hub.begin(instance, token, "CODEX")).isFalse();
+        var result = new VisionTasks.Result(VisionTasks.SCHEMA, (String) offer.get("requestSha256"), "PASS",
+                Map.of("VISUAL", "PASS"), "Fixture evidence");
+        LocalWorkerHub.publish(exchange.resolve("visionResult").resolve((String) offer.get("requestFile")),
+                json.writeValueAsBytes(result));
+        hub.ended(instance, token, "CODEX", "OK");
+        assertThat(hub.submitted(instance, token)).isEqualTo("ADOPTED");
+        assertThat(hub.submitted(instance, token)).isEqualTo("ADOPTED");
+        assertThat(jdbc.queryForObject("SELECT last_error_code FROM production_step WHERE id=?", String.class, step)).isNull();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM worker_run WHERE production_request_id=? AND exchange_kind='VISION' AND state='ADOPTED'
+                """, Integer.class, requestId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation", Integer.class)).isZero();
     }
 
     private LocalWorkerHub fixtureHub() throws Exception {

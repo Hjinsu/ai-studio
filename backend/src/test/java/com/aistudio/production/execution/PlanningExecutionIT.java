@@ -444,7 +444,7 @@ class PlanningExecutionIT {
             assertThat(profile.contentStrategy()).isEqualTo("ifnova");
             assertThat(profile.prompts().outputSchema()).isEqualTo(WorkerInstructions.OUTPUT_SCHEMA);
             assertThat(profile.prompts().worker().get(ProductionStage.SCRIPT).text())
-                    .contains("# IFNOVA — SCIENCE CONTENT MASTER PROMPT v1.0");
+                    .contains("# IFNOVA 채널 원칙");
             assertThat(profile.prompts().narrationStyle()).startsWith("Speak like a charismatic native American English");
             // server defense: a channel row changed outside the service never yields a mismatched IFNOVA request
             root().update("UPDATE channel SET language = 'ko-KR' WHERE id = ?", ifnova);

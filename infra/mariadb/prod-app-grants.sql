@@ -68,6 +68,8 @@ GRANT UPDATE (state, exit_class, updated_at) ON @DB@.worker_run TO '@APP_USER@'@
 -- V23 (V2-05C): edit director and person-approved resume
 GRANT SELECT, INSERT ON @DB@.production_edit_task TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (state, plan_json, plan_sha256, reject_reason, updated_at) ON @DB@.production_edit_task TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_vision_task TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (result_json) ON @DB@.production_vision_task TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (approved_retries) ON @DB@.worker_task TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT ON @DB@.app_installation TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (boot_id) ON @DB@.app_installation TO '@APP_USER@'@'@APP_HOST@';

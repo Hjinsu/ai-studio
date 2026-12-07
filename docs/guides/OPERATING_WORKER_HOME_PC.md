@@ -19,11 +19,11 @@
 | 연결 | 현재 상태 |
 | --- | --- |
 | Claude 작성·Codex 검수, Script/Scenes 동결, Claude EditPlan·Codex 검수 | 기존 Worker 경로와 REAL 권한 경계가 있다. 실제 구독 조건·격리·해당 설치 실행 증거가 필요하다. |
-| Nano Banana·Wan·Gemini TTS, 음성 타임라인 | `v2-media-3` REAL `AttemptStageWork`에 기존 어댑터를 연결했다. 운영 Vision 채택 전에는 신규 작업을 `MEDIA_VISION_UNAPPROVED`로 보류한다. `ai-studio.production.media.real-attempt-suppliers` 및 유료 발송은 기본 OFF다. |
-| 이미지·영상 Vision 및 최종 의미 QC | Fake 해시 계보와 기술 QC가 있다. 승인 설계의 U5 모델·비용, 실제 미디어 입력, 판정 채택과 최종 실패 처리 연결이 필요하다. |
-| 로컬 음원·FFmpeg·전달 | 음원/믹스/FFmpeg/다운로드는 Fake E2E 근거가 있다. 운영 음원 특징 파일, 권리, 실제 파일 QC와 수동 Drive 전달을 확인한다. 최종 합성은 단일 그래프지만 기존 클립 정규화도 별도 손실 인코딩을 하므로 공급자 원본부터 최종본까지 손실 1회는 아직 달성하지 않았다. |
+| Nano Banana·Wan·Gemini TTS, 음성 타임라인 | `v2-media-3` REAL 경로가 기존 어댑터를 사용한다. 승인된 Vision 모델과 운영 승인 근거가 없으면 신규 작업을 `MEDIA_VISION_UNAPPROVED`로 보류한다. REAL 공급자와 유료 발송은 기본 OFF다. |
+| 이미지·영상 Vision 및 최종 시각 QC | L2의 모델 고정 Codex 교환을 구현했다. 이미지/샘플을 SHA에 묶고 승인된 검수 항목만 채택한다. 실제 운영 계정의 모델 입력, 구독 조건·추가 과금과 기존 Worker 검증 공백은 확인 대기다. |
+| 로컬 음원·FFmpeg·전달 | 신규 클립 무음 파생본은 스트림 복사로 만든다. 최종 그래프가 해상도·CFR·편집과 로컬 영상 손실 인코딩을 한 번 수행한다. 기존 파일은 동결된 해시로 재사용한다. 운영 음원 특징·권리 및 수동 Drive 전달은 확인 대상이다. |
 
-회사 PC의 실제 제작 시험 준비 파일과 설정은 다음과 같다.
+회사 PC의 실제 제작 시험 준비 파일과 설정은 다음과 같다. V26은 승인된 격리 시험 설치에 먼저 적용하고 `infra/mariadb/prod-app-grants.sql`의 Vision 테이블 권한을 사용한다.
 
 | 준비물 | 설치 위치 및 확인 |
 | --- | --- |
@@ -33,13 +33,14 @@
 | 시험 DB·설정·키 | 별도 MariaDB의 DB·전용 계정과 회사 시험 설치의 보호된 로컬 설정을 제공한다. `AI_STUDIO_DB_URL`, `AI_STUDIO_DB_USER`, `AI_STUDIO_DB_PASSWORD`, `GEMINI_API_KEY`, `FAL_KEY`, `FAL_BILLING_KEY`를 백엔드 프로세스에서만 제공한다. 운영 DB·DPAPI·비밀을 복사하지 않는다. |
 | Google Drive | 시험용 대상 계정·공유 권한·동기화 폴더 경로를 확인한다. 초기 사용은 승인된 최종 파일의 수동 전달이다. |
 
-현재 코드가 조립하는 원문과 출력 형식은 [IMPL10 프롬프트 보고서](../reports/V2-05C_IMPL10_PROMPTS.md)에 있다.
+현재 코드가 조립하는 원문과 출력 형식은 [IMPL11 프롬프트 보고서](../reports/V2-05C_IMPL11_PROMPTS.md)에 있다.
 
 ### 실제 Vision 입력 준비
 
 - Codex CLI 0.172.0의 비대화형 `exec --image <FILE>...`는 이미지 한 장 또는 여러 장을 받는다. Claude Code의 이미지 파일 참조 안내는 일반 세션 기능이며, 현재 보호된 `claude -p` 실행 경로에 이미지 여러 장이 실제로 전달되는지는 시험이 필요하다. 두 CLI의 직접 동영상 첨부를 지원하는 공식 계약은 이번 확인 범위에서 찾지 못했다. [Codex CLI 해당 버전](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/exec/src/cli.rs) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) · [Claude Code 파일 참조](https://code.claude.com/docs/en/common-workflows)
-- `tools/worker/prepare-vision-frames.ps1`에 `-Video`, 저장된 원본 해시 `-ExpectedSha256`, `-RequestId`, 샷 또는 final을 뜻하는 `-Subject`, 새 로컬 `-OutputDirectory`를 준다. 동일 볼륨의 임시 폴더에서 JPEG와 manifest를 만든 뒤 이동한다. 샘플 seek 시각은 원본 프레임의 정확한 PTS를 보증하지 않는다. 생성 결과는 입력 자료이며 `NOT_EVALUATED`로 남긴다. 계약 검증 전에는 외부 CLI에 전달하지 않는다.
-- 실제 판정 채택 때는 요청·샷 ID, 원본 미디어 SHA, 프레임 manifest SHA, 각 프레임 SHA, 승인된 참조·대본·장면 해시 및 검수 모델·정책 버전을 함께 검증한다. 정지 프레임은 외형·구도 등에 참고할 수 있다. 연속 움직임, 깜빡임, 립싱크, 내레이션과 효과음의 타이밍·청취 품질은 프레임만으로 통과 처리하지 않는다. 기술 QC는 기존 FFmpeg/ffprobe로 수행하고 의미 판정이 불명확하면 사람 검토로 넘긴다.
+- 운영 경로는 로컬 FFmpeg에서 30fps 기준으로 프레임을 샘플링하고 각 시각·SHA를 교환에 붙인다. `prepare-vision-frames.ps1`은 운영 실행과 별개인 로컬 입력 확인 도구다.
+- 검증을 끝낸 뒤 `ai-studio.local-worker.vision-model`에 운영 계정에서 확인한 Codex 모델을 지정한다. 해당 모델과 L2의 Vision 범위를 준비 근거와 실행 정책 SHA에 묶어 승인한다. L1은 기존 지정 단계 검증용이며 Vision 신규 승인 범위는 L2다. 실제 운영 전까지 REAL 모드·유료 발송 설정을 활성화하지 않는다.
+- 판정은 승인 입력과 이미지 해시가 같은 경우에만 채택한다. 연속 움직임, 깜빡임, 립싱크, 내레이션·효과음의 타이밍과 청취 품질은 정지 샘플만으로 통과 처리하지 않는다. 기술 QC는 기존 FFmpeg/ffprobe를 사용하고 근거가 부족한 의미 판정은 사람 확인으로 넘긴다.
 
 ## 해당 설치의 등록 승인 뒤 등록
 
@@ -77,7 +78,7 @@ D3의 이용 조건·추가 과금 차단, 구독 확인 및 Windows 격리 근�
 
 1. RV1 종결, V22→V23 보존, 응답 유실·재시작, Windows Job Object의 기존 검증 공백과 D3·U5·공급자 청구 증거를 먼저 확인한다. 회사 PC 시험 승인과 집 PC 운영 승인을 구분한다.
 2. 전용 설치에서 이번 기동을 확인하고 공급자 최대 예약과 요청 제작비 3,000원 상한을 확인한다. L1은 요청 한 건의 지정 교환에 한정한다. 전체 자동 제작 권한은 L1에 포함되지 않으며, 이후 L2 또는 사용자가 지정한 단계별 별도 승인 범위를 따른다. 승인된 백엔드 launcher가 Worker 자식을 시작한다. 별도 REAL Worker 프로세스를 직접 실행하는 단계는 없다. 종료 시 먼저 grant와 지출 상태를 정리하고 백엔드를 정상 종료한 뒤 자식이 종료됐는지 확인한다. [로컬 Worker 가이드](LOCAL_WORKER_GUIDE.md)
-3. 관리자 화면에서 IFNOVA 요청을 생성하고 요청 ID와 비용 상한을 확인한다. 대본·장면 승인, 참조 버전 및 음원 권리를 확인하고 공급자 발송·영상 QC·최종 사람 확인을 순서대로 기록한다. [단계별 실행](V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md)
+3. 관리자 화면에서 IFNOVA 제작 버튼을 누르고 요청 ID와 비용 상한을 확인한다. 신규 전략은 주제를 입력하지 않아도 DISCOVER에서 후보를 발굴한다. 승인된 대본과 실제 음성으로 길이를 정하고 필요한 승인·불명 결과·비용 가드에서는 보류한다. 자막과 립싱크를 사용하지 않는다. [단계별 실행](V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md)
 4. MP4 해시와 기술·의미 QC, 원장 합계와 통화, 공급자 요청 ID와 실제 Billing Events, 미결 예약을 대조한다. 승인된 최종 결과만 Drive로 전달한다. YouTube 게시 경로는 수동이다.
 5. 오류나 불명 결과가 생기면 해당 grant를 철회하고 필요 시 실행 정책 OFF와 별도 지출 차단을 적용한 뒤 Worker를 종료한다. 공급자 요청의 실행·청구를 확인할 때까지 재발송하지 않는다. 기존 요청 ID와 확정된 파일을 유지한 채 기존 복구 절차를 이용한다.
 

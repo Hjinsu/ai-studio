@@ -230,6 +230,12 @@ public class EffectAttemptService {
         });
     }
 
+    /** Registers authenticated subscription evidence. The Worker approval accounts for execution independently of media. */
+    public Review recordOperationalVision(StepOwner owner, long operationId, long policy, Review outcome,
+            String detailSha256) {
+        return recordVerdict(owner, operationId, policy, outcome, detailSha256);
+    }
+
     /** The first verdict of a (result, revision, policy, reviewer) is adopted; a later, different one is not recorded. */
     private Review storeVerdict(StepOwner owner, long operationId, long policy, Review outcome, String detailSha256) {
         Attempt attempt = requireAttempt(owner, operationId);
