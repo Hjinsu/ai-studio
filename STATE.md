@@ -49,6 +49,17 @@ ova.1\{reference.jpg,front.png,front_three_quarter.png,side.png,back_three_quar
   - U5 Vision 모델 지정과 실제 이미지 입력 시험.
   - L1 → L2 → `real-dispatch-enabled=true`.
 - 실제 유료 호출·구독 Worker 실행·운영 DB 변경·PR 병합은 하지 않았다. 브랜치는 로컬 커밋까지만 했고 푸시는 사용자 승인 대기다.
+- **후속(같은 날): 구독 방식 유지와 환경 준비.**
+  - 사용자는 Claude·Codex 구독 로그인 자동 실행을 유지하기로 했다. 약관상 자동 실행 허용은 "미확인" 그대로 `readiness-evidence.md` 초안과 DECISIONS.md 제안에 남긴다. 허용됐다고 등록하지 않는다.
+  - 설치 폴더에 세 파일을 추가했다(Git 밖).
+    - `set-provider-key.ps1`: 키를 화면에 표시하지 않고 저장한다.
+    - `register-readiness.ps1`: 사용자가 항목마다 y로 확인할 때만 `subscription_check`와 `readiness_sha256`을 쓴다. `account_sha256`은 소문자 계정 이메일의 SHA-256, `arguments_sha256`은 `SubscriptionCli` 고정 인자 한 줄의 SHA-256으로 정했다(코드는 이 두 값을 비교하지 않는다).
+    - `readiness-evidence.md`: 준비 근거 초안.
+  - NOVA 1.0: 원본·등록본 6개가 `nova-1.0-references.json`의 SHA와 일치한다. 등록본은 `AI-Studio-UI-Test\characters
+ova.0`이다. `references.json`은 사용자 확인 전이라 설치하지 않았다. 코드는 버전을 고정하지 않으며, manifest에 적힌 파일만 신규 요청에 고정한다.
+  - `sound-features-1.json`: 어디에도 없다. 승인 생성 도구도 없다(사람 청취 설계). 없으면 Foley 없이 렌더하므로 차단 사유가 아니다.
+  - Drive for Desktop은 회사 PC에 설치돼 있지 않다.
+  - 관리자 생성은 콘솔 숨은 입력(`System.console()`)이 필요해 사용자가 실행해야 한다. 채널·예산·환율은 관리자 로그인 뒤 화면에서 등록한다. 채널 설정의 "콘텐츠 전략 = IFNOVA"와 "자체 자막 꺼짐"이 전략 2와 v2-media-3 조건이다.
 
 
 ### V2-05C-IMPL11 · 운영 Vision, 단일 손실 인코딩, IFNOVA 전략 2 (2026-12-07 KST, Codex)

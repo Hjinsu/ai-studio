@@ -41,6 +41,10 @@
 | 시험 MariaDB | `127.0.0.1:3320`, 데이터 `%USERPROFILE%\AI-Studio-RealTest\mariadb`. DB `ai_studio`, 계정 `ai_studio_migrate`(DDL)·`ai_studio_app`(권한 템플릿). V1~V26 적용, 실행 정책 OFF. 작업 DB(3306)·운영 DB와 분리 |
 | 설정·시작 | `%USERPROFILE%\AI-Studio-RealTest\application-realtest.properties`(비밀 없음), `start-backend.ps1`. 비밀은 `secrets\`(사용자 전용 ACL)의 `db-*.pw`, `gemini.key`, `fal.key`, `fal-billing.key`에서 백엔드 프로세스에만 넘긴다. `ANTHROPIC_`·`OPENAI_`·`CODEX_API` 등 금지 접두사 환경변수는 시작 시 제거한다 |
 | 교환·저장 | `%USERPROFILE%\AI-Studio-RealTest\{exchange,storage,scratch,research-verified}` |
+| 사용자 입력 도구 | `set-provider-key.ps1 <gemini, fal, fal-billing 중 하나>`(키를 화면에 표시하지 않고 `secrets\*.key`에 저장). `register-readiness.ps1`: 관리 연결로 `subscription_check`를 등록한다. 사용자가 항목마다 y로 확인한 경우에만 쓴다. `-Readiness`는 준비 근거 문서 해시를 등록한다. `readiness-evidence.md`는 준비 근거 초안이며, 약관상 자동 실행 허용은 "미확인"으로 적는다 |
+| 캐릭터 | 회사 PC에는 NOVA 1.0만 있다(6개 SHA가 `nova-1.0-references.json`과 일치, 328×690 PNG 5장과 1678×937 통합 시트). 1.1은 226×433 저해상도에 회색 배경이다. 사용자가 1.0 사용을 확인하면 `docs/guides/nova-1.0-references.json`을 `%USERPROFILE%\AI-Studio-UI-Test\characters\references.json`으로 복사한다. 그러면 신규 요청이 1.0을 고정한다. 파일명·버전은 바꾸지 않는다 |
+| 음원 특징 | `sound-features-1.json`은 어느 worktree·데이터 폴더에도 없고 승인된 자동 생성 도구도 없다(사람이 청취·확인해 `checkedBy`를 기록하는 설계). 파일이 없으면 행동 효과음 없이 배경음만으로 렌더한다. 제작 차단 사유는 아니다 |
+| Google Drive | 회사 PC에 Drive for Desktop이 설치돼 있지 않다. 설치·로그인하거나, 승인된 최종 MP4를 브라우저로 `AI-Studio/{channelId}/{yyyy-MM}/{contentId}/`에 수동 업로드한다 |
 | 주소 | 백엔드 `http://127.0.0.1:18090`, 화면 `http://127.0.0.1:5180`(Vite, `AI_STUDIO_BACKEND_URL=http://127.0.0.1:18090`) |
 | 닫힌 지출 경로 | SKU 4개 `enabled=false`, `billing-reconciled`·권리 미기재, `real-dispatch-enabled=false`, `vision-model` 비어 있음(신규 미디어 작업은 `MEDIA_VISION_UNAPPROVED` 보류), 설치 등록·기동 확인·`subscription_check`·`readiness_sha256` 없음 |
 
