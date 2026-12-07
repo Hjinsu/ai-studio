@@ -1,5 +1,19 @@
 # 최초 실제 IFNOVA 제작 및 운영 Worker 가이드
 
+`application-source.properties`의 Windows 경로는 `C:/AI-Studio/...`처럼 슬래시로 적는다. Java Properties는 홑 역슬래시를 이스케이프 문자로 해석한다. 보호 FFmpeg 오류를 재현할 때는 실행 파일 직접 호출에 더해 Spring이 실제 설정 파일을 읽은 상태에서 보호 미디어 실행기의 준비 상태를 확인한다.
+
+Windows 설치 스크립트 수정본은 `tools/windows`에서 관리한다. 기존 설치에서는 해당 스크립트만 `C:/AI-Studio/scripts`에 반영한다. `enter-provider-keys.ps1`은 미등록 키의 숨김 입력과 비과금 조회를 진행한다. `configure-home-admin.ps1`은 설치의 관리자 암호를 숨김 입력으로 받아 시스템 일간·월간 정책을 적용하고 지출 OFF를 확인한다. 스크립트는 secrets 디렉터리의 소유자나 감사 설정을 수정하지 않는다.
+
+Worker를 등록하기 전 두 PC 모두 `config/secrets/application-source.properties`에 `ai-studio.production.media.enabled=true`와 FFmpeg, ffprobe, 글꼴 각각의 절대 경로 및 SHA-256을 설정한다. 글꼴 속성은 `ai-studio.production.media.font-path`, `font-sha256`, `font-family`다. 기존 승인 글꼴은 Noto Sans KR Bold OTF 및 SIL OFL 라이선스이며 해시는 [V2-04 검증 기록](../reports/V2-04_PRODUCT_REPORT.md)에 있다. 등록과 표준 기동 모두 같은 설정 파일 및 `config/installation.json`의 scratch 경로를 사용한다. 보호 실행기는 전용 볼륨과 Windows Job Object에서 도구 기능, 자막 렌더링, H.264 인코딩·디코딩을 검증한다. 이 단계에서 Worker 자동 실행, REAL 발송, 제작 자동 시작 및 지출은 OFF로 둔다.
+
+## 집 PC 설치 및 MYBOX · 2026-12-07
+
+표준 앱은 `C:/AI-Studio/app`, 운영 설정은 `config`, 승인 자산은 `assets`, 결과는 `data`에 둔다. `scripts/start.ps1`은 MariaDB 3320, 백엔드 18090, 화면 5180을 loopback에서 시작한다. 집 PC DB는 V26이고 원본 3306과 분리돼 있다. 논리 백업은 `backup/home-db-v18`, Git 미러와 worktree 백업은 `backup/home-git`에 있다. Foley 청취 자료는 `data/output/foley-review-20261207/listen-ko.html`에서 열 수 있다. 15개 후보의 행동·재질·표면, 48kHz 임팩트 샘플과 확인자를 기록한 뒤 승인 스키마에 옮긴다.
+
+MYBOX 웹에서 **설정 → 계정 및 개인 액세스 토큰 관리 → 토큰 생성**으로 발급한다. 토큰 유효기간은 30·60·90·180일이다. 운영 토큰 보관 위치는 보호된 `C:/AI-Studio/config/secrets/mybox.key`를 사용한다. API는 계정 소유 일반 폴더를 지원하며 공유받은 폴더와 암호 폴더는 지원 범위에서 제외된다. [공식 시작 안내](https://developers.mybox.naver.com/getting-started)
+
+이 설치는 합성 시험 MP4와 SHA-256을 `data/output/mybox-smoke`에 준비했다. 승인된 계정 및 폴더에서 공식 API로 업로드하고, 원격 ID 및 크기 확인 뒤 공식 다운로드로 SHA-256을 대조하는 것이 시험 범위다. 제품의 자동 전달은 아직 구현되지 않았다. [파일 업로드](https://developers.mybox.naver.com/docs/files_upload) · [파일 다운로드](https://developers.mybox.naver.com/docs/files_download)
+
 ## 현재 Windows 표준 설치 · 2026-12-07
 
 회사 시험과 집 운영의 공통 루트는 `C:/AI-Studio`다. 회사는 3320(MariaDB, ai_studio), 18090(백엔드), 5180(화면) loopback에서 동작한다. 아래에 남은 옛 경로 및 NOVA 1.1 안내는 인수 이력이다. 현재 제작 자산은 NOVA 1.0이다. Linux 이전은 취소됐다.
