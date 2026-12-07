@@ -15,6 +15,14 @@
 | T10 | TODO | 트렌드 및 멀티채널 확장 |
 ## 인수인계 기록
 
+### V2-05C-IMPL6~8 최종 통합 준비 · IMPLEMENTED (2026-12-07 KST, Codex)
+
+- 최종 통합 후보는 [Draft PR #11](https://github.com/Hjinsu/ai-studio/pull/11)이다. 대상은 `feat/v2-05c-local-worker`의 `9ec3446a85cda366f7add909760d7c9a72643f59`이며, 시작 시 회사 PC 작업 트리는 깨끗했고 로컬·원격 후보는 `279ac721181f94023c527da5653f042d30b41df9`로 일치했다. [PR #10](https://github.com/Hjinsu/ai-studio/pull/10)은 `1585056`에서 열려 있으며 미병합이다.
+- `git merge-base --is-ancestor`로 `9ec3446 → 1585056 → 3687d9c → 482242c → e9b4491 → 26ee451 → e3dda27 → db30767 → 279ac72` 계보를 확인했다. IMPL8 최종 수정 `e3dda279b3a068f0dd277f5387ae06997278c960`이 포함된다. `git patch-id --stable`에서 `625556d`와 `e9b4491`이 동일한 패치로 확인되어 추가 적용을 생략했다.
+- `gh pr view 11` 및 `gh run list`로 기술 기준 `279ac72`의 [CI 47538310777](https://github.com/Hjinsu/ai-studio/actions/runs/47538310777) 7/7을 확인했다. 이전 `db30767`의 Linux 백엔드 CI 실패 이후 `279ac72`에서 신규 설치·V5 업그레이드 시험의 V24·V25 기대값을 보완했다. 이번 세션 변경은 `STATE.md`와 `TASKS.md`이며, 문서 갱신 커밋의 CI는 PR #11에서 해당 HEAD로 확인한다. 기존 로컬 제품 시험은 재실행하지 않았다.
+- IMPL9 기술 착수 기준은 `279ac721181f94023c527da5653f042d30b41df9`로 고정한다. 사용자 승인 전까지 IMPL9는 BLOCKED다. 이번 통합 준비 범위는 Git 계보와 최신 CI 확인이며, 사용자 결정에 따라 추가 전체 코드 리뷰·교차 검증은 생략했다. PR 병합은 별도 승인 사항이다.
+- 운영 활성화 전에는 [기존 검증 보고서](https://github.com/Hjinsu/ai-studio/blob/abe19679497ef02cc46a43a92c510caee02a7a01/docs/reviews/V2-05C_IMPL6_8_CODEX_REVIEW.md)의 Worker `cd42deb..9ec3446` 검증 공백(RV1 종결, V22→V23, 응답 유실·재시작, Windows Job Object)과 실제 운영 차단 사항을 확인한다. 회사 PC는 개발·Fake 전용이고 실제 운영은 집 PC에서만 한다. 이번 작업에서 운영 DB migration 적용, 운영 PC 등록, 실제 구독 Worker 실행, 유료 API 호출 및 REAL 활성화는 없었다. 제작비 상한은 3,000원이다.
+
 ### V2-05C-IMPL8-FIX · 동결 지침 호환성과 철회 시험 격리 · IMPLEMENTED (2026-12-06 KST, Codex)
 
 - 기준 `26ee451f7f415a5ae85f532db648578cae66b2e5`, 브랜치 `fix/v2-05c-impl8-compatibility`, 제품·시험 수정 `e3dda279b3a068f0dd277f5387ae06997278c960`. [독립 검증 RV678-01·02](https://github.com/Hjinsu/ai-studio/blob/abe19679497ef02cc46a43a92c510caee02a7a01/docs/reviews/V2-05C_IMPL6_8_CODEX_REVIEW.md)
