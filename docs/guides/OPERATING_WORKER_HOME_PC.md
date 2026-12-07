@@ -9,7 +9,7 @@
 3. 프로젝트 루트에서 `gradlew.bat :backend:bootRun`을 실행하고 `/actuator/health`를 확인한다. 별도 터미널의 `frontend`에서 `npm.cmd ci`와 `npm.cmd run dev`를 실행한다. 운영 배포·계정·권한은 [로컬 실행 가이드](LOCAL_RUN_GUIDE.md)와 아래 등록 절차를 함께 따른다.
 4. `claude.cmd --version`, `codex.cmd --version` 및 실행 파일의 승인된 경로·해시를 확인한다. 실행 Windows 계정에서 `claude.cmd auth status`, `codex.cmd login status`로 구독 로그인 방식과 상태를 확인한다. 로그인 상태만으로 구독 자동화 허용, 사용량 한도 또는 추가 과금 차단을 승인하지 않는다. 시험 계정의 실제 키와 토큰은 이 문서나 Git에 넣지 않는다.
 5. NOVA 1.1 승인 원본 6개와 `references.json`을 별도 캐릭터 루트에 등록하고 파일별 SHA와 버전을 확인한다. CC0 라이브러리 `ifnova-audio-2026-12-ops-r2` 155개는 별도 음원 루트에 등록하고 사용 파일의 권리·해시·청취 및 실제 Foley 후보에 필요한 `sound-features-1.json`을 확인한다. [캐릭터 등록](CHARACTER_LIBRARY_GUIDE.md) · [음원 등록](AUDIO_LIBRARY_GUIDE.md)
-6. Gemini TTS, fal Nano Banana 및 Wan에 사용할 키와 청구 조회 권한은 시험 설치의 보호된 설정에 둔다. 승인 SKU의 실제 endpoint, 모델, 단가, 환율, 과금 단위와 실패·재시도 비용을 공식 문서와 계정에서 대조하고 요청별 최대치를 예약한다. TTS 상한 근거 및 fal Billing Events의 요청 ID 귀속·읽기 권한을 실제 발송 전에 확인한다. 키 이름과 REAL 등록 방식은 승인된 실행 구성 문서에 고정한다. [공급자와 청구 준비](../v2/V2-05_PAID_OPERATION_READINESS_PLAN.md)
+6. Gemini TTS와 fal의 Nano Banana·Wan에는 백엔드 프로세스 전용 `GEMINI_API_KEY`, `FAL_KEY`를 사용한다. 기본 이름은 `ai-studio.production.media.providers.{gemini-key-env,fal-key-env}`에서 지정할 수 있다. fal Billing Events 조회용 `FAL_BILLING_KEY`의 권한은 별도로 확인한다. `ai-studio.production.media.providers.skus`에 승인된 endpoint, 모델, 단가·통화·과금 단위와 유효기간을 등록하기 전 공식 문서와 계정을 대조한다. 환율과 실패·재시도 비용을 포함해 요청별 최대치를 예약하고, 실제 발송 전에 TTS 상한 근거 및 Billing Events의 요청 ID 귀속을 확인한다. [공급자와 청구 준비](../v2/V2-05_PAID_OPERATION_READINESS_PLAN.md)
 7. Drive for Desktop의 별도 폴더와 대상 계정·공유 권한을 확인한다. 현재 앱에서 최종 파일을 내려받고, 승인된 파일만 `AI-Studio/{channelId}/{yyyy-MM}/{contentId}/`에 수동 전달한다. 동일 콘텐츠의 새 revision은 별도 하위 폴더를 사용한다. 로컬 복사와 실제 Drive 동기화 완료를 별도로 확인한다. 제품의 자동 Drive 전달 및 OAuth는 최초 MP4 생성의 선행 조건이 아니다. [전달 설계](../v2/V2-05B_REFERENCE_IMAGE_VIDEO_DESIGN.md)
 
 ## 첫 실제 제작의 현재 차단 항목
@@ -62,7 +62,7 @@ D3의 이용 조건·추가 과금 차단, 구독 확인 및 Windows 격리 근�
 ## 승인 후 시작, 정산 및 중단
 
 1. RV1 종결, V22→V23 보존, 응답 유실·재시작, Windows Job Object의 기존 검증 공백과 D3·U5·공급자 청구 증거를 먼저 확인한다. 회사 PC 시험 승인과 집 PC 운영 승인을 구분한다.
-2. 전용 설치에서 이번 기동을 확인하고 공급자 최대 예약과 요청 제작비 3,000원 상한을 확인한다. L1은 요청 한 건의 지정 교환에 한정한다. 전체 자동 제작 권한은 L1에 포함되지 않으며, 이후 L2 또는 사용자가 지정한 단계별 별도 승인 범위를 따른다. Worker 시작과 종료 단계를 [로컬 Worker 가이드](LOCAL_WORKER_GUIDE.md)에서 확인한다.
+2. 전용 설치에서 이번 기동을 확인하고 공급자 최대 예약과 요청 제작비 3,000원 상한을 확인한다. L1은 요청 한 건의 지정 교환에 한정한다. 전체 자동 제작 권한은 L1에 포함되지 않으며, 이후 L2 또는 사용자가 지정한 단계별 별도 승인 범위를 따른다. 승인된 백엔드 launcher가 Worker 자식을 시작한다. 별도 REAL Worker 프로세스를 직접 실행하는 단계는 없다. 종료 시 먼저 grant와 지출 상태를 정리하고 백엔드를 정상 종료한 뒤 자식이 종료됐는지 확인한다. [로컬 Worker 가이드](LOCAL_WORKER_GUIDE.md)
 3. 관리자 화면에서 IFNOVA 요청을 생성하고 요청 ID와 비용 상한을 확인한다. 대본·장면 승인, 참조 버전 및 음원 권리를 확인하고 공급자 발송·영상 QC·최종 사람 확인을 순서대로 기록한다. [단계별 실행](V2-05_FIRST_IFNOVA_WORKER_RUNBOOK.md)
 4. MP4 해시와 기술·의미 QC, 원장 합계와 통화, 공급자 요청 ID와 실제 Billing Events, 미결 예약을 대조한다. 승인된 최종 결과만 Drive로 전달한다. YouTube 게시 경로는 수동이다.
 5. 오류나 불명 결과가 생기면 해당 grant를 철회하고 필요 시 실행 정책 OFF와 별도 지출 차단을 적용한 뒤 Worker를 종료한다. 공급자 요청의 실행·청구를 확인할 때까지 재발송하지 않는다. 기존 요청 ID와 확정된 파일을 유지한 채 기존 복구 절차를 이용한다.

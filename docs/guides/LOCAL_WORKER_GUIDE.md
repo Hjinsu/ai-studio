@@ -158,7 +158,7 @@ WHERE o.production_request_id = ?
 
 ## V2-05C-IMPL7 집 PC 운영
 
-실제 운영 등록과 승인 절차는 [집 PC 운영 Worker 가이드](OPERATING_WORKER_HOME_PC.md)를 따른다. 회사 PC에서는 이 문서의 FAKE 및 격리 시험 절차를 사용한다.
+실제 운영 등록 및 운영 환경과 분리한 회사 PC의 승인된 일회성 실제 제작 시험은 [최초 실제 제작 및 운영 Worker 가이드](OPERATING_WORKER_HOME_PC.md)를 따른다. 이 문서의 실행 예시는 FAKE 및 격리 시험용이다.
 
 ## Skill 지침 팩 (IMPL8)
 
