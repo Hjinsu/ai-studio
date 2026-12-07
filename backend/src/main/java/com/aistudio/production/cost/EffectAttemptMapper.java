@@ -114,6 +114,20 @@ interface EffectAttemptMapper {
     @Select(ATTEMPT + " WHERE o.id = #{id}")
     Attempt byId(long id);
 
+    @Select("SELECT last_error_code FROM production_step WHERE id = #{id}")
+    String stepError(long id);
+
+    @Select("SELECT dispatched_at FROM provider_operation WHERE id = #{id}")
+    java.time.Instant dispatchedAt(long id);
+
+    @Select("""
+            SELECT JSON_UNQUOTE(JSON_EXTRACT(details_json, '$.fingerprint'))
+            FROM audit_event WHERE entity_type = 'production_charge_command' AND entity_id = #{keyHash}
+              AND action IN ('PRODUCTION_EFFECT_CHARGE_VERIFIED', 'PRODUCTION_EFFECT_CHARGE_REPLAYED')
+            LIMIT 1
+            """)
+    String chargeCommandFingerprint(String keyHash);
+
     /** The newest applied, adopted result of a logical target of the request, whichever step produced it. */
     @Select(ATTEMPT + """
              WHERE o.production_request_id = #{requestId} AND o.logical_target = #{target}

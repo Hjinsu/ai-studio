@@ -1171,6 +1171,116 @@ paths:
       parameters: [{"name":"contentId","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Id"}},{"name":"revisionNo","in":"path","required":true,"schema":{"type":"integer","minimum":1}}]
       tags: ["contents"]
 
+  /api/v1/operating-worker:
+    get:
+      operationId: getOperatingWorkerStatus
+      summary: Read the registered environment and this boot's start confirmation
+      tags: [Production]
+      security:
+        - sessionCookie: []
+      responses:
+        '200': { $ref: '#/components/responses/OperatingWorkerStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/operating-worker/start-confirmation:
+    post:
+      operationId: confirmOperatingWorkerStart
+      summary: Confirm the current boot of the registered operating worker
+      tags: [Production]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [bootId]
+              properties:
+                bootId: { type: string, format: uuid }
+      responses:
+        '200': { $ref: '#/components/responses/OperatingWorkerStatus' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/execution-policy:
+    get:
+      operationId: getRealWorkerPolicy
+      summary: Read the REAL Worker execution policy
+      tags: [Production]
+      security: [{sessionCookie: []}]
+      responses:
+        '200': { $ref: '#/components/responses/RealWorkerPolicy' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: setRealWorkerPolicy
+      summary: Set an independently verified REAL Worker policy or turn execution off
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, level]
+              properties:
+                version: { type: integer, minimum: 0 }
+                level: { type: string, enum: [OFF, L1, L2] }
+                readinessSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+                expiresAt: { type: string, format: date-time }
+      responses:
+        '200': { $ref: '#/components/responses/RealWorkerPolicy' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/requests/{id}/single-trial:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    post:
+      operationId: grantRealWorkerSingleTrial
+      summary: Grant one trial exchange for an existing REAL request and one task
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [task, featureVersion, expiresAt]
+              properties:
+                task: { type: string, enum: [DISCOVER, RESEARCH, SCRIPT, SCENES, EDIT] }
+                featureVersion: { type: integer, minimum: 0 }
+                expiresAt: { type: string, format: date-time }
+      responses:
+        '204': { description: The one trial grant was recorded or replayed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/requests/{id}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    post:
+      operationId: revokeRealWorkerRequest
+      summary: Permanently revoke the request's REAL Worker grant
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        '204': { description: No active REAL Worker grant remains for the request }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/production-requests:
     get:
       tags: [Production]
@@ -1540,6 +1650,47 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/production-requests/{id}/operations/{operationId}/charge-verification:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+      - name: operationId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      operationId: verifyProductionOperationCharge
+      summary: Verify the provider charge for an unowned Nano image proof
+      description: >
+        Requires an administrator and CSRF protection. A uniquely verified charge settles
+        the operation as EXECUTED_FAILED. The stored proof and recovery deadline remain
+        immutable. The command does not retrieve media or dispatch a provider job.
+      tags: [Production]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [storedProofSha256, providerRequestId, reason]
+              properties:
+                storedProofSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+                providerRequestId: { type: string, pattern: '^[A-Za-z0-9-]{8,128}$' }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '204':
+          description: Charge settled or the existing verified settlement replayed
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /api/v1/production-requests/{id}/planning:
     parameters:
       - $ref: '#/components/parameters/ProductionRequestId'
@@ -1662,6 +1813,30 @@ components:
       schema: { $ref: '#/components/schemas/IdempotencyKey' }
 
   responses:
+    RealWorkerPolicy:
+      description: Policy version, level and unexpired state
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [level, version, policySha256, expiresAt, active]
+            properties:
+              level: { type: string, enum: [OFF, L1, L2] }
+              version: { type: integer }
+              policySha256: { type: [string, 'null'] }
+              expiresAt: { type: [string, 'null'], format: date-time }
+              active: { type: boolean }
+    OperatingWorkerStatus:
+      description: Environment verification and start confirmation for this backend boot
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [bootId, environmentReady, startConfirmed]
+            properties:
+              bootId: { type: string, format: uuid }
+              environmentReady: { type: boolean }
+              startConfirmed: { type: boolean }
     ProductionMediaBinary:
       description: Complete media asset
       headers:

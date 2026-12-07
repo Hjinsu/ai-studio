@@ -80,6 +80,9 @@ public class AttemptRender {
         try {
             return local(context);
         } catch (MediaFailure failure) {
+            if (EditDirector.GUIDANCE_UNAVAILABLE.equals(failure.code())) {
+                return new Result(Outcome.HOLD, failure.code());
+            }
             return new Result(failure.kind() == MediaFailure.Kind.RETRY ? Outcome.RETRY : Outcome.BLOCKED, failure.code());
         } catch (IOException failure) {
             return new Result(Outcome.RETRY, "MEDIA_PUBLISH_FAILED");
@@ -298,6 +301,11 @@ public class AttemptRender {
             RealMediaProfile profile, RealComposer composer, MediaTools tools, List<RealComposer.ExactShot> exact,
             Map<String, Stored> clips, List<RealQc.SceneEvidence> evidence, Motion motion) throws IOException {
         long id = context.owner().requestId();
+        var task = edits.current(id);
+        if (context.stage() == ProductionStage.QC && (task == null || !"APPLIED".equals(task.state()))) {
+            return blocked("MEDIA_RENDER_INPUT_CHANGED");
+        }
+        var guidance = EditDirector.guidance(task, json);
         AudioLibrary.Loaded library = audioRoot.isBlank() ? null : library();
         SoundFeatures.Loaded features = library == null ? SoundFeatures.Loaded.NONE
                 : SoundFeatures.load(library.directory(), library.library(), json);
@@ -323,10 +331,15 @@ public class AttemptRender {
             events.addAll(ActionEvents.events(shot.id(), clipSha.get(shot.id()), estimates, strengths));
         }
         var request = EditDirector.request(id, plan, (String) base.get("planSha256"), scenes, clipFrames, clipSha,
-                events, library, features);
+                events, library, features, guidance);
         String requestHash = PlanningJson.encode(request).hash();
+        if (task != null && !requestHash.equals(task.inputSha256())) {
+            return blocked("MEDIA_RENDER_INPUT_CHANGED");
+        }
         if (context.stage() == ProductionStage.RENDER) {
-            var task = edits.issue(id, request);
+            if (task == null) {
+                task = edits.issue(id, request);
+            }
             if (!"APPLIED".equals(task.state())) {
                 return new Result(Outcome.HOLD, com.aistudio.production.edit.EditTasks.PENDING);
             }
@@ -373,11 +386,9 @@ public class AttemptRender {
             assets.publish(context, List.of(payload(Role.MP4, output.mp4(), lineage)));
             return applied();
         }
-        var task = edits.current(id);
         var video = support.inputs(context, ProductionStage.RENDER, Role.MP4, 1).getFirst();
         var lineage = json.readTree(assets.lineage(context, video));
-        if (task == null || !"APPLIED".equals(task.state()) || !requestHash.equals(task.inputSha256())
-                || !task.planSha256().equals(lineage.path("edit").path("planSha256").asString(""))
+        if (!task.planSha256().equals(lineage.path("edit").path("planSha256").asString(""))
                 || !base.get("planSha256").equals(lineage.path("planSha256").asString())
                 || !motion.hash().equals(lineage.path("motionReviewSha256").asString(""))) {
             return blocked("MEDIA_RENDER_INPUT_CHANGED");

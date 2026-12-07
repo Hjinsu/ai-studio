@@ -16,8 +16,8 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code {"role":"CLAUDE"|"CODEX","request":<request envelope text>,"draft":<payload or null>}} and writes the payload
  * the role produces to standard output. No model, account, network or file outside the job is used.
  *
- * <p>Arguments: {@code --verdict PASS|REVISE|UNCERTAIN} (Codex SCRIPT verdict), {@code --fault none|exit|hang|garbage|
- * large} for failure tests.
+ * <p>Arguments: {@code --verdict PASS|REVISE|UNCERTAIN} (Codex SCRIPT verdict), {@code --edit-verdict PASS|REVISE|BLOCK}
+ * (Codex edit-plan review), {@code --fault none|exit|hang|garbage|large|review-garbage} for failure tests.
  */
 public final class FakeCli {
     private FakeCli() {}
@@ -38,14 +38,16 @@ public final class FakeCli {
         var json = JsonMapper.builder().build();
         JsonNode job = json.readTree(new String(System.in.readAllBytes(), StandardCharsets.UTF_8));
         if ("EDIT".equals(job.path("kind").asString(""))) {
-            if (!"CLAUDE".equals(job.path("role").asString())) {
-                throw new IOException("Only Claude edits");
-            }
-            String plan = "garbage".equals(fault) ? "{not json"
-                    : new com.aistudio.production.stage.fake.FakeEditor(json).plan(job.path("request").asString(),
-                            job.path("inputSha256").asString(), job.path("revision").asInt());
+            String out = switch (job.path("role").asString()) {
+                case "CLAUDE" -> "garbage".equals(fault) ? "{not json"
+                        : new com.aistudio.production.stage.fake.FakeEditor(json).plan(job.path("request").asString(),
+                                job.path("inputSha256").asString(), job.path("revision").asInt());
+                case "CODEX" -> "review-garbage".equals(fault) ? "{not json" : editReview(json,
+                        option(args, "--edit-verdict", "PASS"));
+                default -> throw new IOException("Unknown role");
+            };
             PrintStream stdout = new PrintStream(System.out, true, StandardCharsets.UTF_8);
-            stdout.print(plan);
+            stdout.print(out);
             stdout.flush();
             return;
         }
@@ -66,6 +68,21 @@ public final class FakeCli {
         PrintStream stdout = new PrintStream(System.out, true, StandardCharsets.UTF_8);
         stdout.print(out);
         stdout.flush();
+    }
+
+    /** A fixed review of the plan: every check passes, or one sound-to-action check fails with its issue. */
+    public static String editReview(JsonMapper json, String verdict) {
+        var checks = new java.util.LinkedHashMap<String, String>();
+        for (var check : com.aistudio.production.edit.EditReview.Check.values()) {
+            checks.put(check.name(), "PASS");
+        }
+        var issues = new java.util.ArrayList<java.util.Map<String, String>>();
+        if (!"PASS".equals(verdict)) {
+            checks.put("ACTION_SOUND", "FAIL");
+            issues.add(java.util.Map.of("check", "ACTION_SOUND", "target", "shot-1",
+                    "message", "The chosen sound does not match the material of the action."));
+        }
+        return json.writeValueAsString(java.util.Map.of("verdict", verdict, "checks", checks, "issues", issues));
     }
 
     static String option(String[] args, String name, String fallback) {

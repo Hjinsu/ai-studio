@@ -35,6 +35,7 @@ public class LocalWorkerServer implements AutoCloseable {
     private final LocalWorkerHub hub;
     private final JsonMapper json;
     private final LongSupplier clock;
+    private final String mode;
     private HttpServer server;
     private byte[] secret;
     private String instance;
@@ -42,7 +43,12 @@ public class LocalWorkerServer implements AutoCloseable {
     private long sequence;
 
     LocalWorkerServer(LocalWorkerHub hub, JsonMapper json, LongSupplier clock) {
+        this(hub, json, clock, "FAKE");
+    }
+
+    LocalWorkerServer(LocalWorkerHub hub, JsonMapper json, LongSupplier clock, String mode) {
         this.hub = hub;
+        this.mode = mode;
         this.json = json;
         this.clock = clock;
     }
@@ -148,7 +154,7 @@ public class LocalWorkerServer implements AutoCloseable {
             case "session" -> {
                 hub.forgetInstance(caller);
                 out.put("instance", caller);
-                out.put("roleMode", "FAKE");
+                out.put("roleMode", mode);
             }
             case "claim" -> out.put("task", hub.claim(caller));
             case "begin" -> out.put("allowed", hub.begin(caller, text(in, "token"), role(in)));

@@ -33,7 +33,8 @@ public final class WorkerInstructions {
      * The request cannot receive its frozen instruction: nothing is issued and no attempt is counted. Codes:
      * {@code WORKER_STRATEGY_CHANGED} / {@code WORKER_STRATEGY_UNAVAILABLE} (composition from a changed bundle),
      * {@code WORKER_INSTRUCTIONS_UNFROZEN} (a request created before prompts were frozen),
-     * {@code WORKER_INSTRUCTIONS_UNSUPPORTED}, {@code WORKER_OUTPUT_SCHEMA_CHANGED}, {@code WORKER_INSTRUCTIONS_INTEGRITY}.
+     * {@code WORKER_INSTRUCTIONS_UNSUPPORTED}, {@code WORKER_OUTPUT_SCHEMA_CHANGED}, {@code WORKER_INSTRUCTIONS_INTEGRITY},
+     * {@code WORKER_GUIDANCE_INTEGRITY} (a Skill guidance pack differs from its manifest).
      */
     public static final class StrategyChanged extends IllegalStateException {
         public StrategyChanged(String message) {
@@ -55,22 +56,37 @@ public final class WorkerInstructions {
     /** Freezes the instructions of a v2-media-3 request. */
     public static com.aistudio.production.contract.FrozenPrompts freezeAttempts(RealMediaProfile profile) {
         var base = freeze(profile);
+        var skill = youtubeAgent();
         java.util.Map<ProductionStage, com.aistudio.production.contract.FrozenPrompts.Prompt> worker =
                 new java.util.EnumMap<>(ProductionStage.class);
         base.worker().forEach((stage, prompt) -> {
             String extra = switch (stage) {
-                case SCRIPT -> read("attempt-script.md");
+                case SCRIPT -> read("attempt-script.md") + "\n" + skill.file("script.md");
                 case SCENES -> read("attempt-scenes.md") + "\n" + references(profile) + "\n"
                         + WorkerOutputContract.describeSpecScenes();
                 default -> null;
             };
             String text = extra == null ? prompt.text() : prompt.text() + "\n" + extra;
-            worker.put(stage, new com.aistudio.production.contract.FrozenPrompts.Prompt(
-                    extra == null ? prompt.version() : ATTEMPT_VERSION + "+" + prompt.version(),
+            String version = extra == null ? prompt.version() : ATTEMPT_VERSION + "+" + prompt.version()
+                    + (stage == ProductionStage.SCRIPT ? "+" + skill.version() : "");
+            worker.put(stage, new com.aistudio.production.contract.FrozenPrompts.Prompt(version,
                     CanonicalJson.sha256Hex(text), text));
         });
         return new com.aistudio.production.contract.FrozenPrompts(base.schema(), ATTEMPT_OUTPUT_SCHEMA, worker,
                 base.narrationStyle(), base.narrationHookStyle());
+    }
+
+    /**
+     * The YouTube Agent Skill guidance (ADR-082): extracted text whose files match the pack manifest. A changed or
+     * unpinned pack is never frozen into a request.
+     */
+    static com.aistudio.production.content.GuidancePacks.Pack youtubeAgent() {
+        try {
+            return com.aistudio.production.content.GuidancePacks.load(
+                    com.aistudio.production.content.GuidancePacks.YOUTUBE_AGENT);
+        } catch (com.aistudio.production.content.GuidancePacks.Invalid invalid) {
+            throw new StrategyChanged("WORKER_GUIDANCE_INTEGRITY");
+        }
     }
 
     /** The character references frozen into the request: the only characters a shot may show. */

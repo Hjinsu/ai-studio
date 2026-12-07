@@ -91,7 +91,8 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
             log.warn("Gemini TTS operation {} outcome unknown: {}", permit.operationId(), e.getMessage());
             return new Unknown();
         }
-        return new Completed(result(permit, reply));
+        ProviderResult result = result(permit, reply);
+        return result == null ? new Unknown() : new Completed(result);
     }
 
     String credential() {
@@ -116,24 +117,27 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
 
     private ProviderResult result(Permit permit, ProviderHttp.Reply reply) {
         String requestId = "gemini-op-" + permit.operationId();
-        BigDecimal maximum = permit.quote().maximumAmount();
         var approval = permit.quote().riskApproval();
         String riskEvidence = approval == null ? ""
                 : "; maximum charge unverified, user risk accepted (" + approval.decisionRef() + ")";
         if (reply.status() < 200 || reply.status() > 299) {
-            // Documented as unbilled, but not yet reconciled with a real bill: settle at the reserved maximum.
-            return failed(requestId, maximum, "http " + reply.status() + "; settled at reserved maximum" + riskEvidence);
+            return null;
         }
         JsonNode root;
         try {
             root = json.readTree(reply.body());
         } catch (RuntimeException e) {
-            return failed(requestId, maximum, "unparseable reply; settled at reserved maximum" + riskEvidence);
+            return null;
+        }
+        if (root == null || !root.isObject()) {
+            return null;
         }
         JsonNode usage = root.path("usage");
-        BigDecimal billed = usage.isObject() ? billed(usage) : null;
-        BigDecimal amount = billed == null ? maximum : billed;
+        BigDecimal amount = usage.isObject() ? billed(usage) : null;
         String status = root.path("status").asString("");
+        if (amount == null || !("completed".equals(status) || "incomplete".equals(status))) {
+            return null;
+        }
         List<JsonNode> audio = new ArrayList<>();
         for (JsonNode step : root.path("steps")) {
             for (JsonNode c : step.path("content")) {

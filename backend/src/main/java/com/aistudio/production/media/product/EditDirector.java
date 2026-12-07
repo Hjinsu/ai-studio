@@ -1,19 +1,22 @@
 package com.aistudio.production.media.product;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.aistudio.production.content.GuidancePacks;
+import com.aistudio.production.content.GuidancePacks.EditGuidance;
 import com.aistudio.production.contract.DynamicScenePlan.Category;
+import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.contract.ProductionPlanning;
 import com.aistudio.production.contract.ProductionSpec;
 import com.aistudio.production.edit.EditInput;
 import com.aistudio.production.edit.EditPlan;
+import com.aistudio.production.edit.EditTasks;
 import com.aistudio.production.edit.EditTimeline;
+
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Claude's final edit for a {@code v2-media-3} request carried by the local Worker (V2-05C design 7). RENDER measures
@@ -23,7 +26,7 @@ import com.aistudio.production.edit.EditTimeline;
  */
 final class EditDirector {
     static final String SCHEMA = "edit-request-1";
-    static final String GUIDANCE = "edit-director-guidance-1";
+    static final String GUIDANCE_UNAVAILABLE = "MEDIA_EDIT_GUIDANCE";
 
     /** Everything Claude sees and everything the plan is bound to. Its canonical hash is the edit input hash. */
     record Request(String schema, long requestId, String guidanceVersion, String guidanceSha256, String guidance,
@@ -37,14 +40,22 @@ final class EditDirector {
 
     private EditDirector() {}
 
-    static String guidance() {
-        try (InputStream in = EditDirector.class.getResourceAsStream("/edit/" + GUIDANCE + ".md")) {
-            if (in == null) {
-                throw MediaFailure.blocked("MEDIA_EDIT_GUIDANCE", "The edit guidance pack is missing");
+    static EditGuidance guidance(EditTasks.Task task, JsonMapper json) {
+        if (task != null && !PlanningJson.matches(task.inputJson(), task.inputSha256())) {
+            throw MediaFailure.blocked("MEDIA_RENDER_INPUT_CHANGED", "The frozen edit input hash differs");
+        }
+        var frozen = task == null ? null : json.readTree(task.inputJson());
+        String version = frozen == null ? GuidancePacks.CURRENT_EDIT_VERSION
+                : frozen.path("guidanceVersion").asString("");
+        try {
+            var guidance = GuidancePacks.editGuidance(version);
+            if (frozen != null && !guidance.matches(frozen.path("guidance").asString(""),
+                    frozen.path("guidanceSha256").asString(""))) {
+                throw new GuidancePacks.Invalid("The frozen edit guidance differs from its source");
             }
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw MediaFailure.blocked("MEDIA_EDIT_GUIDANCE", "The edit guidance pack is unreadable");
+            return guidance;
+        } catch (GuidancePacks.Invalid invalid) {
+            throw MediaFailure.blocked(GUIDANCE_UNAVAILABLE, "The frozen edit guidance is unavailable or changed");
         }
     }
 
@@ -62,7 +73,8 @@ final class EditDirector {
 
     static Request request(long requestId, AttemptRender.Plan plan, String planSha256,
             ProductionPlanning.SpecScenes scenes, Map<String, Integer> clipFrames, Map<String, String> clipSha,
-            List<ActionEvents.Event> events, AudioLibrary.Loaded library, SoundFeatures.Loaded features) {
+            List<ActionEvents.Event> events, AudioLibrary.Loaded library, SoundFeatures.Loaded features,
+            EditGuidance guidance) {
         List<EditInput.Shot> shots = new ArrayList<>();
         var planned = plan.shots();
         for (int i = 0; i < planned.size(); i++) {
@@ -110,9 +122,8 @@ final class EditDirector {
             s.put("direction", scene.direction());
             sceneText.add(s);
         }
-        String guidance = guidance();
-        return new Request(SCHEMA, requestId, GUIDANCE, FixtureCatalog.sha256(guidance.getBytes(StandardCharsets.UTF_8)),
-                guidance, planSha256, plan.pcmSha256(), library == null ? "" : library.librarySha256(), features.sha256(),
+        return new Request(SCHEMA, requestId, guidance.version(), GuidancePacks.sha256(guidance.text()),
+                guidance.text(), planSha256, plan.pcmSha256(), library == null ? "" : library.librarySha256(), features.sha256(),
                 sceneText, plan.segmentsMs(), shots, clipSha, events, sounds, candidates,
                 (long) plan.frames() * EditInput.SAMPLES_PER_FRAME);
     }

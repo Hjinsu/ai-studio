@@ -39,10 +39,11 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>Arguments: {@code --port}, {@code --exchange-root}, {@code --java}, {@code --classpath-file} (a Java argument
  * file with the class path), {@code --launcher plain|boot}, optional
- * {@code --poll-ms} (5000), {@code --cli-timeout-ms} (120000), {@code --fake-verdict}, {@code --fake-fault}.
+ * {@code --poll-ms} (5000), {@code --cli-timeout-ms} (120000), {@code --fake-verdict}, {@code --fake-fault}, {@code --fake-edit-verdict}.
  */
 public final class LocalWorkerMain {
-    private final JsonMapper json = JsonMapper.builder().build();
+    private static final JsonMapper CODEC = JsonMapper.builder().build();
+    private final JsonMapper json = CODEC;
     private final LocalWorkerClient client;
     private final Path exchange;
     @FunctionalInterface
@@ -53,13 +54,15 @@ public final class LocalWorkerMain {
 
     private final RoleRunner roles;
     private final long pollMillis;
+    private final boolean real;
     private final AtomicBoolean stopping = new AtomicBoolean();
 
-    LocalWorkerMain(LocalWorkerClient client, Path exchange, RoleRunner roles, long pollMillis) {
+    LocalWorkerMain(LocalWorkerClient client, Path exchange, RoleRunner roles, long pollMillis, boolean real) {
         this.client = client;
         this.exchange = exchange;
         this.roles = roles;
         this.pollMillis = pollMillis;
+        this.real = real;
     }
 
     public static void main(String[] args) throws Exception {
@@ -80,7 +83,7 @@ public final class LocalWorkerMain {
         var runner = new CliRunner(Long.parseLong(options.getOrDefault("cli-timeout-ms", "120000")));
         var worker = new LocalWorkerMain(client, Path.of(options.get("exchange-root")).toRealPath(),
                 roleRunner(requestedMode, authorizedMode, options, runner),
-                Long.parseLong(options.getOrDefault("poll-ms", "5000")));
+                Long.parseLong(options.getOrDefault("poll-ms", "5000")), "REAL".equals(authorizedMode));
         Thread watch = new Thread(() -> {
             try {
                 while (reader.read() != -1) {
@@ -116,7 +119,8 @@ public final class LocalWorkerMain {
                         "@" + options.get("classpath-file"), "org.springframework.boot.loader.launch.PropertiesLauncher")
                 : List.of(options.get("java"), "@" + options.get("classpath-file"), FakeCli.class.getName()));
         cli.addAll(List.of("--verdict", options.getOrDefault("fake-verdict", "PASS"),
-                "--fault", options.getOrDefault("fake-fault", "none")));
+                "--fault", options.getOrDefault("fake-fault", "none"),
+                "--edit-verdict", options.getOrDefault("fake-edit-verdict", "PASS")));
         return (role, job, cancelled) -> runner.run(cli, codec.writeValueAsBytes(job), cancelled);
     }
 
@@ -169,6 +173,10 @@ public final class LocalWorkerMain {
             return true;
         }
         String requestText = new String(requestBytes, StandardCharsets.UTF_8);
+        if (!guidanceIntact(requestText)) {
+            client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_MISMATCH"));
+            return true;
+        }
         var cancelled = new AtomicBoolean();
         ScheduledExecutorService renewals = Executors.newSingleThreadScheduledExecutor();
         renewals.scheduleAtFixedRate(() -> {
@@ -210,7 +218,7 @@ public final class LocalWorkerMain {
     }
 
     /**
-     * An edit task (design 7-4): Claude alone writes the edit plan for the request file; the backend reads the plan
+     * An edit task (design 7-4): Claude writes the edit plan for the request file and Codex reviews it (IMPL8); the backend reads the plan
      * file itself, validates it and applies it.
      */
     private boolean edit(JsonNode task, String token, String name) throws IOException, InterruptedException {
@@ -243,22 +251,41 @@ public final class LocalWorkerMain {
             }
         }, 5, 5, TimeUnit.SECONDS);
         try {
+            String requestText = new String(requestBytes, StandardCharsets.UTF_8);
+            if (!guidanceIntact(requestText)) {
+                client.call("defer", Map.of("token", token, "reason", "REQUEST_FILE_MISMATCH"));
+                return true;
+            }
             Map<String, Object> job = new java.util.LinkedHashMap<>();
             job.put("role", "CLAUDE");
             job.put("kind", "EDIT");
-            job.put("request", new String(requestBytes, StandardCharsets.UTF_8));
+            job.put("request", requestText);
             job.put("inputSha256", sha);
             job.put("revision", revision);
-            if (!client.call("begin", Map.of("token", token, "role", "CLAUDE")).path("allowed").asBoolean(false)) {
+            if (task.hasNonNull("feedback")) {
+                job.put("feedback", task.path("feedback").asString());
+            }
+            String plan = editRole(token, "CLAUDE", job, cancelled);
+            if (plan == null) {
                 return true;
             }
-            CliRunner.Result result = roles.run("CLAUDE", job, cancelled::get);
-            client.call("ended", Map.of("token", token, "role", "CLAUDE", "exit", result.exit().name(), "pid",
-                    result.pid()));
-            if (result.exit() != CliRunner.Exit.OK) {
+            Map<String, Object> reviewJob = new java.util.LinkedHashMap<>(job);
+            reviewJob.put("role", "CODEX");
+            reviewJob.remove("feedback");
+            reviewJob.put("plan", plan);
+            String review = editRole(token, "CODEX", reviewJob, cancelled);
+            if (review == null) {
                 return true;
             }
-            publish(exchange.resolve("editResult").resolve(name), result.output());
+            String envelope;
+            try {
+                envelope = reviewEnvelope(task.path("requestId").asLong(), revision, sha, plan, review);
+            } catch (RuntimeException invalid) {
+                client.call("defer", Map.of("token", token, "reason", "RESULT_INVALID"));
+                return true;
+            }
+            publish(exchange.resolve("editResult").resolve(name), plan);
+            publish(exchange.resolve("editReview").resolve(name), envelope);
             var submission = Map.of("token", token);
             try {
                 client.call("submitted", submission);
@@ -272,15 +299,78 @@ public final class LocalWorkerMain {
         }
     }
 
+    /** One role of an edit after the backend allows it; null when it did not end with a usable output. */
+    private String editRole(String token, String role, Map<String, Object> job, AtomicBoolean cancelled)
+            throws IOException, InterruptedException {
+        if (!client.call("begin", Map.of("token", token, "role", role)).path("allowed").asBoolean(false)) {
+            return null;
+        }
+        CliRunner.Result result = runApproved(token, role, job, cancelled);
+        client.call("ended", Map.of("token", token, "role", role, "exit", result.exit().name(), "pid", result.pid()));
+        return result.exit() == CliRunner.Exit.OK ? result.output() : null;
+    }
+
+    /**
+     * {@code edit-review-1}: Codex's review as it returned it, bound to the SHA-256 of the exact plan bytes published
+     * next to it. The backend checks the binding itself.
+     */
+    public static String reviewEnvelope(long requestId, int revision, String inputSha256, String plan, String review) {
+        JsonNode parsed = CODEC.readTree(review);
+        if (!parsed.isObject()) {
+            throw new IllegalArgumentException("Review is not an object");
+        }
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("schema", "edit-review-1");
+        out.put("requestId", requestId);
+        out.put("revision", revision);
+        out.put("inputSha256", inputSha256);
+        out.put("planSha256", LocalWorkerProtocol.sha256(plan.getBytes(StandardCharsets.UTF_8)));
+        out.put("review", parsed);
+        return CODEC.writeValueAsString(out);
+    }
+
+    /**
+     * The request names the guidance or instructions it carries by version and SHA-256; a request whose text does not
+     * match is never given to a CLI (Skill version and integrity, design 7-1).
+     */
+    static boolean guidanceIntact(String requestText) {
+        JsonNode request;
+        try {
+            request = CODEC.readTree(requestText);
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+        if (request.has("guidance") || request.has("guidanceVersion")) {
+            try {
+                return com.aistudio.production.content.GuidancePacks
+                        .editGuidance(request.path("guidanceVersion").asString(""))
+                        .matches(request.path("guidance").asString(""), request.path("guidanceSha256").asString(""));
+            } catch (com.aistudio.production.content.GuidancePacks.Invalid invalid) {
+                return false;
+            }
+        }
+        return !request.path("instructionsVersion").asString("").isBlank()
+                && LocalWorkerProtocol.sha256(request.path("instructions").asString("")
+                        .getBytes(StandardCharsets.UTF_8)).equals(request.path("instructionsSha256").asString(""));
+    }
+
     /** Runs one role after the backend allows it; null when the role did not end with a usable output. */
     private String role(String token, String role, Map<String, String> job, AtomicBoolean cancelled)
             throws IOException, InterruptedException {
         if (!client.call("begin", Map.of("token", token, "role", role)).path("allowed").asBoolean(false)) {
             return null;
         }
-        CliRunner.Result result = roles.run(role, job, cancelled::get);
+        CliRunner.Result result = runApproved(token, role, job, cancelled);
         client.call("ended", Map.of("token", token, "role", role, "exit", result.exit().name(), "pid", result.pid()));
         return result.exit() == CliRunner.Exit.OK ? result.output() : null;
+    }
+
+    private CliRunner.Result runApproved(String token, String role, Map<String, ?> job, AtomicBoolean cancelled)
+            throws IOException, InterruptedException {
+        if (real && client.call("renew", Map.of("token", token)).path("cancelled").asBoolean(true)) {
+            return new CliRunner.Result(CliRunner.Exit.CANCELLED, null, -1);
+        }
+        return roles.run(role, job, () -> stopping.get() || cancelled.get());
     }
 
     private static WorkerExchange.Identity identity(JsonNode id) {

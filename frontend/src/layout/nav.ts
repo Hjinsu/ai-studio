@@ -49,7 +49,7 @@ export const NAV: NavGroup[] = [
       { to: '/exchange-rates', label: '환율 관리', icon: ArrowLeftRight },
     ],
   },
-  { label: '시스템', items: [{ to: '/system', label: '서버 상태', icon: Activity }] },
+  { label: '시스템', items: [{ to: '/system', label: '서버 상태', icon: Activity }, { to: '/system/worker', label: '운영 Worker', icon: Activity }] },
 ]
 
 /** 다른 메뉴가 이 경로 아래에 있으면(예: /production 아래 /production/requests) 정확히 일치할 때만 활성으로 표시한다. */

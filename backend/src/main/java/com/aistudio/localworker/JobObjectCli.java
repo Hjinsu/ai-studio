@@ -146,6 +146,9 @@ final class JobObjectCli {
             var member = new IntByReference();
             require(api.IsProcessInJob(process.hProcess, job, member) && member.getValue() != 0, "IsProcessInJob");
             long pid = kernel.GetProcessId(process.hProcess);
+            if (cancelled.getAsBoolean()) {
+                return new CliRunner.Result(CliRunner.Exit.CANCELLED, null, -1);
+            }
             require(api.ResumeThread(process.hThread) == 1, "ResumeThread");
             close(stdout);
             stdout = null;

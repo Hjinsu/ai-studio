@@ -54,7 +54,7 @@ final class RealCliFacts {
             }
         }
         return new RealCliGate.Facts(config.getProperty("ai-studio.local-worker.real-cli-approved", Boolean.class, false),
-                false, config.getProperty("ai-studio.installation-id"), installation, registration,
+                true, config.getProperty("ai-studio.installation-id"), installation, registration,
                 activationSecretSha256(config.getProperty("ai-studio.local-worker.activation-file", "")),
                 startupConfirmed, checks, System.getenv(), pinned, actual, Instant.now());
     }
