@@ -81,8 +81,16 @@ describe('Production start', () => {
 
     await waitFor(() => expect(within(screen.getByLabelText('채널')).getByRole('option', { name: 'science' })).toBeInTheDocument())
     await user.selectOptions(screen.getByLabelText('채널'), '5')
+    // No method is preselected, so the old default path cannot be started by accident.
+    expect(screen.getByLabelText('제작 방식')).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: '제작 시작…' }))
+    expect(await screen.findByText('제작 방식을 선택하세요.')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('제작 방식'), 'default')
+    expect(screen.getByText(/실제 AI·미디어 공급자 제작 경로가 아니어서/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '제작 시작…' }))
     const dialog = await screen.findByRole('alertdialog', { name: '제작을 시작할까요?' })
+    expect(dialog).toHaveTextContent('기본 제작은 실제 영상 제작 경로가 아닙니다')
     expect(dialog).toHaveTextContent('science')
     expect(dialog).toHaveTextContent('자동 선정 · 후보 8개')
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
@@ -124,7 +132,21 @@ describe('Production start', () => {
     expect(posts[1].headers['Idempotency-Key']).toBe(posts[0].headers['Idempotency-Key'])
   })
 
-  it('starts the v2-media-3 fake production and shows the refusal while the server keeps it off', async () => {
+  it('labels v2-media-3 as the IFNOVA production method without calling it a fake-provider test', async () => {
+    mockApi(me, csrf, health, allChannels, control)
+    renderApp('/production')
+    const user = userEvent.setup()
+    const method = await screen.findByLabelText('제작 방식')
+    const options = within(method).getAllByRole('option').map((option) => option.textContent)
+    expect(options).toEqual(['제작 방식을 선택하세요', 'IFNOVA 영상 제작 · 대본 승인(v2-media-3)',
+      '사용자 실행 Worker · 통합 검증용(v2-media-2)', '기본 제작(v2-planning-1) · 실제 영상 제작에 쓰지 않음'])
+    expect(document.body).not.toHaveTextContent('가짜 공급자 시험용')
+    await user.selectOptions(method, 'v2-media-3')
+    expect(screen.getByText(/운영 Worker 모드와 실행 정책\(L1·L2\), 지출 허용에 따라 정해집니다/)).toBeInTheDocument()
+    expect(screen.queryByText(/실제 AI·미디어 공급자 제작 경로가 아니어서/)).not.toBeInTheDocument()
+  })
+
+  it('starts the v2-media-3 production and shows the refusal while the server keeps it off', async () => {
     const calls = mockApi(me, csrf, health, allChannels, control,
       on('POST', '/api/v1/production-requests', 409, error('PREREQUISITE_NOT_MET', 'Media production is not ready.')))
     renderApp('/production')

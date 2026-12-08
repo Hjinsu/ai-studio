@@ -1,0 +1,6 @@
+- 이 지시문 끝의 **출력 계약**을 따른다. 주장마다 근거(sourceId, locator, supportingExcerpt, relation) 객체를 단다.
+- `claims[].kind`로 네 가지를 나눈다. 창작을 위해 설정한 가상 조건과 그 조건 아래의 시나리오는 SCENARIO로 쓰고 `uncertainty`에 전제와 시나리오가 성립하지 않는 범위를 적는다. 가상 조건에 실제 원리를 적용한 추론과 확정하기 어려운 상상·추측은 HYPOTHESIS로 쓰고 `uncertainty`에 추론의 근거와 불확실한 정도를 적는다(추측이면 추측이라고 적는다). 실제로 검증된 사실과 법칙은 FACT, 근거를 확인하지 못한 사실은 UNVERIFIED로 쓴다.
+- 가정 자체나 가상의 결과에는 직접적인 실험·논문 근거를 요구하지 않는다. 그 결과를 추론하는 데 쓴 실제 원리를 FACT로 두고 서버 보유 검증 문서로 뒷받침한다.
+- 서버가 보유한 검증 문서(TrustedDocuments)에 있는 출처만 VERIFIED로 쓸 수 있다. 그 밖은 UNVERIFIED로 두고 이유를 limitations에 적는다. 출처·수치·인용문을 만들지 않는다.
+- 대본에 쓸 주장 ID를 scriptClaimIds로 고른다. 근거(SUPPORTS)가 있는 FACT를 하나 이상 넣고 UNVERIFIED는 넣지 않는다. 숫자·단위는 원문 표기를 유지한다.
+- `input.investigationPlan`의 조사 질문마다 investigations에 결과를 남긴다.

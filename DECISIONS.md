@@ -1,5 +1,49 @@
 # 결정 기록
 
+## V2-05C RESEARCH 검증 원문 전달 · 제안 (2026-12-08, Claude Code, 사용자 결정 필요)
+
+**문제.** 운영 Worker의 RESEARCH는 현재 구조로는 통과할 수 없다.
+- `ResearchReview`는 대본에 쓸 FACT 중 서버 보유 문서(`TrustedDocuments`)의 인용으로 뒷받침되는 것을 최소 1개 요구한다(`CORE_EVIDENCE_INSUFFICIENT`).
+- 그런데 Worker 요청 `ResearchInput`에는 서버 보유 문서가 없다. 구독 CLI는 빈 폴더에서 도구 없이 실행되므로 문서 해시·URL·제목·본문 인용을 알 수 없다.
+- `LocalTrustedDocuments`는 기동할 때 한 번만 읽는다. 선정 소재가 정해진 뒤 등록한 문서는 재기동 전까지 반영되지 않는다.
+- 2026-12-01 요청 #1은 사람이 직접 실행한 Worker가 검증 문서 폴더를 읽어 통과했다. 자동 Worker 경로에는 이 단계가 없다.
+- 영향: L2 제작은 DISCOVER 다음 RESEARCH에서 차단되어 요청이 실패한다. 근거 규칙 완화나 FACT 자기 승인은 검증 우회이므로 제안하지 않는다.
+
+**최소 수정안(권장, 공통 계약 변경이므로 Codex 조율 필요).**
+1. RESEARCH 발행 직전에 서버가 검증 문서 폴더를 다시 읽는다(기동 시 1회 → 발행·채택 시점).
+2. 신규 요청부터 RESEARCH Worker 요청에 서버 보유 문서 목록(`documentHash`, `url`, `title`, `publisher`, `text`)을 데이터로 넣는다. 크기 상한을 두고, 입력 해시에 포함하며, 새 입력 버전을 쓴다. 기존 요청과 진행 중인 요청은 기존 입력을 유지한다.
+3. 운영 절차: 선정 소재가 확정되면 관리자가 공식 출처 원문 발췌를 `research-verified`에 등록한 뒤 RESEARCH를 진행한다. 자동 선정과 RESEARCH 사이에 멈출 지점이 필요하므로, 우선 선정 방식 「직접 선택」(MANUAL)으로 운영하는 방안을 검토한다.
+4. 검수 규칙(인용 일치, VERIFIED 조건, 핵심 FACT 1개 이상)은 그대로 둔다.
+
+**대안.** 서버가 승인된 공식 출처 URL을 직접 내려받아 보관하는 조회 어댑터를 추가한다. 네트워크 허용 목록과 권리 검토가 필요해 범위가 더 크다.
+
+**결정 전 운영.** L1 DISCOVER 단일 시험은 진행할 수 있다. L2 제작 요청은 이 결정과 구현 전에는 시작하지 않는다.
+
+## V2-05C-WHATIF · DISCOVER A안과 IFNOVA What If 방향 · 사용자 승인(2026-12-08)·구현(IMPLEMENTED)
+
+- DISCOVER 출력은 `assertions: []`로 고정한다. 확인할 사실·원리·인과는 `evidencePlan` 조사 질문으로 넘긴다. Skill의 분류 라벨은 내부 사고용으로 한정한다. `DiscoveryPrompt.java`의 모순 문구를 고쳤다. 서버 차단 규칙·점수·출력 스키마는 유지한다. B안(주장 유형 스키마)은 첫 영상 제작 이후로 보류한다.
+- IFNOVA는 과학 엔터테인먼트다. 가정의 실현 가능성이나 직접 연구 여부는 선정·차단 조건이 아니다. 결과 추론에 쓴 실제 원리와 인과를 검증한다. 연구의 네 구분(가상 조건 / 검증 사실 / 추론 / 추측)은 기존 `ClaimKind`(SCENARIO / FACT / HYPOTHESIS / HYPOTHESIS·SCENARIO+uncertainty)로 표현한다.
+- 신규 버전 `ifnova-expert-prompts-3`(역할 팩 3 + Skill 팩 `ifnova-expert-skills-2`)을 신규 요청부터 동결한다. v1·v2의 바이트와 SHA는 유지한다. [보고서](docs/reports/V2-05C_WHATIF_PROMPTS_3.md)
+
+## V2-05C 공통 전문가 Skill 지침팩 및 Claude/Codex 자동 전환 · 승인(2026-12-08)·구현(IMPLEMENTED)
+
+사용자가 2026-12-08에 묶음 A와 B의 다섯 가지 계약 변경을 승인했다. 묶음 A는 [PR #20](https://github.com/Hjinsu/ai-studio/pull/20)으로, 묶음 B(V28)는 [PR #21](https://github.com/Hjinsu/ai-studio/pull/21)로 구현했다. 아래 제안 원문은 이력으로 남긴다. 구현에서 확정한 사항은 다음과 같다.
+
+- 슬롯 이름(`worker_run.role`)은 역할로 유지하고, 실제 실행 AI는 `engine`에 별도로 기록한다.
+- 기존 grant는 HYBRID로 두고, 신규 grant는 AUTO로 시작한다.
+- V25 승인 hash는 그대로 유지한다.
+- Vision은 Codex에서만 실행한다.
+- 사용 한도 자동 감지는 Claude CLI의 문서화된 문구에 한정한다.
+
+
+외부 Skill 10곳을 커밋 고정본으로 검토했다. 원문을 복제하지 않고 AI Studio용 공통 지침팩 9개를 직접 작성했다. 이 지침팩은 실행 AI와 무관하게 신규 `ifnova-expert-prompts-2`로 동결한다(묶음 A, DB·승인 변경 없음). jwynia(라이선스 불명확)와 humor-comedian(톤 불일치)은 제외한다. 자동 전환(묶음 B)은 다음 변경을 필요로 하므로 승인 전까지 구현하지 않는다: 역할 슬롯과 엔진 분리, 엔진별 실행 게이트, 승인 claim의 모드·엔진, SCRIPT 판정 `reviewer: codex` 고정 완화, 신규 migration. 두 CLI 모두 비대화형 한도 소진 신호가 공식 계약으로 문서화돼 있지 않다. 그래서 운영자의 엔진 가용성 선언을 1차 전환 근거로 삼는다. [제안 보고서](docs/reports/V2-05C_EXPERT_SKILLS_PROPOSAL.md)
+
+
+## V2-05C 제작 전문가 프롬프트 · 제안
+
+신규 IFNOVA 요청에서 단계·역할별 창작 및 검수 원문을 선택하고 본문·버전·SHA를 동결한다. 기존 40~60초 목표와 공용 초안 수정 지시가 가변 분량·SCRIPT 판정 계약에 충돌하는 문제는 신규 조립 경로에서 해결한다. 진행 요청은 기존 기획·편집·Vision 경로를 사용한다. EditPlan의 승인된 시간·컷·오디오 권한과 자동 품질 판정 계약을 유지하며, 관리자 UI는 첫 제작 이후 검토한다. [현행 원문과 적용 제안](docs/reports/V2-05C_EXPERT_PROMPTS_PROPOSAL.md)
+
+
 ## Foley 원본 분류와 기술 측정 · 사용자 승인
 
 별도 음원 분류 모델의 도입을 중단한다. 제공자의 원본 파일 설명에 행동과 재질이 명확하고, 원본 및 설치 파일의 SHA-256과 재사용 권리 증거를 확인한 경우만 기술 측정 대상으로 삼는다. FFmpeg의 48 kHz 디코딩과 단일 공격 구간 측정으로 충격 위치를 검증한다. 정보가 부족한 음원은 후보에서 제외한다.

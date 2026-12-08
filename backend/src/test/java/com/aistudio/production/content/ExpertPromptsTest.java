@@ -18,12 +18,105 @@ class ExpertPromptsTest {
             "youtube-storytelling.md", "situational-comedy.md", "character-continuity.md", "cinematography.md",
             "narration-direction.md", "video-sound-editing.md", "production-quality-assurance.md");
 
+    /** The selection of the 2026-12-08 request #2, as frozen in its exchange request: it must stay replayable. */
+    private static final String REQUEST_2_SHA = "9f2768c59fc316ee2a5823c394e162b7e3753171729c946f4a0e80e9a7247e24";
+
     @Test
-    void newRequestsUseVersionTwoAndVersionOneStaysReplayable() {
-        assertThat(ExpertPrompts.current().version()).isEqualTo(ExpertPrompts.VERSION_2);
+    void newRequestsUseVersionThreeAndEarlierVersionsKeepTheirBytes() {
+        assertThat(ExpertPrompts.current()).isEqualTo(ExpertPrompts.forVersion(ExpertPrompts.VERSION_3));
+        var v2 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_2);
+        var v3 = ExpertPrompts.current();
+        assertThat(v2.sha256()).isEqualTo(REQUEST_2_SHA);
+        assertThat(v3.sha256()).isEqualTo(GuidancePacks.sha256(ExpertPrompts.VERSION_3 + "\n"
+                + ExpertPrompts.MANIFEST_3_SHA + "\n" + ExpertPrompts.SKILLS_2_SHA + "\n"));
+        assertThat(ExpertPrompts.require(v2)).isEqualTo(v2);
+        assertThatThrownBy(() -> ExpertPrompts.require(new ExpertPrompts.Selection(ExpertPrompts.VERSION_3,
+                REQUEST_2_SHA))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> ExpertPrompts.forVersion("ifnova-expert-prompts-4"))
+                .isInstanceOf(IllegalArgumentException.class);
+        // Version 2 still serves the exact Skill text request #2 received, including the line that caused it.
+        assertThat(ExpertPrompts.skills(v2, ExpertPrompts.SkillUse.DISCOVER, true))
+                .contains("Label each step of your reasoning: known fact, chosen assumption");
+        assertThat(ExpertPrompts.text(v2, "discover-contract")).contains("`assertions`(없으면 `[]`)");
+        // Roles and contracts that the what-if direction does not touch keep their bytes in version 3.
+        for (String key : List.of("common", "scenes-author", "scenes-review", "scenes-contract", "edit-author",
+                "edit-review", "edit-contract", "image-vision", "video-vision", "review-compat",
+                "script-verdict-contract")) {
+            assertThat(ExpertPrompts.text(v3, key)).as(key).isEqualTo(ExpertPrompts.text(v2, key));
+        }
+        for (String key : List.of("shorts-contract", "discover-author", "discover-review", "discover-contract",
+                "research-author", "research-review", "research-contract", "script-author", "script-review",
+                "script-contract")) {
+            assertThat(ExpertPrompts.text(v3, key)).as(key).isNotEqualTo(ExpertPrompts.text(v2, key));
+        }
+    }
+
+    @Test
+    void versionThreeResolvesTheDiscoverConflictAndCarriesTheWhatIfDirection() {
+        var v3 = ExpertPrompts.current();
+        String discoverAuthor = ExpertPrompts.text(v3, "common") + ExpertPrompts.text(v3, "discover-author")
+                + ExpertPrompts.skills(v3, ExpertPrompts.SkillUse.DISCOVER, true);
+        String discoverReview = ExpertPrompts.text(v3, "discover-review")
+                + ExpertPrompts.skills(v3, ExpertPrompts.SkillUse.DISCOVER, false);
+        String contract = ExpertPrompts.text(v3, "discover-contract");
+        assertThat(contract).contains("`assertions`는 항상 빈 배열 `[]`", "`evidencePlan`의 조사 질문",
+                "분류 라벨(known fact, assumption, prediction, open question)은 출력에 쓰지 않는다",
+                "et al", "Journal of", "`verified`", "%·percent");
+        assertThat(discoverAuthor + discoverReview).doesNotContain("Label each step of your reasoning")
+                .contains("do not write them into any output field", "불가능해도 되고", "assertions를 빈 배열로");
+        assertThat(ExpertPrompts.text(v3, "shorts-contract")).contains("The premise may be impossible",
+                "never as verified fact");
+        assertThat(ExpertPrompts.text(v3, "research-contract"))
+                .contains("SCENARIO", "HYPOTHESIS", "FACT", "UNVERIFIED", "직접적인 실험·논문 근거를 요구하지 않는다");
+        assertThat(ExpertPrompts.text(v3, "research-review")).contains("불가능한 가정과 잘못된 과학 사실을 같게 취급하지 않는다");
+        assertThat(ExpertPrompts.text(v3, "script-contract")).contains("HYPOTHESIS·SCENARIO만 연결한 segment",
+                "claimIds가 없는 segment", "180-second maximum");
+        assertThat(ExpertPrompts.text(v3, "script-author")).contains("미국 영어");
+        assertThat(ExpertPrompts.skills(v3, ExpertPrompts.SkillUse.RESEARCH, false))
+                .contains("Assume the stated premise holds", "an impossible premise is not an error");
+        assertThat(ExpertPrompts.skills(v3, ExpertPrompts.SkillUse.SCRIPT, true))
+                .contains("In a what-if, set up the changed rule once");
+        assertThat(ExpertPrompts.skills(v3, ExpertPrompts.SkillUse.SCRIPT, false))
+                .contains("An imagined premise is not a defect");
+        // Nothing in version 3 tells DISCOVER to write claims with a null evidence ID.
+        for (String key : List.of("discover-author", "discover-review", "discover-contract", "research-author",
+                "research-contract", "script-contract")) {
+            assertThat(ExpertPrompts.text(v3, key)).as(key).doesNotContain("assertions에 넣", "null evidenceId");
+        }
+    }
+
+    @Test
+    void theSecondSkillPackIsPinnedAndKeepsTheSourcesAndLicenses() throws Exception {
+        var first = GuidancePacks.load(ExpertPrompts.SKILLS);
+        var second = GuidancePacks.load(ExpertPrompts.SKILLS_2);
+        assertThat(second.version()).isEqualTo(ExpertPrompts.SKILLS_2_VERSION);
+        assertThat(second.sha256()).isEqualTo(ExpertPrompts.SKILLS_2_SHA);
+        assertThat(second.sources()).isEqualTo(first.sources());
+        assertThat(second.files().keySet()).isEqualTo(first.files().keySet());
+        assertThat(second.file("NOTICE")).isEqualTo(first.file("NOTICE")
+                .replaceFirst("ifnova-expert-skills-1 contains", "ifnova-expert-skills-2 contains"));
+        for (String unchanged : List.of("situational-comedy.md", "character-continuity.md", "cinematography.md",
+                "narration-direction.md", "video-sound-editing.md")) {
+            assertThat(second.file(unchanged)).as(unchanged).isEqualTo(first.file(unchanged));
+        }
+        var firstManifest = JsonMapper.builder().build().readTree(read(ExpertPrompts.SKILLS + "manifest.json"));
+        var secondManifest = JsonMapper.builder().build().readTree(read(ExpertPrompts.SKILLS_2 + "manifest.json"));
+        assertThat(secondManifest.path("use")).isEqualTo(firstManifest.path("use"));
+        assertThat(secondManifest.path("excluded")).isEqualTo(firstManifest.path("excluded"));
+        assertThat(secondManifest.path("notExtracted")).isEqualTo(firstManifest.path("notExtracted"));
+        for (String name : SKILLS) {
+            assertThat(second.file(name)).as(name)
+                    .doesNotContainIgnoringCase("genmedia")
+                    .doesNotContain("image_gen", "API key", "OPENROUTER", "pip install", "npx ", "curl ", "LUFS",
+                            "40-60", "40–60", "Seedance", "seconds per", "words per minute");
+        }
+    }
+
+    @Test
+    void versionsOneAndTwoStayReplayable() {
         var v1 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_1);
         assertThat(v1.sha256()).isEqualTo("7af1277d0ca21db0308a4a84eae0a6843b770fc04f0a86ca20ab725598339397");
-        var v2 = ExpertPrompts.current();
+        var v2 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_2);
         for (var use : ExpertPrompts.SkillUse.values()) {
             assertThat(ExpertPrompts.skills(v1, use, false)).isEmpty();
             assertThat(ExpertPrompts.skills(v2, use, false)).startsWith("## Skill: ");
@@ -34,8 +127,6 @@ class ExpertPromptsTest {
         }
         assertThatThrownBy(() -> ExpertPrompts.require(new ExpertPrompts.Selection(ExpertPrompts.VERSION_2,
                 v1.sha256()))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ExpertPrompts.forVersion("ifnova-expert-prompts-3"))
-                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> ExpertPrompts.skills(v2, ExpertPrompts.SkillUse.VISION_IMAGE, true))
                 .isInstanceOf(IllegalArgumentException.class);
     }
@@ -80,6 +171,7 @@ class ExpertPromptsTest {
     @Test
     void stagesOnlyReceiveTheirMappedSkills() {
         var v2 = ExpertPrompts.current();
+        assertThat(v2.version()).isEqualTo(ExpertPrompts.VERSION_3);
         String discover = ExpertPrompts.skills(v2, ExpertPrompts.SkillUse.DISCOVER, true);
         assertThat(discover).contains("## Skill: scientific ideation").doesNotContain("## Skill: cinematography",
                 "## Skill: video and sound editing", "## Skill: production quality assurance");

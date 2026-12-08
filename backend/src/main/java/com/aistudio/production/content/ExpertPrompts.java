@@ -21,21 +21,35 @@ import tools.jackson.databind.json.JsonMapper;
  * byte for byte and adds the common Skill pack {@code ifnova-expert-skills-1}: each stage and slot receives only the
  * Skill files mapped to it. The text depends on the stage and on the author or reviewer slot, never on which AI runs
  * it, so Claude and Codex receive the same bytes. A request keeps the version it was created with.
+ *
+ * <p>{@code ifnova-expert-prompts-3} is the what-if science entertainment direction (V2-05C-WHATIF): its own role pack
+ * {@code ifnova-expert-prompts-3} (DISCOVER returns no assertions and turns facts to check into research questions;
+ * RESEARCH, SCRIPT and their reviews separate the imagined premise from real principles) and the Skill pack
+ * {@code ifnova-expert-skills-2}. Versions 1 and 2 keep their bytes and digests.
  */
 public final class ExpertPrompts {
     public static final String VERSION_1 = "ifnova-expert-prompts-1";
     public static final String VERSION_2 = "ifnova-expert-prompts-2";
+    public static final String VERSION_3 = "ifnova-expert-prompts-3";
     /** The version new requests freeze. */
-    public static final String VERSION = VERSION_2;
+    public static final String VERSION = VERSION_3;
     public static final String FIELD = "expertPrompts";
     private static final String ROOT = "/worker/instructions/" + VERSION_1 + "/";
+    private static final String ROOT_3 = "/worker/instructions/" + VERSION_3 + "/";
     private static final String MANIFEST_SHA = "7af1277d0ca21db0308a4a84eae0a6843b770fc04f0a86ca20ab725598339397";
+    static final String MANIFEST_3_SHA = "733aedaa80315beba83ad8f2e14c38d355d735033bd85a7b171647952b5c98cc";
     private static final String YOUTUBE_SHA = "1dfc3dcbfebd0a574947049a2e1f1383a703c231571305cde5e1651e5a1cd51a";
     public static final String SKILLS = "/content-intelligence/expert-skills/";
     static final String SKILLS_VERSION = "ifnova-expert-skills-1";
     static final String SKILLS_SHA = "7e44e0e9e2588d9d279689d7d9b8d599c2f551bd03b4e1a620280cd9697cc55f";
+    public static final String SKILLS_2 = "/content-intelligence/expert-skills-2/";
+    static final String SKILLS_2_VERSION = "ifnova-expert-skills-2";
+    static final String SKILLS_2_SHA = "e3c44dfe3ad1b68372118222d9cd200703aec79f0ec73a6cf8e9d3c6b81733f5";
     /** Version 2 binds the role manifest and the Skill pack digest. */
     static final String VERSION_2_SHA = GuidancePacks.sha256(VERSION_2 + "\n" + MANIFEST_SHA + "\n" + SKILLS_SHA + "\n");
+    /** Version 3 binds its own role manifest and the second Skill pack digest. */
+    static final String VERSION_3_SHA = GuidancePacks.sha256(VERSION_3 + "\n" + MANIFEST_3_SHA + "\n" + SKILLS_2_SHA
+            + "\n");
 
     /** Where Skill text is used: a planning stage, EDIT, or one Vision kind. */
     public enum SkillUse { DISCOVER, RESEARCH, SCRIPT, SCENES, EDIT, VISION_IMAGE, VISION_VIDEO, VISION_FINAL }
@@ -70,7 +84,7 @@ public final class ExpertPrompts {
 
     /** Whether {@code version} names a bundled expert prompt set. */
     public static boolean isVersion(String version) {
-        return VERSION_1.equals(version) || VERSION_2.equals(version);
+        return VERSION_1.equals(version) || VERSION_2.equals(version) || VERSION_3.equals(version);
     }
 
     /** The bundled selection of a version; EDIT requests carry only the version and resolve it here. */
@@ -81,6 +95,9 @@ public final class ExpertPrompts {
         if (VERSION_2.equals(version)) {
             return new Selection(VERSION_2, VERSION_2_SHA);
         }
+        if (VERSION_3.equals(version)) {
+            return new Selection(VERSION_3, VERSION_3_SHA);
+        }
         throw new IllegalArgumentException("Unsupported expert prompt set");
     }
 
@@ -88,10 +105,23 @@ public final class ExpertPrompts {
         if (selection == null || !isVersion(selection.version()) || !forVersion(selection.version()).equals(selection)) {
             throw new IllegalArgumentException("Unsupported or changed expert prompt set");
         }
-        if (VERSION_2.equals(selection.version())) {
-            Skills.verified();
-        }
+        skillPack(selection.version());
+        roles(selection.version());
         return selection;
+    }
+
+    /** The Skill pack of a version, verified when first loaded; {@code null} for version 1. */
+    private static GuidancePacks.Pack skillPack(String version) {
+        return switch (version) {
+            case VERSION_2 -> Skills.PACK;
+            case VERSION_3 -> Skills2.PACK;
+            default -> null;
+        };
+    }
+
+    /** Role and contract text of a version, verified against its pinned manifest when first loaded. */
+    private static Map<String, String> roles(String version) {
+        return VERSION_3.equals(version) ? Pack3.TEXT : Pack.TEXT;
     }
 
     public static Selection fromEnvelope(JsonNode request) {
@@ -140,10 +170,10 @@ public final class ExpertPrompts {
         return SkillUse.valueOf(stage.name());
     }
 
-    /** Role and contract text; the same bytes in both versions. */
+    /** Role and contract text; versions 1 and 2 share the same bytes, version 3 has its own role pack. */
     public static String text(Selection selection, String key) {
         require(selection);
-        String text = Pack.TEXT.get(key);
+        String text = roles(selection.version()).get(key);
         if (text == null) {
             throw new IllegalArgumentException("Missing expert prompt: " + key);
         }
@@ -153,7 +183,8 @@ public final class ExpertPrompts {
     /** The Skill text for one use and slot in mapping order; empty for version 1. Authors have no Vision use. */
     public static String skills(Selection selection, SkillUse use, boolean author) {
         require(selection);
-        if (!VERSION_2.equals(selection.version())) {
+        var pack = skillPack(selection.version());
+        if (pack == null) {
             return "";
         }
         var files = (author ? AUTHOR_SKILLS : REVIEW_SKILLS).get(use);
@@ -162,7 +193,7 @@ public final class ExpertPrompts {
         }
         StringBuilder text = new StringBuilder();
         for (String file : files) {
-            text.append(Skills.PACK.file(file)).append('\n');
+            text.append(pack.file(file)).append('\n');
         }
         return text.toString();
     }
@@ -176,53 +207,58 @@ public final class ExpertPrompts {
         return text.substring(text.indexOf("## The opening"));
     }
 
+    /** Loading a holder verifies every Skill file against the manifest and the pinned digest. */
     private static final class Skills {
-        private static final GuidancePacks.Pack PACK = load();
+        private static final GuidancePacks.Pack PACK = loadSkills(SKILLS, SKILLS_VERSION, SKILLS_SHA);
+    }
 
-        static void verified() {
-            // Loading this class verified every Skill file against the manifest and the pinned digest.
-        }
+    private static final class Skills2 {
+        private static final GuidancePacks.Pack PACK = loadSkills(SKILLS_2, SKILLS_2_VERSION, SKILLS_2_SHA);
+    }
 
-        private static GuidancePacks.Pack load() {
-            var pack = GuidancePacks.load(SKILLS);
-            if (!SKILLS_VERSION.equals(pack.version()) || !SKILLS_SHA.equals(pack.sha256())) {
-                throw new IllegalStateException("Expert Skill pack differs from its pinned digest");
-            }
-            return pack;
+    private static GuidancePacks.Pack loadSkills(String root, String version, String sha) {
+        var pack = GuidancePacks.load(root);
+        if (!version.equals(pack.version()) || !sha.equals(pack.sha256())) {
+            throw new IllegalStateException("Expert Skill pack differs from its pinned digest");
         }
+        return pack;
     }
 
     private static final class Pack {
-        private static final Map<String, String> TEXT = load();
+        private static final Map<String, String> TEXT = loadRoles(ROOT, MANIFEST_SHA);
+    }
 
-        private static Map<String, String> load() {
-            String manifest = read("manifest.sha256");
-            if (!MANIFEST_SHA.equals(GuidancePacks.sha256(manifest))) {
-                throw new IllegalStateException("Expert prompt manifest hash differs");
-            }
-            Map<String, String> files = new HashMap<>();
-            for (String entry : manifest.lines().toList()) {
-                if (!entry.matches("[a-z-]+ [0-9a-f]{64}")) {
-                    throw new IllegalStateException("Invalid expert prompt manifest entry");
-                }
-                String[] pair = entry.split(" ");
-                String text = read(pair[0] + ".md");
-                if (!pair[1].equals(GuidancePacks.sha256(text)) || files.putIfAbsent(pair[0], text) != null) {
-                    throw new IllegalStateException("Expert prompt hash differs: " + pair[0]);
-                }
-            }
-            return Map.copyOf(files);
+    private static final class Pack3 {
+        private static final Map<String, String> TEXT = loadRoles(ROOT_3, MANIFEST_3_SHA);
+    }
+
+    private static Map<String, String> loadRoles(String root, String manifestSha) {
+        String manifest = read(root, "manifest.sha256");
+        if (!manifestSha.equals(GuidancePacks.sha256(manifest))) {
+            throw new IllegalStateException("Expert prompt manifest hash differs");
         }
-
-        private static String read(String name) {
-            try (var stream = ExpertPrompts.class.getResourceAsStream(ROOT + name)) {
-                if (stream == null) {
-                    throw new IllegalStateException("Missing expert prompt resource: " + name);
-                }
-                return new String(stream.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
-            } catch (IOException failure) {
-                throw new IllegalStateException("Cannot read expert prompt resource: " + name, failure);
+        Map<String, String> files = new HashMap<>();
+        for (String entry : manifest.lines().toList()) {
+            if (!entry.matches("[a-z-]+ [0-9a-f]{64}")) {
+                throw new IllegalStateException("Invalid expert prompt manifest entry");
             }
+            String[] pair = entry.split(" ");
+            String text = read(root, pair[0] + ".md");
+            if (!pair[1].equals(GuidancePacks.sha256(text)) || files.putIfAbsent(pair[0], text) != null) {
+                throw new IllegalStateException("Expert prompt hash differs: " + pair[0]);
+            }
+        }
+        return Map.copyOf(files);
+    }
+
+    private static String read(String root, String name) {
+        try (var stream = ExpertPrompts.class.getResourceAsStream(root + name)) {
+            if (stream == null) {
+                throw new IllegalStateException("Missing expert prompt resource: " + name);
+            }
+            return new String(stream.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
+        } catch (IOException failure) {
+            throw new IllegalStateException("Cannot read expert prompt resource: " + name, failure);
         }
     }
 }
