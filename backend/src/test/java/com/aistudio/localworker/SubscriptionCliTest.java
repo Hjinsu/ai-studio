@@ -31,21 +31,74 @@ import tools.jackson.databind.json.JsonMapper;
 class SubscriptionCliTest {
     @TempDir Path root;
 
+    /**
+     * SHA-256 of the instruction header (every byte before the serialized job) that the merged
+     * ifnova-expert-prompts-1 build (8c25653) produced for the same fixtures. The serialized job is compared as JSON:
+     * its map key order is not fixed between JVM runs.
+     */
+    static final Map<String, String> VERSION_1_HEADER_SHA = Map.ofEntries(
+            Map.entry("discover-claude", "a3f4c2c2db6f55f40d821d90a5f1d441cef9a44cb1ac3958d36777d78c73b4b5"),
+            Map.entry("discover-codex", "e48a96655f2c10764f2b9188c4622fa0c9e5e8190241ea05c89390cc65a205df"),
+            Map.entry("edit-claude", "39f7df50bd972ffae2c356c994f87a329437f852c9d91eb24d673cecde7cc394"),
+            Map.entry("edit-codex", "5bac0245cc9a0f37ca3268d3c11d4e4a04a504a2ceedeabec3dec7a2a178e9c2"),
+            Map.entry("final-vision", "aa85ec67ca242f0079cbe6fd1f906865e6d937307db5f110f8a9f28a6dd6a259"),
+            Map.entry("image-vision", "ebad34b7226544aefb2441667099031fed9d42259ff8ddf72364c769734920d9"),
+            Map.entry("research-claude", "9231b0139c84373d4f4a946d74d4221cf9bb21febc69ea67090d9a117c54bcae"),
+            Map.entry("research-codex", "5f673e681db734d7260b65976316a0b4b53a006aef3d75cfcdcd6d0e704d8340"),
+            Map.entry("scenes-claude", "8470ae782766b114d8c8c4fefcb7e24f61c4ced72bfa0f58933e5e7d53c0fcd7"),
+            Map.entry("scenes-codex", "0b6608e9e242a889a1840be1dfdf45b1da25554ab553ed963820fe5ade8f6b77"),
+            Map.entry("script-claude", "9a1210885e1b0f8b3254dddc30eb4aa945fbc17e508cf71083a072f037e7f58f"),
+            Map.entry("script-codex", "f5ee35258c04b1322707a680c93c9f1c7d0b1063f528373442d1b73413bbcfb3"),
+            Map.entry("video-vision", "0158ec22e209a04ad0dccf8179cceb6856b60f02d97c4329911d18bd6c8411eb"));
+
     @Test
     void expertPromptsUseTheActualCliSerializerAndKeepTheLegacyContract() throws Exception {
-        var json = JsonMapper.builder().build();
-        var cli = new SubscriptionCli(json, null, null, null, null);
         var profile = RealMediaProfile.fromChannel(7, "en-US", "Puck", "fixture-price",
                 RealMediaProfile.ExecutionMode.USER_FILE_WORKER, List.of("fixture-tts"),
                 ChannelMediaOptions.from(Map.of("realMedia", Map.of("contentStrategy", "ifnova"))),
                 RealMediaProfile.SupplierMode.FAKE);
         var frozen = WorkerInstructions.freezeAttempts(profile);
-        var expert = frozen.expertPrompts();
-        assertThat(expert).isEqualTo(ExpertPrompts.current());
-        String raw = Files.readString(Path.of("../docs/reports/V2-05C_IMPL11_PROMPTS_RAW.md"));
+        assertThat(frozen.expertPrompts()).isEqualTo(ExpertPrompts.current());
+        assertThat(frozen.expertPrompts().version()).isEqualTo(ExpertPrompts.VERSION_2);
+        // A request frozen by the v1 build carried the same stage text under the v1 version and selection.
+        var v1Stages = new java.util.EnumMap<ProductionStage, com.aistudio.production.contract.FrozenPrompts.Prompt>(
+                ProductionStage.class);
+        frozen.worker().forEach((stage, prompt) -> v1Stages.put(stage,
+                new com.aistudio.production.contract.FrozenPrompts.Prompt(ExpertPrompts.VERSION_1, prompt.sha256(),
+                        prompt.text())));
+        var v1 = new com.aistudio.production.contract.FrozenPrompts(frozen.schema(), frozen.outputSchema(), v1Stages,
+                frozen.narrationStyle(), frozen.narrationHookStyle(), ExpertPrompts.forVersion(ExpertPrompts.VERSION_1));
         Path examples = Path.of("build/reports/expert-prompts");
+        var previous = examples(v1, examples.resolve("v1"));
+        assertThat(previous.keySet()).isEqualTo(VERSION_1_HEADER_SHA.keySet());
+        previous.forEach((name, bytes) -> assertThat(LocalWorkerProtocol.sha256(header(bytes))).as(name)
+                .isEqualTo(VERSION_1_HEADER_SHA.get(name)));
+        var current = examples(frozen, examples);
+        var sizes = new java.util.ArrayList<>(List.of("path\tv1Bytes\tv2Bytes\tdelta\tv2SHA256"));
+        for (var name : new java.util.TreeSet<>(current.keySet())) {
+            byte[] next = current.get(name);
+            String text = new String(next, StandardCharsets.UTF_8);
+            assertThat(text).doesNotContain("genmedia", "image_gen", "OPENROUTER", "pip install", "npx ");
+            sizes.add(name + "\t" + previous.get(name).length + "\t" + next.length + "\t"
+                    + (next.length - previous.get(name).length) + "\t" + LocalWorkerProtocol.sha256(next));
+        }
+        Files.write(examples.resolve("sizes.tsv"), sizes, StandardCharsets.UTF_8);
+    }
+
+    private static byte[] header(byte[] prompt) {
+        String text = new String(prompt, StandardCharsets.UTF_8);
+        return text.substring(0, text.lastIndexOf("\n{") + 1).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** Builds every CLI prompt of the fixtures with the real serializer and returns the bytes by name. */
+    private static Map<String, byte[]> examples(com.aistudio.production.contract.FrozenPrompts frozen, Path examples)
+            throws Exception {
+        var json = JsonMapper.builder().build();
+        var cli = new SubscriptionCli(json, null, null, null, null);
+        var expert = frozen.expertPrompts();
+        String raw = Files.readString(Path.of("../docs/reports/V2-05C_IMPL11_PROMPTS_RAW.md"));
         Files.createDirectories(examples);
-        var sizes = new java.util.ArrayList<>(List.of("path\tpreviousBytes\texpertBytes\tdelta\tSHA256"));
+        var out = new java.util.LinkedHashMap<String, byte[]>();
         String sha = "a".repeat(64);
         String question = "What if shadows could lag behind you?";
         var script = new ProductionPlanning.Script("en-US",
@@ -100,8 +153,13 @@ class SubscriptionCliTest {
                 if (!author && stage == ProductionStage.SCRIPT) {
                     assertThat(result).contains(LocalWorkerProtocol.sha256(draft.getBytes(StandardCharsets.UTF_8)));
                 }
-                report(examples, sizes, stem + (author ? "-claude" : "-codex"),
-                        cli.prompt(author, false, false, before), actual);
+                report(examples, out, stem + (author ? "-claude" : "-codex"), actual);
+                assertThat(cli.prompt(author, false, false, before)).isNotEmpty();
+                String skills = ExpertPrompts.skills(expert, ExpertPrompts.use(stage), author);
+                assertThat(skills.isEmpty()).isEqualTo(ExpertPrompts.VERSION_1.equals(expert.version()));
+                if (!skills.isEmpty()) {
+                    assertThat(result).containsOnlyOnce(skills);
+                }
             }
             var changed = (tools.jackson.databind.node.ObjectNode) json.readTree(current);
             changed.remove(ExpertPrompts.FIELD);
@@ -130,8 +188,8 @@ class SubscriptionCliTest {
             assertThat(new String(actual, StandardCharsets.UTF_8))
                     .containsOnlyOnce(ExpertPrompts.text(expert, author ? "edit-author" : "edit-review"))
                     .contains("Editing principles from the pinned video-editing skills");
-            report(examples, sizes, author ? "edit-claude" : "edit-codex",
-                    cli.prompt(author, true, false, before), actual);
+            report(examples, out, author ? "edit-claude" : "edit-codex", actual);
+            assertThat(cli.prompt(author, true, false, before)).isNotEmpty();
         }
 
         for (String kind : List.of("IMAGE", "VIDEO", "FINAL")) {
@@ -149,10 +207,10 @@ class SubscriptionCliTest {
             var newJob = Map.of("request", next, "inputSha256", PlanningJson.encode(next).hash());
             byte[] actual = cli.prompt(false, false, true, newJob);
             assertThat(new String(actual, StandardCharsets.UTF_8)).contains(SubscriptionCli.visionInstructions());
-            report(examples, sizes, kind.toLowerCase(java.util.Locale.ROOT) + "-vision",
-                    cli.prompt(false, false, true, oldJob), actual);
+            report(examples, out, kind.toLowerCase(java.util.Locale.ROOT) + "-vision", actual);
+            assertThat(cli.prompt(false, false, true, oldJob)).isNotEmpty();
         }
-        Files.write(examples.resolve("sizes.tsv"), sizes, StandardCharsets.UTF_8);
+        return out;
     }
 
     private static WorkerInstructions.Instruction previousInstruction(String raw, ProductionStage stage) {
@@ -170,11 +228,9 @@ class SubscriptionCliTest {
                 .collect(java.util.stream.Collectors.joining("\n")).strip();
     }
 
-    private static void report(Path examples, List<String> sizes, String name, byte[] previous, byte[] actual)
-            throws Exception {
+    private static void report(Path examples, Map<String, byte[]> out, String name, byte[] actual) throws Exception {
         assertThat(actual.length).isLessThan(CliRunner.MAX_OUTPUT);
-        sizes.add(name + "\t" + previous.length + "\t" + actual.length + "\t" + (actual.length - previous.length)
-                + "\t" + LocalWorkerProtocol.sha256(actual));
+        out.put(name, actual);
         Files.write(examples.resolve(name + ".txt"), actual);
     }
 

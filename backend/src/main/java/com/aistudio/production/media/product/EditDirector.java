@@ -56,7 +56,7 @@ final class EditDirector {
         String version = frozen == null ? initialVersion : frozen.path("guidanceVersion").asString("");
         try {
             if (expert != null ? !expert.version().equals(version)
-                    : com.aistudio.production.content.ExpertPrompts.VERSION.equals(version)) {
+                    : com.aistudio.production.content.ExpertPrompts.isVersion(version)) {
                 throw new GuidancePacks.Invalid("Edit guidance differs from the request profile");
             }
             var guidance = GuidancePacks.editGuidance(version);

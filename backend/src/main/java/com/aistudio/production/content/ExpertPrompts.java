@@ -3,6 +3,7 @@ package com.aistudio.production.content;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -13,25 +14,82 @@ import com.aistudio.production.contract.RealMediaProfile;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Identifies immutable, bundled role text selected by a production request. */
+/**
+ * Identifies immutable, bundled role text selected by a production request.
+ *
+ * <p>{@code ifnova-expert-prompts-1} is the role pack alone. {@code ifnova-expert-prompts-2} keeps the same role pack
+ * byte for byte and adds the common Skill pack {@code ifnova-expert-skills-1}: each stage and slot receives only the
+ * Skill files mapped to it. The text depends on the stage and on the author or reviewer slot, never on which AI runs
+ * it, so Claude and Codex receive the same bytes. A request keeps the version it was created with.
+ */
 public final class ExpertPrompts {
-    public static final String VERSION = "ifnova-expert-prompts-1";
+    public static final String VERSION_1 = "ifnova-expert-prompts-1";
+    public static final String VERSION_2 = "ifnova-expert-prompts-2";
+    /** The version new requests freeze. */
+    public static final String VERSION = VERSION_2;
     public static final String FIELD = "expertPrompts";
-    private static final String ROOT = "/worker/instructions/" + VERSION + "/";
+    private static final String ROOT = "/worker/instructions/" + VERSION_1 + "/";
     private static final String MANIFEST_SHA = "7af1277d0ca21db0308a4a84eae0a6843b770fc04f0a86ca20ab725598339397";
     private static final String YOUTUBE_SHA = "1dfc3dcbfebd0a574947049a2e1f1383a703c231571305cde5e1651e5a1cd51a";
+    public static final String SKILLS = "/content-intelligence/expert-skills/";
+    static final String SKILLS_VERSION = "ifnova-expert-skills-1";
+    static final String SKILLS_SHA = "7e44e0e9e2588d9d279689d7d9b8d599c2f551bd03b4e1a620280cd9697cc55f";
+    /** Version 2 binds the role manifest and the Skill pack digest. */
+    static final String VERSION_2_SHA = GuidancePacks.sha256(VERSION_2 + "\n" + MANIFEST_SHA + "\n" + SKILLS_SHA + "\n");
+
+    /** Where Skill text is used: a planning stage, EDIT, or one Vision kind. */
+    public enum SkillUse { DISCOVER, RESEARCH, SCRIPT, SCENES, EDIT, VISION_IMAGE, VISION_VIDEO, VISION_FINAL }
+
+    /** The approved stage mapping; the pack manifest records the same mapping as {@code use}. */
+    static final Map<SkillUse, List<String>> AUTHOR_SKILLS = Map.of(
+            SkillUse.DISCOVER, List.of("scientific-ideation.md"),
+            SkillUse.RESEARCH, List.of("scientific-research.md"),
+            SkillUse.SCRIPT, List.of("youtube-storytelling.md", "situational-comedy.md", "narration-direction.md"),
+            SkillUse.SCENES, List.of("character-continuity.md", "cinematography.md", "situational-comedy.md"),
+            SkillUse.EDIT, List.of("video-sound-editing.md"));
+    static final Map<SkillUse, List<String>> REVIEW_SKILLS = Map.of(
+            SkillUse.DISCOVER, List.of("scientific-ideation.md", "production-quality-assurance.md"),
+            SkillUse.RESEARCH, List.of("scientific-research.md", "production-quality-assurance.md"),
+            SkillUse.SCRIPT, List.of("scientific-research.md", "youtube-storytelling.md", "situational-comedy.md",
+                    "narration-direction.md", "production-quality-assurance.md"),
+            SkillUse.SCENES, List.of("character-continuity.md", "cinematography.md", "situational-comedy.md",
+                    "production-quality-assurance.md"),
+            SkillUse.EDIT, List.of("video-sound-editing.md", "production-quality-assurance.md"),
+            SkillUse.VISION_IMAGE, List.of("character-continuity.md", "production-quality-assurance.md"),
+            SkillUse.VISION_VIDEO, List.of("character-continuity.md", "production-quality-assurance.md"),
+            SkillUse.VISION_FINAL, List.of("production-quality-assurance.md"));
 
     public record Selection(String version, String sha256) {}
 
     private ExpertPrompts() {}
 
+    /** The selection new requests freeze. */
     public static Selection current() {
-        return new Selection(VERSION, MANIFEST_SHA);
+        return forVersion(VERSION);
+    }
+
+    /** Whether {@code version} names a bundled expert prompt set. */
+    public static boolean isVersion(String version) {
+        return VERSION_1.equals(version) || VERSION_2.equals(version);
+    }
+
+    /** The bundled selection of a version; EDIT requests carry only the version and resolve it here. */
+    public static Selection forVersion(String version) {
+        if (VERSION_1.equals(version)) {
+            return new Selection(VERSION_1, MANIFEST_SHA);
+        }
+        if (VERSION_2.equals(version)) {
+            return new Selection(VERSION_2, VERSION_2_SHA);
+        }
+        throw new IllegalArgumentException("Unsupported expert prompt set");
     }
 
     public static Selection require(Selection selection) {
-        if (!current().equals(selection)) {
+        if (selection == null || !isVersion(selection.version()) || !forVersion(selection.version()).equals(selection)) {
             throw new IllegalArgumentException("Unsupported or changed expert prompt set");
+        }
+        if (VERSION_2.equals(selection.version())) {
+            Skills.verified();
         }
         return selection;
     }
@@ -49,9 +107,10 @@ public final class ExpertPrompts {
             return null;
         }
         var chosen = profile.prompts().expertPrompts();
-        boolean expertStage = profile.prompts().worker().values().stream()
-                .anyMatch(prompt -> VERSION.equals(prompt.version()));
-        if ((chosen != null) != expertStage) {
+        var versions = profile.prompts().worker().values().stream()
+                .map(prompt -> prompt.version()).filter(ExpertPrompts::isVersion).distinct().toList();
+        if ((chosen != null) == versions.isEmpty()
+                || chosen != null && !versions.equals(List.of(chosen.version()))) {
             throw new IllegalArgumentException("Expert prompt selection and frozen stages differ");
         }
         return chosen == null ? null : require(chosen);
@@ -63,7 +122,7 @@ public final class ExpertPrompts {
         }
         var prompts = json.readTree(profile).path("prompts");
         boolean expertStage = prompts.path("worker").properties().stream()
-                .anyMatch(entry -> VERSION.equals(entry.getValue().path("version").asString("")));
+                .anyMatch(entry -> isVersion(entry.getValue().path("version").asString("")));
         if (!prompts.has(FIELD) && !expertStage) {
             return null;
         }
@@ -77,6 +136,11 @@ public final class ExpertPrompts {
         return stage.name().toLowerCase(Locale.ROOT);
     }
 
+    public static SkillUse use(ProductionStage stage) {
+        return SkillUse.valueOf(stage.name());
+    }
+
+    /** Role and contract text; the same bytes in both versions. */
     public static String text(Selection selection, String key) {
         require(selection);
         String text = Pack.TEXT.get(key);
@@ -86,6 +150,23 @@ public final class ExpertPrompts {
         return text;
     }
 
+    /** The Skill text for one use and slot in mapping order; empty for version 1. Authors have no Vision use. */
+    public static String skills(Selection selection, SkillUse use, boolean author) {
+        require(selection);
+        if (!VERSION_2.equals(selection.version())) {
+            return "";
+        }
+        var files = (author ? AUTHOR_SKILLS : REVIEW_SKILLS).get(use);
+        if (files == null) {
+            throw new IllegalArgumentException("No Skill mapping for " + use + (author ? " author" : " review"));
+        }
+        StringBuilder text = new StringBuilder();
+        for (String file : files) {
+            text.append(Skills.PACK.file(file)).append('\n');
+        }
+        return text.toString();
+    }
+
     public static String youtube(Selection selection) {
         require(selection);
         String text = GuidancePacks.load(GuidancePacks.YOUTUBE_AGENT).file("script.md");
@@ -93,6 +174,22 @@ public final class ExpertPrompts {
             throw new IllegalArgumentException("Expert YouTube guidance hash differs");
         }
         return text.substring(text.indexOf("## The opening"));
+    }
+
+    private static final class Skills {
+        private static final GuidancePacks.Pack PACK = load();
+
+        static void verified() {
+            // Loading this class verified every Skill file against the manifest and the pinned digest.
+        }
+
+        private static GuidancePacks.Pack load() {
+            var pack = GuidancePacks.load(SKILLS);
+            if (!SKILLS_VERSION.equals(pack.version()) || !SKILLS_SHA.equals(pack.sha256())) {
+                throw new IllegalStateException("Expert Skill pack differs from its pinned digest");
+            }
+            return pack;
+        }
     }
 
     private static final class Pack {

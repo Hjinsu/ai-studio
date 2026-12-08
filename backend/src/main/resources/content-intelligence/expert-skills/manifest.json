@@ -1,0 +1,274 @@
+{
+  "schema": "guidance-pack-1",
+  "id": "ifnova-expert-skills",
+  "version": "ifnova-expert-skills-1",
+  "use": {
+    "DISCOVER": {
+      "author": [
+        "scientific-ideation.md"
+      ],
+      "review": [
+        "scientific-ideation.md",
+        "production-quality-assurance.md"
+      ]
+    },
+    "RESEARCH": {
+      "author": [
+        "scientific-research.md"
+      ],
+      "review": [
+        "scientific-research.md",
+        "production-quality-assurance.md"
+      ]
+    },
+    "SCRIPT": {
+      "author": [
+        "youtube-storytelling.md",
+        "situational-comedy.md",
+        "narration-direction.md"
+      ],
+      "review": [
+        "scientific-research.md",
+        "youtube-storytelling.md",
+        "situational-comedy.md",
+        "narration-direction.md",
+        "production-quality-assurance.md"
+      ]
+    },
+    "SCENES": {
+      "author": [
+        "character-continuity.md",
+        "cinematography.md",
+        "situational-comedy.md"
+      ],
+      "review": [
+        "character-continuity.md",
+        "cinematography.md",
+        "situational-comedy.md",
+        "production-quality-assurance.md"
+      ]
+    },
+    "EDIT": {
+      "author": [
+        "video-sound-editing.md"
+      ],
+      "review": [
+        "video-sound-editing.md",
+        "production-quality-assurance.md"
+      ]
+    },
+    "VISION_IMAGE": {
+      "review": [
+        "character-continuity.md",
+        "production-quality-assurance.md"
+      ]
+    },
+    "VISION_VIDEO": {
+      "review": [
+        "character-continuity.md",
+        "production-quality-assurance.md"
+      ]
+    },
+    "VISION_FINAL": {
+      "review": [
+        "production-quality-assurance.md"
+      ]
+    }
+  },
+  "sources": [
+    {
+      "repository": "https://github.com/K-Dense-AI/scientific-agent-skills",
+      "commit": "06ce43d059369d7e1d7c3dad9f9df57c120f9368",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "skills/scientific-brainstorming/SKILL.md",
+          "blob": "487a1a0e31c6bf270b3e80818798bab9b4ebc0b9"
+        },
+        {
+          "path": "skills/hypothesis-generation/SKILL.md",
+          "blob": "cac00e1e0980402f14722af084e9305fdf965a57"
+        },
+        {
+          "path": "skills/scientific-critical-thinking/SKILL.md",
+          "blob": "2a2fc151b5b13e4e11ece7410f21a14d5b25e30d"
+        },
+        {
+          "path": "skills/literature-review/SKILL.md",
+          "blob": "5178dce6419cee412155e7b9dd523d5b2ef703f5"
+        },
+        {
+          "path": "LICENSE.md",
+          "blob": "eb246475fd5a66b9bb56176f3a718984632dd98d"
+        }
+      ]
+    },
+    {
+      "repository": "https://github.com/developer-shanawar/documentary-video-skill",
+      "commit": "e480abe04d0c22c324516a85c6c8371ba5aacace",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "references/engaging-scripting.md",
+          "blob": "a0c0033a26b121907d04e3ef6a4a57edbdb3fe4d"
+        },
+        {
+          "path": "references/fact-check-checklist.md",
+          "blob": "0bb624fa50e6627aad2c963084148807dc1e4282"
+        },
+        {
+          "path": "references/sound-design.md",
+          "blob": "842a85d7e93bcf9562bae5933beb9b7bc60b8930"
+        },
+        {
+          "path": "LICENSE",
+          "blob": "58c00b0abd3940e4fc7e9ba4376ac44afd5154dc"
+        }
+      ]
+    },
+    {
+      "repository": "https://github.com/g0dam/video-studio-skills",
+      "commit": "a99151bc42f8de7a73a6ca3caa2ab10a6a653a46",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "video-story-lab/SKILL.md",
+          "blob": "ef5173654189cf01983341f440b997b63d59df58"
+        },
+        {
+          "path": "video-asset-bible/SKILL.md",
+          "blob": "78b7d12362cfc461d08c002b7616183337114aa6"
+        },
+        {
+          "path": "video-shotboard-director/SKILL.md",
+          "blob": "029d48b82684c5df1d77cd44440c97d6843ef89e"
+        },
+        {
+          "path": "video-render-kit/SKILL.md",
+          "blob": "a062883eff53744fb161239a0f152899ea60ad41"
+        },
+        {
+          "path": "video-release-qa/SKILL.md",
+          "blob": "ef3613dfb55b3b17b33809ecba5e02d7f8616aee"
+        },
+        {
+          "path": "LICENSE",
+          "blob": "10729ca4fdf1296e7a786d2c68ce80fc56936948"
+        }
+      ]
+    },
+    {
+      "repository": "https://github.com/fal-ai-community/skills",
+      "commit": "e3419a0ee8942cdd178dcb3aebee9b24e5f34a3f",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "skills/storytelling/SKILL.md",
+          "blob": "ca6f29cd40fb4b6628655baf1a8cb8ed5d238bbc"
+        },
+        {
+          "path": "skills/cinematography/SKILL.md",
+          "blob": "6fdbf93ce99ee89233421626804f51bf246bea0c"
+        },
+        {
+          "path": "skills/cinematography/references/shot-language.md",
+          "blob": "28bc9b34cce25906ce2e4e6bc2a87044fd90d8c0"
+        },
+        {
+          "path": "LICENSE",
+          "blob": "2d90ee85980a603bd2d0a18257ec5397358e5176"
+        }
+      ]
+    },
+    {
+      "repository": "https://github.com/jtydhr88/screenwriting-skills",
+      "commit": "81110874ee98d4415f86efb8310e06b0e778e2d9",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "plugins/screenwriting/skills/sw-sitcom-comedy/SKILL.md",
+          "blob": "07707e0bfc985efd581b6445a309e14016949ccf"
+        },
+        {
+          "path": "LICENSE",
+          "blob": "9a83492645adba94a2bc4885c7e98b7957c2e001"
+        }
+      ]
+    },
+    {
+      "repository": "https://github.com/kmilo93sd/agent-video-editor",
+      "commit": "8e32c0aff64c445ef1e2b87bc04408a34d68c973",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "skills/editing-videos/SKILL.md",
+          "blob": "8ddcbe065512bc4e026b0535a6d1f871c3f56e6b"
+        },
+        {
+          "path": "skills/editing-videos/review-checklist.md",
+          "blob": "1195a203b9315034bd47a48d97f56c70697adc24"
+        },
+        {
+          "path": "skills/editing-videos/references/audio-and-sfx.md",
+          "blob": "27a7ce760de18c4679a316757e29a48852883799"
+        },
+        {
+          "path": "LICENSE",
+          "blob": "ea0fdf739557ebbc59fb0e5139271e666a42147d"
+        }
+      ]
+    },
+    {
+      "repository": "https://github.com/sb-dev/video-production-skills",
+      "commit": "5e82bb9a188d3cfc83cae0979cc39737011411b9",
+      "license": "Apache-2.0",
+      "files": [
+        {
+          "path": "skills/video-evaluate/SKILL.md",
+          "blob": "cdad4085ee9e8b6fe29d48b320a1d14db1a4cceb"
+        },
+        {
+          "path": "skills/video-evaluate/references/continuity.md",
+          "blob": "a0985c70bf6b0f5ff5612eb1e29643c119302441"
+        },
+        {
+          "path": "skills/video-production/references/generated-motion-limits.md",
+          "blob": "ae06d9f50978e5714fd757675dc0d1b3d09c59c3"
+        },
+        {
+          "path": "skills/video-production/references/reference-frames.md",
+          "blob": "db7edf6d80a523867428b657a76a14d124374bb6"
+        },
+        {
+          "path": "LICENSE",
+          "blob": "d645695673349e3947e8e5ae42332d0ac3164cd7"
+        }
+      ]
+    }
+  ],
+  "excluded": [
+    "jwynia/agent-skills e02ec7e226a6e4f8419fd3b88a1d8e472d421b32 (joke-engineering, document-to-narration): no repository license file or copyright holder",
+    "Yukkione/skills-humor-comedian-SKILL.md c6e91efe6ff7a8ada201fea23200526be347b2fa (humor-comedian): political, dark and insult comedy does not fit the channel"
+  ],
+  "notExtracted": [
+    "commands, scripts, CLIs, MCP servers and tool calls",
+    "image or video generation calls, uploads and model or provider routing",
+    "API keys, paid services, citation fetching and publishing or SEO steps",
+    "fixed video, beat, part or hook durations, word rates and joke density",
+    "loudness numbers (the server keeps its own programme loudness)",
+    "captions, on-screen text, thumbnails and other characters' locked styles",
+    "dialogue formulas, page counts and episode structures"
+  ],
+  "files": {
+    "scientific-ideation.md": "ae91cfe704f8c6b90ac2d76dac6f8f771383f5314e8ef88aa5bfe0a659af0282",
+    "scientific-research.md": "66d8e27a109ebde6f60319632af03fc1ea9bc361416bd8550dc5865871370cf7",
+    "youtube-storytelling.md": "fab8121c482609606f3d2ce0730568ab23e774b9a10171f78bb6b7f48b80de04",
+    "situational-comedy.md": "6fd822ceb152c71e471f2ea6474db90fdbdc5b6c696827b09aef1dc5993d7b36",
+    "narration-direction.md": "8cac9a89049c8fb220d35625c9db960ad285f5ab7a3a45a87d05fd2f16449223",
+    "character-continuity.md": "858aeb6fefda08cb1a40c06738f1b987ec492ccaf33e4c0bf587f51b1b0ecc99",
+    "cinematography.md": "51dfab89b1955b388114a8bc1efc8f99b645715adf088cb776041d5e20bb8a8d",
+    "video-sound-editing.md": "ad75635cbc2c758b593d38a5c301ffa47bbfa113eaadf13d4bfe082a04a0e08a",
+    "production-quality-assurance.md": "dfceff5bccbe178f00d28c249273393d67d64385ec403e2ede0a9d1797d575a7",
+    "NOTICE": "41b85236ef3c052984c1c55c42df3dff16c6bfeb06bc6e1c53acd1e8b977b5c1"
+  }
+}
