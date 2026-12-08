@@ -115,6 +115,13 @@ export const CHECK_DETAIL: Record<string, string> = {
     '비용 예약에 필요한 예산 연결이 누락되었거나 올바르지 않습니다. 신규 비용 예약이 차단되었습니다.',
 }
 
+/** 실제 실행(REAL) 정책 단계(V2-05C). */
+export const POLICY_LEVEL: Record<string, string> = {
+  OFF: '꺼짐',
+  L1: 'L1 단일 시험',
+  L2: 'L2 제작',
+}
+
 /** AI 실행 모드(V28). 역할(작성·검수)과 실제 실행 AI는 따로 기록된다. */
 export const ENGINE_MODE: Record<string, string> = {
   AUTO: '자동 전환',

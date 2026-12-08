@@ -771,7 +771,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the REAL Worker execution policy */
+        /** Read the REAL Worker execution policy with what an approval needs */
         get: operations["getRealWorkerPolicy"];
         put?: never;
         /** Set an independently verified REAL Worker policy or turn execution off */
@@ -886,6 +886,25 @@ export interface paths {
         put?: never;
         /** Change the AI engine mode of one unfinished request; the next run that starts uses it */
         post: operations["setAiEngineRequestMode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/requests/{id}/real-grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Read the request's REAL grant, current Worker step and whether an L1 single trial may name it */
+        get: operations["getRealWorkerRequestGrant"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2169,6 +2188,77 @@ export interface components {
                     expiresAt: string | null;
                     active: boolean;
                     engines: ("CLAUDE" | "CODEX")[];
+                };
+            };
+        };
+        /** @description Policy with the registered readiness hash, each AI's readiness and the L1 trial state (read only) */
+        RealWorkerPolicyOverview: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    level: "OFF" | "L1" | "L2";
+                    version: number;
+                    policySha256: string | null;
+                    /** Format: date-time */
+                    expiresAt: string | null;
+                    active: boolean;
+                    engines: ("CLAUDE" | "CODEX")[];
+                    /** @description The readiness evidence hash registered on the maintenance connection; null when none is */
+                    readinessSha256: string | null;
+                    /**
+                     * @description The readiness document as the server hashed it now, against the registered hash. L1 and L2 are refused unless MATCHES when a document path is configured (UNCONFIGURED: no path)
+                     * @enum {string}
+                     */
+                    evidenceState: "UNCONFIGURED" | "UNREGISTERED" | "MISSING" | "MATCHES" | "CHANGED";
+                    /** @description SHA-256 of the readiness document now; null when no path is configured or it is unreadable */
+                    documentSha256: string | null;
+                    environmentReady: boolean;
+                    engineStates: {
+                        /** @enum {string} */
+                        engine: "CLAUDE" | "CODEX";
+                        /** @description Subscription check and pinned CLI valid now */
+                        ready: boolean;
+                        /** @description The approved Vision model of this AI, null when it may not review Vision */
+                        visionModel: string | null;
+                    }[];
+                    /** @description An L1 single trial was granted under the current L1 version */
+                    trialGranted: boolean;
+                    /** @description That trial completed and was verified, the L2 precondition */
+                    trialCompleted: boolean;
+                };
+            };
+        };
+        /** @description The request's REAL grant and current Worker step (read only) */
+        RealWorkerRequestGrant: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    policyLevel: "OFF" | "L1" | "L2";
+                    policyVersion: number;
+                    /** Format: date-time */
+                    policyExpiresAt: string | null;
+                    policyActive: boolean;
+                    /** @description The first unfinished step, or EDIT while the edit waits */
+                    currentTask: string | null;
+                    /** @description A live v2-media-3 request with an intact REAL attempt profile */
+                    realProfile: boolean;
+                    grant: {
+                        /** @enum {string} */
+                        level: "OFF" | "L1" | "L2";
+                        /** @description The single trial task; null for an L2 production grant */
+                        task: string | null;
+                        state: string;
+                        featureVersion: number;
+                        /** Format: date-time */
+                        expiresAt: string | null;
+                        verified: boolean;
+                    } | null;
                 };
             };
         };
@@ -3772,7 +3862,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: components["responses"]["RealWorkerPolicy"];
+            200: components["responses"]["RealWorkerPolicyOverview"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -3963,6 +4053,24 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
+        };
+    };
+    getRealWorkerRequestGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["RealWorkerRequestGrant"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     revokeRealWorkerRequest: {

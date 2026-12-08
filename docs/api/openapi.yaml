@@ -1210,11 +1210,11 @@ paths:
   /api/v1/operating-worker/execution-policy:
     get:
       operationId: getRealWorkerPolicy
-      summary: Read the REAL Worker execution policy
+      summary: Read the REAL Worker execution policy with what an approval needs
       tags: [Production]
       security: [{sessionCookie: []}]
       responses:
-        '200': { $ref: '#/components/responses/RealWorkerPolicy' }
+        '200': { $ref: '#/components/responses/RealWorkerPolicyOverview' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
     post:
@@ -1231,7 +1231,7 @@ paths:
               required: [version, level]
               properties:
                 version: { type: integer, minimum: 0 }
-                level: { type: string, enum: [OFF, L1, L2] }
+                level: { type: string, enum: ['OFF', L1, L2] }
                 readinessSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
                 expiresAt: { type: string, format: date-time }
                 engines:
@@ -1381,6 +1381,20 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/requests/{id}/real-grant:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    get:
+      operationId: getRealWorkerRequestGrant
+      summary: Read the request's REAL grant, current Worker step and whether an L1 single trial may name it
+      tags: [Production]
+      security: [{sessionCookie: []}]
+      responses:
+        '200': { $ref: '#/components/responses/RealWorkerRequestGrant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v1/operating-worker/requests/{id}/revoke:
     parameters:
       - $ref: '#/components/parameters/ProductionRequestId'
@@ -1939,7 +1953,7 @@ components:
             type: object
             required: [level, version, policySha256, expiresAt, active, engines]
             properties:
-              level: { type: string, enum: [OFF, L1, L2] }
+              level: { type: string, enum: ['OFF', L1, L2] }
               version: { type: integer }
               policySha256: { type: [string, 'null'] }
               expiresAt: { type: [string, 'null'], format: date-time }
@@ -1947,6 +1961,70 @@ components:
               engines:
                 type: array
                 items: { type: string, enum: [CLAUDE, CODEX] }
+    RealWorkerPolicyOverview:
+      description: Policy with the registered readiness hash, each AI's readiness and the L1 trial state (read only)
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [level, version, policySha256, expiresAt, active, engines, readinessSha256, evidenceState,
+              documentSha256, environmentReady, engineStates, trialGranted, trialCompleted]
+            properties:
+              level: { type: string, enum: ['OFF', L1, L2] }
+              version: { type: integer }
+              policySha256: { type: [string, 'null'] }
+              expiresAt: { type: [string, 'null'], format: date-time }
+              active: { type: boolean }
+              engines:
+                type: array
+                items: { type: string, enum: [CLAUDE, CODEX] }
+              readinessSha256:
+                description: The readiness evidence hash registered on the maintenance connection; null when none is
+                type: [string, 'null']
+              evidenceState:
+                description: "The readiness document as the server hashed it now, against the registered hash. L1 and
+                  L2 are refused unless MATCHES when a document path is configured (UNCONFIGURED: no path)"
+                type: string
+                enum: [UNCONFIGURED, UNREGISTERED, MISSING, MATCHES, CHANGED]
+              documentSha256:
+                description: SHA-256 of the readiness document now; null when no path is configured or it is unreadable
+                type: [string, 'null']
+              environmentReady: { type: boolean }
+              engineStates:
+                type: array
+                items:
+                  type: object
+                  required: [engine, ready, visionModel]
+                  properties:
+                    engine: { type: string, enum: [CLAUDE, CODEX] }
+                    ready: { type: boolean, description: Subscription check and pinned CLI valid now }
+                    visionModel: { type: [string, 'null'], description: 'The approved Vision model of this AI, null when it may not review Vision' }
+              trialGranted: { type: boolean, description: An L1 single trial was granted under the current L1 version }
+              trialCompleted: { type: boolean, description: 'That trial completed and was verified, the L2 precondition' }
+    RealWorkerRequestGrant:
+      description: The request's REAL grant and current Worker step (read only)
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [policyLevel, policyVersion, policyExpiresAt, policyActive, currentTask, realProfile, grant]
+            properties:
+              policyLevel: { type: string, enum: ['OFF', L1, L2] }
+              policyVersion: { type: integer }
+              policyExpiresAt: { type: [string, 'null'], format: date-time }
+              policyActive: { type: boolean }
+              currentTask: { type: [string, 'null'], description: 'The first unfinished step, or EDIT while the edit waits' }
+              realProfile: { type: boolean, description: A live v2-media-3 request with an intact REAL attempt profile }
+              grant:
+                type: [object, 'null']
+                required: [level, task, state, featureVersion, expiresAt, verified]
+                properties:
+                  level: { type: string, enum: ['OFF', L1, L2] }
+                  task: { type: [string, 'null'], description: The single trial task; null for an L2 production grant }
+                  state: { type: string }
+                  featureVersion: { type: integer }
+                  expiresAt: { type: [string, 'null'], format: date-time }
+                  verified: { type: boolean }
     AiEngineOverview:
       description: The mode new requests take and whether each AI may be given work now
       content:
