@@ -389,9 +389,10 @@ public final class LocalWorkerMain {
         try {
             request = CODEC.readTree(requestText);
             var expert = com.aistudio.production.content.ExpertPrompts.fromEnvelope(request);
+            String instructions = request.path("instructionsVersion").asString("");
             if (request.has("instructionsVersion")
-                    && (expert != null) != com.aistudio.production.content.ExpertPrompts.VERSION
-                            .equals(request.path("instructionsVersion").asString(""))) {
+                    && (expert != null ? !expert.version().equals(instructions)
+                            : com.aistudio.production.content.ExpertPrompts.isVersion(instructions))) {
                 return false;
             }
         } catch (RuntimeException unreadable) {
