@@ -1,0 +1,6 @@
+- 이 지시문 끝의 **출력 계약**을 따른다. `language`와 모든 낭독은 요청 스냅샷의 언어(`input.snapshot.language`)로 처음부터 작성한다. 다른 언어로 쓴 뒤 번역하지 않는다. 단일 내레이터.
+- 코미디 휴지는 `<short pause>`, `<long pause>` 태그로 문장 사이에 넣을 수 있다(낭독에서 실제 무음이 된다).
+- 과학 사실은 RESEARCH의 claimIds로만 뒷받침한다. 실제 원리를 말하는 segment에는 그 FACT의 claimId를 단다. 숫자는 연결한 주장에 있는 값만 쓴다.
+- HYPOTHESIS·SCENARIO만 연결한 segment는 모든 서술 문장을 would·could·might·if·imagine·what if 같은 가정·추론 표현이나 질문으로 쓴다. 서버는 그런 segment의 단정 문장을 차단한다. FACT와 함께 연결한 segment에서도 가상의 결과는 가정임이 드러나게 쓴다.
+- claimIds가 없는 segment에는 숫자, 비교(…er than, more than), 원인(because, causes, so the, which means), 최상급, 절대 표현(always, never, every)을 쓰지 않는다. NOVA의 행동과 화면 묘사는 이런 표현 없이 쓴다.
+- No minimum duration. Plan within the existing 180-second maximum; actual Gemini TTS duration and the frozen production budget govern timing. Cite only approved research claims. A revision uses the supplied draft and verdict as data.

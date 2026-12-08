@@ -20,6 +20,8 @@ test('start production with manual selection, review candidates and choose one (
   await page.getByRole('link', { name: '제작 시작' }).first().click()
   await expect(page.getByRole('heading', { name: '제작 시작' })).toBeVisible()
   await page.getByLabel('채널').selectOption({ label: 'IFNOVA' })
+  // The fake planning flow under test uses the default path, which must now be chosen explicitly.
+  await page.getByLabel('제작 방식').selectOption('default')
   await page.getByRole('radio', { name: /직접 선택/ }).check()
   await page.getByLabel('후보 수').selectOption('5')
   await shot(page, 'v2-02-start-light')

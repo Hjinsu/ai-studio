@@ -1,5 +1,140 @@
 # 작업 상태
 
+## 2026-12-08 · V2-05C-WHATIF 지시문 3·What If 방향 (IMPLEMENTED, 집 PC)
+
+- 작업: 사용자 승인 A안 + IFNOVA What If 방향. 브랜치 `feat/v2-05c-ifnova-whatif`(기준 `e8b514f`, worktree `ai-studio-v2-05c-whatif`). 기존 worktree의 STATE/TASKS 미커밋 변경은 그대로 두었다.
+- 변경:
+  - 신규 지시문 `ifnova-expert-prompts-3`(manifest `733aedaa…`)과 Skill 팩 `ifnova-expert-skills-2`(digest `e3c44dfe…`, 출처·라이선스 유지).
+  - 신규 요청은 v3로 동결된다. v1·v2 바이트와 SHA는 그대로다(요청 #2 SHA `9f2768c5…` 고정 시험).
+  - `DiscoveryPrompt` 모순 문구를 고쳤다.
+  - 제작 시작 화면: 제작 방식을 직접 고르게 했다. v2-media-3의 "가짜 공급자 시험용" 표기를 제거하고, 기본·v2-media-2 선택 시 경고를 띄운다.
+  - 차단 규칙·점수·스키마는 바꾸지 않았다. migration 없음.
+- 시험:
+  - 대상 125건 통과. `:backend:test` 600건, 실패 0, 건너뜀 12.
+  - 프런트: typecheck OK, eslint 전체 통과, vitest 124건 통과, build 통과.
+  - 통합 시험(Testcontainers)은 이 PC에 Docker가 없어 실행하지 못했다. CI에서 확인한다.
+- 회귀: 요청 #2 실제 후보 8개 원본(`candidates-original.json`)으로 실패가 재현됨을 확인했다. 보정본(`candidates-whatif-v3.json`)은 8개 모두 선정 가능하다. 불가능한 가정도 선정 가능하며, 허위 출처와 단정 표현은 계속 차단된다.
+- **미해결(차단)**: RESEARCH는 서버 보유 검증 문서 인용이 필요하다. 그런데 Worker 요청에는 문서가 전달되지 않고, 집 PC의 `data/research-verified`는 비어 있다. 따라서 L2는 RESEARCH에서 차단된다. DECISIONS.md에 제안을 남겼다. 규칙 우회는 하지 않았다.
+- 다음: PR → CI 통과 후 병합 → 집 PC `C:\AI-Studio\app` 반영. 반영 절차는 DB 3320 백업, V27·V28 적용(3306 접근 금지), 설정 확인 순이다. 이후 사용자가 웹에서 L1 시험을 진행한다.
+
+## 2026-12-08 · 실제 L1 시험 결과와 집 PC 인수인계
+
+- 사용자 직접 추가: `real-cli-approved=true`(실행 환경 미준비의 유일한 원인이었음). 재기동 후 사용자가 기동 확인 → L1 v1(Claude만) 승인.
+- 요청 #1: 제작 방식 "기본 제작"(v2-planning-1) 선택 → EFFECT_REJECTED. CLI·비용 없음. 일일 한도 집계 제외.
+- 요청 #2(v2-media-3): L1 단일 시험으로 Claude가 DISCOVER를 실행(작성·검수 Claude, 구독). 후보 8개가 모두 `UNSUPPORTED_ASSERTION`(승인 근거 없는 assertion) → `DISCOVERY_NO_ELIGIBLE`. 시험 승인 COMPLETED·미검증 = 시험 실패, L2 불가. 원인은 Skill `scientific-ideation.md`의 known-fact 라벨 지시와 discovery rule v1의 불일치. A안(지시문만 수정, 차단 규칙 유지)은 사용자 승인 대기.
+- 회사 PC DB·요청 변경 없음. 지출 스위치 OFF. `daily-request-limit=2`는 아직 1로 복구하지 않음.
+- 인수인계: `C:\AI-Studio\handoff\20261208-company-to-home\HANDOFF.md`, ZIP `C:\AI-Studio\handoff\AI-Studio-Handoff-20261208.zip`.
+
+## 2026-12-08 · PR #24 실행 정책·L1 단일 시험 화면 연결 및 회사 PC 반영 (IMPLEMENTED)
+
+- PR #24(`feat/v2-05c-execution-policy-ui`) CI 7/7 통과 후 병합: `e8b514f`. Codex 독립 리뷰는 계속 연기(미완료).
+- 내용: 운영 Worker 실행 정책 카드(L1·L2 승인·끄기, AI 선택, Vision 상태), 요청 상세 L1 단일 시험·철회. 준비 근거 SHA는 서버가 `ai-studio.local-worker.readiness-evidence-path` 문서를 직접 해시해 등록값과 비교·자동 적용(불일치·누락 시 L1·L2 거부). 읽기 전용 API `GET .../requests/{id}/real-grant` 추가. migration 없음.
+- 회사 PC: stop → `C:\AI-Studio\app` ff `e8b514f` → bootJar → `start-production.ps1`. health 200, 정책 API 401(미로그인), 프론트 200. 재기동이므로 사이트에서 이번 기동 확인 필요.
+- 설정(백업 `application-source.properties.pre-limit2-20261208`): `readiness-evidence-path=C:/AI-Studio/config/readiness-evidence.md`, `daily-request-limit=2`(사용자 승인, 오늘 한정: L1 시험 요청 1 + L2 최초 제작 요청 1). **첫 제작 이후 1로 복구할 것.**
+- 확인 값: 준비 근거 문서 SHA = 등록값(f334601b…), 정책 OFF v0, CLAUDE·CODEX 구독 확인 유효(만료 2026-12-15 07:32 UTC), AI 모드 CLAUDE_ONLY, Claude Vision 모델 설정, 지출 스위치 OFF, 예산 3,000/10,000/100,000원 변경 없음.
+- 보류(사용자 결정): 준비 근거·구독 등록의 웹 이전과 DB 권한 변경은 첫 실제 제작 이후로 보류.
+- 다음: 사용자가 사이트에서 L1 승인 → 단일 시험 → L2 승인 → 지출 ON → 제작. 첫 제작 후 일일 한도 1 복구 및 재기동.
+
+## 2026-12-08 · 공급자 증거 등록, 실제 발송 활성화, 운영 준비
+
+- Claude Code · 사용자 승인(상업적 이용 3개 SKU, Nano Banana 청구 검증 1회 $0.08, 증거 등록과 paid dispatch 활성화, 최초 모드 CLAUDE_ONLY, 재시작).
+- Nano Banana 청구 검증: 앱과 같은 요청 형식(NOVA 1.0 front.png 참조, 1K, 1장)으로 1회만 호출했다. 요청 `01a2547d-133b-7a51-a898-265b93b90630`의 fal Billing Events는 1 images, $0.08, 할인 0으로 일치했다. 앱 원장 밖 지출 $0.08이다. 증거는 `%USERPROFILE%\AI-Studio-RealTest\evidence\nano-banana-billing-20261208\`(SHA256SUMS)에 있다.
+- 설정(백업 `application-source.pre-dispatch-20261208.properties`):
+  - Gemini TTS·Wan·Nano Banana SKU는 enabled, billing-reconciled, rights-*를 기록했다. Gemini·Wan의 청구 대조는 2026-12-01 근거를 재사용했다.
+  - Wan·Nano Banana는 maximum-charge-verified=true, Gemini는 false다(위험 수용 기록 유지). Flux는 비활성이다.
+  - real-dispatch-enabled=true. 예약 환율 1,851.3원은 유지했다.
+- [PR #23](https://github.com/Hjinsu/ai-studio/pull/23)(CI 7/7, 병합 `3c48347`): CLAUDE_ONLY 설명의 "Vision 대기" 문구를 현재 구현에 맞췄다. 회사 작업 트리에 반영했다(화면 자동 갱신, 백엔드 JAR는 `00bf98f` 빌드 그대로이며 이 변경은 프런트 문구뿐이다).
+- 재시작(start-production.ps1): health UP, 화면 200, 미인증 API 401, 경고 없음.
+- `config\readiness-evidence.md`: SKU 승인과 Nano Banana 청구 대조를 근거와 함께 체크했다. 사용자 서명, 계정 재확인, 독립 확인 항목은 비워 두었다.
+- 사용자 작업으로 남김: 기본 모드 CLAUDE_ONLY 지정(관리자 로그인과 감사 기록이 필요하다), 구독 확인과 준비 근거 등록, 기동 확인, L1·L2, 지출 스위치.
+- Codex 독립 리뷰(PR #20~#23)는 연기 상태이며 완료되지 않았다.
+
+## 2026-12-08 · PR #20·#21·#22 병합 및 회사 PC V28 설치
+
+- Claude Code · 사용자 지시(Codex 독립 리뷰는 사용량 초기화 이후로 연기, 순차 병합, 회사 PC 반영). CI 7/7 확인 후 `feat/v2-05c-local-worker`에 #20(`7f4f689`), #21(`da8a9b8`), #22(`00bf98f`) 순서로 병합했다. 최종 트리는 시험한 `9c0f915`와 같다. 독립 리뷰는 아직 없다.
+- 회사 PC `C:\AI-Studio\app`(`ops/company-first-real-20261208`)를 `00bf98f`로 fast-forward했다. 로컬 문서 변경은 보존했다. 내용이 다른 미추적 `V2-05C_EXPERT_SKILLS_PROPOSAL.md`는 `C:\AI-Studio\backup\company-handoff-20261208-pre-v28\`로 옮겼다.
+- 백업 `C:\AI-Studio\backup\db-20261208-154034-62e792a9`(184,689 B, SHA-256 `13538E38…683D`). 설치 전 요청·예약·Worker 실행은 0건이었다. 설치 전 스냅숏은 `backup\pre-v28-snapshot-20261208`에 있다.
+- Flyway V27→V28 성공(검증 26, 실패 0). 마이그레이션 계정 비밀번호는 `AI_STUDIO_DB_MIGRATION_PASSWORD`로 넘겼다(첫 시도는 이 값이 없어 인증 거부로 끝났고 DDL 없음). V28 권한 9줄을 적용하고 `SHOW GRANTS`로 확인했다. `ai_engine_setting`은 AUTO, 두 AI는 AVAILABLE이다.
+- 설정 `config\secrets\application-source.properties`(백업 `.pre-v28-20261208`): Claude Vision 두 값을 추가했다. 폰트 경로가 없어진 Downloads 파일을 가리켜 미디어 실행기 준비가 실패했으므로, 같은 SHA의 `C:/AI-Studio/assets/fonts/noto-sans-kr/NotoSansKR-Bold.otf`로 바꿨다. SKU 4개 `enabled=false`, `real-dispatch-enabled=false`는 그대로다.
+- 시작 스크립트 `scripts\start-production.ps1`을 추가했다. `start.ps1`에서 Worker·발송·실행기 자동 시작을 강제로 끄는 인자만 빼고, API 키 계열 환경변수를 지운다. `scripts\register-readiness.ps1`은 RealTest 스크립트를 표준 경로로 옮긴 사본이다. 준비 근거 초안은 `config\readiness-evidence.md`(체크 없음)다.
+- 확인: health UP, 화면 200, 미인증 API 401, 미디어 실행기 경고 없음. 예산·환율·채널·PC 등록·보호 파일은 설치 전과 같다. 실행 정책 OFF, 지출 스위치 OFF, readiness·구독 확인 미등록. 제작·REAL·유료 호출은 실행하지 않았다.
+- 같은 날 운영 점검(무료 조회만): `fal.key` 가격 조회 200, `fal-billing.key` billing-events 200(Nano Banana 이벤트 0건). Claude·Codex 구독 로그인과 CLI SHA 확인. `subscription_check`는 0건이라 등록이 필요하다. 사이트 실행 정책 화면은 engines를 보내지 않으므로 두 AI의 구독 확인이 모두 있어야 L1·L2를 승인할 수 있다. 상업적 사용 근거와 확인된 항목은 `config\readiness-evidence.md`에 정리했다. 화면의 CLAUDE_ONLY 설명 문구("Vision은 대기")는 PR #22 이전 문구다. 동작은 Claude Vision을 쓴다.
+- 실제 제작 전에 남은 사용자 항목: SKU 권리·청구 대조 결정 후 설정 반영, 준비 근거 체크와 등록, 구독 확인 등록, 화면의 기동 확인, L1 단일 시험과 L2 승인, 지출 스위치, 환율 만료(12-10 14:26 KST) 전 갱신.
+
+## 2026-12-08 · V2-05C 공통 Skill V2 및 Claude/Codex 자동 전환 구현
+
+- Claude Code · 사용자 승인(2026-12-08 「공통 Skill V2 및 AI 자동 전환 구현 승인」) 범위의 구현이다. 상태는 IMPLEMENTED이며, 독립 리뷰와 사용자 승인을 기다린다. 이 회사 브랜치 `ops/company-first-real-20261208`(`8c25653`)의 제품 코드는 바꾸지 않았다. 구현은 별도 worktree `C:/AI-Studio/app-skills2`, `C:/AI-Studio/app-autoswitch`에서 했다.
+- Skill V2: [PR #20](https://github.com/Hjinsu/ai-studio/pull/20)
+  - 브랜치 `feat/v2-05c-expert-skills-2`, HEAD `eae0d97`, base `feat/v2-05c-local-worker`, CI 7/7 통과.
+  - 신규 요청은 `ifnova-expert-prompts-2`(Skill 팩 9개, 다이제스트 `7e44e0e9…`)를 동결한다. v1 요청은 지시문 머리말 SHA 13개를 유지한다.
+  - migration은 없다. 단위 시험 580개 중 실패 0이다.
+  - [보고서](docs/reports/V2-05C_EXPERT_SKILLS_IMPLEMENTATION.md)는 PR 브랜치에 있다.
+- 자동 전환: [PR #21](https://github.com/Hjinsu/ai-studio/pull/21)
+  - 브랜치 `feat/v2-05c-ai-engine-switch`, HEAD `2de7edf`, base는 PR #20 브랜치다. CI 7/7 통과(통합 시험 포함).
+  - V28: `worker_run.engine`, `engine_mode`(기존 행은 HYBRID, 신규 기본 AUTO), AI별 승인 `engines`, `ai_engine_status`/`ai_engine_setting`.
+  - 단위 시험 585개 중 실패 0이다. 프런트 vitest 117개와 e2e(라이트·다크·390px)가 통과했다.
+  - 통합 시험(`AiEngineSwitchIT`, V27→V28 업그레이드)은 이 PC에 Docker가 없어 CI에서 확인했다. 설치 시 V28과 함께 `infra/mariadb/prod-app-grants.sql`의 V28 권한을 반영해야 한다.
+  - [보고서](docs/reports/V2-05C_AI_ENGINE_SWITCH_IMPLEMENTATION.md)는 PR 브랜치에 있다.
+- 회사 DB는 V27 그대로이며 V28은 적용하지 않았다. 실제 Worker·구독 CLI·모델·유료 API·REAL·게시는 실행하지 않았다.
+- 후속(같은 날): PR #21에 문서 커밋 `a85df3b`를 추가했다. 문서 [V2-05C_REVIEW_INSTALL_AND_CLAUDE_VISION.md](docs/reports/V2-05C_REVIEW_INSTALL_AND_CLAUDE_VISION.md)는 PR 브랜치에 있으며 리뷰 요점, 병합 순서, 설치 9단계, Claude Vision 호환성 확인을 담았다. 제품 코드 리뷰 기준은 `2de7edf` 그대로다.
+  - Claude CLI에는 이미지 첨부 플래그가 없다. 문서로 확인되는 경로는 Read 도구뿐이다.
+  - `-p`에서 Read 도구가 승인 없이 실행되는지는 확인되지 않았다. 그래서 Claude Vision은 미지원 상태로 유지했다.
+  - 최소 구현안과 실제 구독 CLI 시험 6회 제안은 사용자 승인 대기다.
+- Claude Vision(같은 날, 사용자 승인 「Claude Vision 실제 CLI 시험 및 조건부 구현 승인」): [PR #22](https://github.com/Hjinsu/ai-studio/pull/22)
+  - 브랜치 `feat/v2-05c-claude-vision`, `9c0f915`, base는 PR #21 브랜치다. migration은 없다.
+  - 실제 CLI 시험은 7회 모두 통과했다. 고정 Claude Code 2.1.337, Pro 구독, `claude-sonnet-5-5`로 실행했다. 증거 문서 `docs/reports/V2-05C_CLAUDE_VISION_CLI_TRIAL.md`의 SHA-256은 `50d2122e576b108a88775630b173a2b72ac586acb0ea940dcf3d7073dc0852ae`(LF)다. 원본 로그는 Git 밖 `%USERPROFILE%\AI-Studio-RealTest\evidence\claude-vision-cli-20261208\`에 있다.
+  - 구현 조건: Claude는 Read 도구만 쓴다. 실행 폴더에는 다시 해시한 첨부만 둔다. 장당 7 MiB 이하로 제한한다. 모델과 증거 SHA는 설정과 정책 승인에 묶이며, 이 설정이 없으면 기존처럼 Codex만 Vision을 맡는다.
+  - 시험 결과: 단위 588 실패 0. 통합 403 실패 0. 격리 MariaDB 3307에서 실행했고 종료했다. ProductMediaIT는 처음에 미디어 환경변수가 빠져 실패했으나 다시 실행해 20/20 통과했다.
+  - CI: PR #22(`9c0f915`) 7/7 통과. PR #21(`a85df3b`)은 처음에 Linux 작업이 Maven Central 429로 실패했고, 실패 작업만 재실행해 7/7 통과했다.
+  - PR #16(초안)은 `V27__final_drive_delivery.sql`을 추가하므로, #18에서 병합된 V27과 버전이 충돌한다. #20~#22와는 5개 파일이 겹친다. 진행하려면 재기준화와 새 migration 번호가 필요하다.
+- 다음 작업: Codex 독립 리뷰(PR #20, #21, #22 순), 사용자 병합 승인, 회사 PC 설치(V28 적용과 Claude Vision 설정 두 값), REAL 정책 재승인 순으로 진행한다. 그 뒤 최초 실제 제작 승인 여부를 정한다.
+  - 예약 환율은 12월 10일 14:26 KST에 만료된다.
+  - Claude Vision이 승인되면 Codex 사용량을 소진해도 AUTO 모드에서 Claude가 작성·검수·Vision을 모두 맡을 수 있다.
+
+
+## 2026-12-08 · V2-05C 전문가 프롬프트 구현 및 회사 PC 반영
+
+- Codex · IMPLEMENTED 및 사용자 승인에 따라 회사 PC 반영. 기준 `04fcd26`, [PR #19](https://github.com/Hjinsu/ai-studio/pull/19) HEAD `ce4ce58f9ad6a66ff15fc0e0eddc5ee15807d97b`, [CI 7/7](https://github.com/Hjinsu/ai-studio/actions/runs/47958687225), 병합·설치 기준 `8c25653c6ae2421603b6076adc7adb9f14e1e797`, 회사 브랜치 `ops/company-first-real-20261208`. 기존 로컬 문서 변경은 별도로 보존했다.
+- [적용 보고서](docs/reports/V2-05C_EXPERT_PROMPTS_IMPLEMENTATION.md)와 템플릿 21개 manifest를 반영했다. 신규 IFNOVA 전략 2 요청의 `ifnova-expert-prompts-1` 동결과 기존 기획·EDIT·Vision 호환을 오프라인에서 확인했다. 배포 JAR manifest SHA-256은 `7af1277d0ca21db0308a4a84eae0a6843b770fc04f0a86ca20ab725598339397`다. Claude 작성 5단계·Codex 전문가 검수 7단계의 직렬화 예시 및 FINAL Vision을 포함해 총 13개 요청을 `backend/build/reports/expert-prompts`에 생성하고 SHA와 바이트 수를 확인했다.
+- `:backend:test :backend:bootJar` 성공(577건, 실패·오류 0, 건너뜀 12), `npm run build`, 변경분 비밀정보 검사, 백엔드 health UP, 프런트 200, 미인증 API 401을 확인했다. 격리 MariaDB 통합 테스트는 최신 CI에서 통과했다. 회사 MariaDB를 재시작하지 않았고 Flyway는 V27 그대로다. API 키·MYBOX·Worker 보호 파일 해시와 DB 관리자·채널·예산·환율·실행 상태를 배포 전후 대조했다.
+- 운영 제작 요청은 0건이다. 호환성은 동결 fixture로 검증했고 실제 Worker·모델·유료 API는 실행하지 않았다. 실제 제작 및 지출은 별도 승인과 공급자 검증을 기다린다.
+
+
+## 2026-12-08 · V2-05C 제작 전문가 프롬프트 설계
+
+- 사용자 배정 설계 검토. 기준 제품 `04fcd2644c6863fe184bbb99c99f9be1aaf77ad3`, 회사 브랜치 `ops/company-first-real-20261208`. [현행 원문·신규 고정 원문·적용 제안](docs/reports/V2-05C_EXPERT_PROMPTS_PROPOSAL.md)을 작성했다.
+- Git 기준 diff와 오프라인 SHA-256 재계산으로 기획 조립 원문 4개 및 EDIT 지침을 대조했다. 제안 원문의 UTF-8 크기를 측정했다. 제품 테스트와 Worker 실행은 수행하지 않았다. DB 적용 작업은 없으며 이 작업 시작 시 회사 DB 기준은 V27이었다.
+- 다음은 사용자 설계 승인 후 신규 IFNOVA 요청에서만 프롬프트를 선택하도록 구현하고, 동일 fixture로 기존 요청의 본문·해시 호환과 기존 검수 계약을 검증하는 일이다. 최초 실제 제작 전 검증이 끝나지 않으면 기존 제품 프롬프트를 사용한다.
+
+
+## 2026-12-08 ? V2-05C ?? PC ?? ? ? ?? ?? ??
+
+- Codex ? ?? ?? ??? `ops/company-first-real-20261208`, ?? `04fcd2644c6863fe184bbb99c99f9be1aaf77ad3`. PR #17? `88f935c`?? ????. PR #18? V27 ?? ?? ??? `e50f161`?? ????, ???? ??? ???? ?? ? ????. [?? HEAD CI](https://github.com/Hjinsu/ai-studio/actions/runs/47952066676) 7? ??. ?? ?? ??? ? ?? `STATE.md` ??? ?? MYBOX Java ??? `backup/company-handoff-20261208-091339`? ????.
+- ?? ?? ?? `backup/db-20261208-091342-e5a1b67b`? ?? ???SHA-256? ??? ACL? ????. ?? MariaDB 13320? ??? ????, ???? ?? DB 3320? ?? migration ???? Flyway V27? ????. ? ??? V26/V27 ??? MYBOX ???? ? ?? ??? ????. ?? ????? ????.
+- ?? `:backend:bootJar`, `npm run build`, ??? health UP, ??? HTTP 200, ??? ??? API HTTP 401 ??. ?? DB ?? ?? ???? ??? 1?, IFNOVA en-US ??? ?? OFF, ACTIVE ??? 3,000???? 10,000???? 100,000?, 1,851.3?/USD? ?? 12? 10? 14:26:17 KST, ?? PC ?? 1?? ????. ?? Worker??? ????? ??? ?? ???? OFF?? DB ?? ?????? OFF?.
+- ???? ?? 184?? Foley ?? ?? 10?? SHA-256 ????. ?? 11?? ???? ?? ??? 0???. Foley 155? ? 150? ?? ?? ? `oga-7-61` ??? WAV SHA? ????. ?? ZIP?? ?? ??? OGG 4?? ?? ZIP??? SHA? ???? `data/output/foley-review-20261207/source-based/wood-footstep-candidates`? ??? ????. ?? ??? ???? ????. ???? ?? ? ?? `82637f8`? ??? ??? PR #18 ???? ????.
+- ?? MYBOX PAT? ?? DACL? ???? ?? ???? ????. ?? ?? ??? ?? ??? ? PC? 4,482??? ?? MP4 ?????? ????. ?? ??? ?? ID? ?? ?? ?? ??? ????. ?? ?? ?? ? ?? ?? 0???, ?? QC ?? ??? ??? ? ???? ????.
+- ??? 10:00 KST ??? ?? ?? ??? ?? ?????? ?? ?? ??, D3 ?? ??? ?? ?? ??, L1 ? ? ?? ? ?? L2 ????. [Claude ??? ???? ??](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)? [Codex ???? ??](https://learn.chatgpt.com/docs/non-interactive-mode)? ????. ?? DB? ?? ?? ?? ?? ?? ??? ?????. ??? ?? ?????? ?? ??? Gemini TTS ?? ?? ??? ?? ?? SKU 4?? ?????. ??? ?? ??? ???? ??? ?? ??? REAL??? ?? ??? ????. ?? ???Claude Worker?YouTube? ???? ???.
+
+## 2026-12-07 · V2-05C 첫 실제 제작 운영 설정
+
+- PR #15 `304b356`의 회사 시험 설치에서 관리자 API로 시스템 DAY 10,000원·MONTH 100,000원 정책을 생성했다. MariaDB 3320에서 두 정책과 기존 쇼츠 3,000원 정책이 모두 ACTIVE임을 확인했다. 실제 지출 스위치는 OFF이며 1,851.3원/USD 예약 환율은 기존 유효기간을 그대로 사용한다.
+- 사용자 확인 증거: Claude 주간 초기화 시각 확인, 추가 사용·자동 충전 OFF, Codex 추가 크레딧 0·자동 충전 OFF. 계정별 제품 자동 실행 허용 근거는 여전히 미확인이다.
+- 회사 PC에 관리자 CLI로 Windows DPAPI 등록을 완료했다. 첫 등록 때 표준 시작 스크립트와 scratch 경로가 달랐다. 보호 설정을 표준 경로와 일치시킨 후 초기 등록을 철회하고 재등록했다. MariaDB에서 활성 등록 1건과 기동 확인 기록을 검증했다. 백엔드 재시작 후 health UP, 실행 정책 OFF, 준비 증거 미등록, 실제 발송 차단을 확인했다.
+- 실제 ChatGPT 로그인 Codex CLI에 `gpt-6.2-sol`로 NOVA 1.0 참조 1장과 기존 시험 영상 프레임 3장을 첨부했다. 로컬 시험 교환 폴더 `data/exchange/vision-local-test-20261207`의 입력 SHA, JSON 응답과 완료 이벤트를 검증했다. 참조·프레임 가독성 PASS, 단색 프레임에서 캐릭터가 없어 일관성 및 종합 REJECT. 별도 시험은 운영 L1/L2의 자동 교환 승인 단계를 실행하지 않았다. 유료 공급자 API, Claude, REAL 또는 YouTube를 실행하지 않았다.
+- Google LLC 서명 설치 파일로 Drive for Desktop 134.0.1.0을 설치했다. 로그인 상태의 `G:/내 드라이브/AI-Studio/1/2026-12/sync-test-20261207`에 합성 색상 막대 MP4만 복사했고 로컬 원본과 마운트 사본 해시가 일치했다. 브라우저의 두 로그인 프로필 검색에서 파일이 표시되지 않아 클라우드 반영은 미확인이다. PR #15는 QC 통과 MP4 다운로드와 수동 복사 경로를 제공한다.
+- 기존 카탈로그 내 Foley/SFX 105개를 48kHz로 디코딩해 피크·RMS와 청취 위치를 측정하고 기존 태그 기반 15개 행동 후보를 정리했다. 작업 자료는 `data/output/foley-review-20261207`에 있다. 사람 검증 후에만 `checkedBy` 및 실제 `impactSample`을 승인 sidecar에 반영한다.
+- 다음 단계: Drive 마운트에 연결된 계정의 웹 동기화 확인, Foley 후보 청취 검증, 구독 자동 실행의 공식 허용 근거와 준비 증거, L1 지정 요청 시험 후 별도 L2 승인, 공급자 생성·청구 시험과 실제 지출 및 REAL 승인. 집 PC에는 별도 운영 보충 사항을 기록했으며 코드·migration·설치 스크립트와 번들은 유지했다.
+
+## 2026-12-07 · V2-05C 회사 PC 첫 실제 제작 준비
+
+- 제품 기준 `304b356` (PR #15), 브랜치 `feat/v2-05c-local-worker`. MariaDB 3320의 회사 시험 DB에 기존 로컬 UUID와 일치하는 `app_installation` 행을 생성했다. 유형은 Worker 등록 계약에 따른 `PRODUCTION`이다. 조회 결과 UUID 일치, 기동 ID 미생성, 지출 OFF. DPAPI 파일과 활성 Worker 등록은 아직 없다. 기존 CLI 경로·해시 설정을 재사용한다. 등록은 대상 Windows 계정의 숨은 관리자 암호 입력이 필요하며, 등록 후 관리자 화면에서 이번 기동을 확인한다.
+- 로컬 보호 설정의 Vision 모델을 `gpt-6.2-sol`로 지정했다. 같은 계정의 모델 캐시에서 이미지 입력 지원, `codex login status`에서 ChatGPT 로그인, CLI 0.172.0 `exec --help`에서 `--image <FILE>...`를 확인했다. 실행 중인 백엔드는 재시작하지 않았다. 향후 승인된 이미지 1장과 로컬 FFmpeg 영상 프레임 입력 확인 후 L2 준비 근거에 결과를 포함한다. 현재 백엔드 health UP 및 Worker·실제 발송·실행기 자동 시작 차단 확인.
+- 회사 PC에서 Google Drive for Desktop 설치 흔적을 찾지 못했다. 기존 앱의 QC 통과 MP4를 내려받아 승인된 revision을 Drive의 `AI-Studio/1/{yyyy-MM}/{contentId}/`로 수동 전달한다. 대상 계정과 공유 폴더는 사용자 확인이 남았다.
+- 기존 구독 확인 기록은 Claude 추가 사용 OFF, Codex 추가 크레딧 0 및 자동 충전 OFF다. 이번 계정 화면에서 Claude 주간 초기화 시각·추가 사용·자동 충전과 Codex 크레딧·자동 충전은 미확인이다. 해당 계정의 제품 자동 실행 공식 허용 범위도 미확인이다. D3 근거, 기동 확인, 요청 1건의 L1 성공과 별도 L2 승인은 후속이다.
+- 음원 특징 파일은 없다. 기존 카탈로그에서 청취·실측할 발걸음 후보 `oga-7-9`, `oga-7-12`와 충돌 후보 `oga-7-24`, `oga-7-25`를 확인했다. 기존 권리 자료는 재사용하며, 사람이 확인한 행동·재질·48kHz 충격 샘플과 확인자 근거가 없어 운영 sidecar를 만들지 않았다. Foley 생략 경로로 첫 제작 가능하다.
+- 쇼츠당 3,000원 유지. 시스템 DAY·MONTH 활성 정책은 조회 결과 없으며 한도 결정을 기다린다. 1,851.3원/USD 예약 환율은 12월 10일 14:26 KST까지 유효하다. 유료 생성권한·청구 검증은 별도 시험이다. 공통 운영 가이드와 집 PC 번들은 보존했다. 코드·migration 변경, 제품 테스트, 모델 호출, REAL 활성화 또는 게시 작업은 없었다.
+
 ## 2026-12-07 · V2-05C Foley 원본 메타데이터 전환
 
 - 기존 155개 CC0 음원의 제공자·권리 기록을 조사했고 150개의 보관된 원본 파일명·SHA를 연결했다. 설치본의 원본 증거 `foley-source-evidence-1.json`과 운영 `sound-features-1.json`을 배치했다. OpenGameArt 공식 원본 ZIP과 집 PC WAV 해시 및 FFmpeg 타이밍을 대조해 `oga-7-61`(목재 타격, 48 kHz 샘플 720)을 등록했다. 금속 타격은 단일 충격 측정 조건을 통과하지 못했다. 추가 목재 발걸음 원본 4개를 집 PC 후보 폴더에만 보관했다.
@@ -90,7 +225,8 @@
 - **누락 자산(사용자 제공 필요).**
   - NOVA 1.1 승인 원본 6개: 이 PC에서 승인 SHA와 일치하는 파일을 찾지 못했다. 1.0만 있다.
   - 등록본 `%USERPROFILE%\AI-Studio-UI-Test\characters
-ova.1\{reference.jpg,front.png,front_three_quarter.png,side.png,back_three_quarter.png,back.png}`, `%USERPROFILE%\AI-Studio-UI-Test\characterseferences.json`.
+ova.1\{reference.jpg,front.png,front_three_quarter.png,side.png,back_three_quarter.png,back.png}`, `%USERPROFILE%\AI-Studio-UI-Test\characters
+eferences.json`.
   - `%USERPROFILE%\AI-Studio-Assetsudio-2026-12-ifnova-r2\sound-features-1.json`.
   - 음원 155개는 파일·SHA가 모두 일치한다.
 - **구독·공급자 확인.** 공식 문서 기준 결과와 미확인 항목은 DECISIONS.md "D3 구독 CLI 자동 실행의 이용 조건 미확인" 제안에 기록했다. 공급자 요율:
@@ -125,8 +261,10 @@ ova.0`이다. `references.json`은 사용자 확인 전이라 설치하지 않�
     - Gemini 200. `gemini-3.8-flash-tts` 조회 가능.
     - FAL_BILLING_KEY 200.
     - **FAL_KEY 401**: `:` 이후 secret이 없는 형식이다. 사용자 재입력이 필요하다.
-  - NOVA 1.0 manifest를 `AI-Studio-UI-Test\characterseferences.json`으로 설치했다. 해시는 원본과 일치한다.
-  - scratch가 C:에 있어 보호 FFmpeg 실행기가 "Media execution preparation failed"로 거부했다(전용 32 GiB 이하 볼륨 필요). 기존 전용 볼륨 `S:\sealtest-v205c`(AISCRATCH 16 GB)로 옮긴 뒤 경고가 사라졌다.
+  - NOVA 1.0 manifest를 `AI-Studio-UI-Test\characters
+eferences.json`으로 설치했다. 해시는 원본과 일치한다.
+  - scratch가 C:에 있어 보호 FFmpeg 실행기가 "Media execution preparation failed"로 거부했다(전용 32 GiB 이하 볼륨 필요). 기존 전용 볼륨 `S:\s
+ealtest-v205c`(AISCRATCH 16 GB)로 옮긴 뒤 경고가 사라졌다.
   - CLI 상태: Claude는 Pro 구독 로그인(만료 2026-12-19~22), Codex는 ChatGPT 로그인이다. API 키 계열 환경변수는 없다.
   - `codex debug models` 12개 모델이 모두 이미지 입력을 지원한다. 후보는 `gpt-6.2-sol`이며 설정에는 주석으로만 남겼다.
   - SKU 조건 초안은 `AI-Studio-RealTest\sku-evidence-draft.md`에 정리했다. Nano Banana 청구 대조 근거가 없고, 권리(B4)는 세 SKU 모두 미결이다.

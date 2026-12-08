@@ -59,7 +59,7 @@ class SubscriptionCliTest {
                 RealMediaProfile.SupplierMode.FAKE);
         var frozen = WorkerInstructions.freezeAttempts(profile);
         assertThat(frozen.expertPrompts()).isEqualTo(ExpertPrompts.current());
-        assertThat(frozen.expertPrompts().version()).isEqualTo(ExpertPrompts.VERSION_2);
+        assertThat(frozen.expertPrompts().version()).isEqualTo(ExpertPrompts.VERSION_3);
         // A request frozen by the v1 build carried the same stage text under the v1 version and selection.
         var v1Stages = new java.util.EnumMap<ProductionStage, com.aistudio.production.contract.FrozenPrompts.Prompt>(
                 ProductionStage.class);
