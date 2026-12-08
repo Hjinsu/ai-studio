@@ -4,7 +4,7 @@
 
 ## 실제 원문
 
-아래 파일은 제품이 읽는 UTF-8 원문이다. [manifest](../../backend/src/main/resources/worker/instructions/ifnova-expert-prompts-1/manifest.sha256)는 파일별 SHA-256을 기록한다. 동결하는 manifest SHA-256은 `37a2c99e37188aa4654699af652d892b45c35f62ceb4d9527628355b0d5ebced`다.
+아래 파일은 제품이 읽는 UTF-8 원문이다. [manifest](../../backend/src/main/resources/worker/instructions/ifnova-expert-prompts-1/manifest.sha256)는 파일별 SHA-256을 기록한다. 동결하는 manifest SHA-256은 `7af1277d0ca21db0308a4a84eae0a6843b770fc04f0a86ca20ab725598339397`다.
 
 | 단계 | Claude 작성 | Codex 검수 |
 |---|---|---|
@@ -31,11 +31,11 @@
 
 | 동일 입력 예시 | 기존 → 신규 Claude | 기존 → 신규 Codex |
 |---|---:|---:|
-| DISCOVER | 12,541 → 7,782 B | 12,831 → 7,966 B |
-| RESEARCH | 12,021 → 8,290 B | 12,311 → 8,636 B |
-| SCRIPT | 17,882 → 10,172 B | 18,172 → 8,272 B |
-| SCENES | 26,663 → 13,253 B | 26,953 → 13,380 B |
-| EDIT | 5,396 → 4,886 B | 5,566 → 4,912 B |
+| DISCOVER | 12,541 → 7,867 B | 12,831 → 8,051 B |
+| RESEARCH | 12,021 → 8,375 B | 12,311 → 8,721 B |
+| SCRIPT | 17,882 → 10,257 B | 18,172 → 8,357 B |
+| SCENES | 26,663 → 13,338 B | 26,953 → 13,465 B |
+| EDIT | 5,396 → 4,971 B | 5,566 → 4,997 B |
 | IMAGE Vision | — | 1,151 → 1,815 B |
 | VIDEO Vision | — | 1,153 → 1,708 B |
 | FINAL Vision | — | 1,144 → 1,274 B |

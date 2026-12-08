@@ -18,7 +18,7 @@ public final class ExpertPrompts {
     public static final String VERSION = "ifnova-expert-prompts-1";
     public static final String FIELD = "expertPrompts";
     private static final String ROOT = "/worker/instructions/" + VERSION + "/";
-    private static final String MANIFEST_SHA = "37a2c99e37188aa4654699af652d892b45c35f62ceb4d9527628355b0d5ebced";
+    private static final String MANIFEST_SHA = "7af1277d0ca21db0308a4a84eae0a6843b770fc04f0a86ca20ab725598339397";
     private static final String YOUTUBE_SHA = "1dfc3dcbfebd0a574947049a2e1f1383a703c231571305cde5e1651e5a1cd51a";
 
     public record Selection(String version, String sha256) {}
