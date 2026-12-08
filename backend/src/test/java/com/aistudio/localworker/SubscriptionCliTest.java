@@ -85,6 +85,25 @@ class SubscriptionCliTest {
         Files.write(examples.resolve("sizes.tsv"), sizes, StandardCharsets.UTF_8);
     }
 
+    /**
+     * V28: the instructions, roles and Skill text depend on the slot, never on the AI that runs it. Only a Claude-run
+     * script review adds the one line naming its reviewer; a Codex-run slot keeps the exact bytes it had before V28.
+     */
+    private static void sameSlotSameBytesOnEitherAi(SubscriptionCli cli, boolean author, Map<String, ?> job,
+            boolean scriptReview) {
+        byte[] onCodex = cli.prompt(author, false, false, job, "CODEX");
+        byte[] onClaude = cli.prompt(author, false, false, job, "CLAUDE");
+        assertThat(cli.prompt(author, false, false, job)).isEqualTo(author ? onClaude : onCodex);
+        if (!scriptReview) {
+            assertThat(onClaude).isEqualTo(onCodex);
+            return;
+        }
+        assertThat(new String(header(onClaude), StandardCharsets.UTF_8))
+                .isEqualTo(new String(header(onCodex), StandardCharsets.UTF_8) + SubscriptionCli.CLAUDE_SCRIPT_REVIEWER);
+        assertThat(new String(onClaude, StandardCharsets.UTF_8)).containsOnlyOnce("set `reviewer` to `claude`");
+        assertThat(new String(onCodex, StandardCharsets.UTF_8)).doesNotContain("`claude`");
+    }
+
     private static byte[] header(byte[] prompt) {
         String text = new String(prompt, StandardCharsets.UTF_8);
         return text.substring(0, text.lastIndexOf("\n{") + 1).getBytes(StandardCharsets.UTF_8);
@@ -145,6 +164,7 @@ class SubscriptionCliTest {
                 before.put("request", previous);
                 byte[] actual = cli.prompt(author, false, false, now);
                 String result = new String(actual, StandardCharsets.UTF_8);
+                sameSlotSameBytesOnEitherAi(cli, author, now, !author && stage == ProductionStage.SCRIPT);
                 String stem = ExpertPrompts.stage(stage);
                 String role = ExpertPrompts.text(expert, stem + (author ? "-author" : "-review"));
                 assertThat(result).containsOnlyOnce(role).doesNotContain("40–60", "40~60", "40-60");
@@ -185,6 +205,8 @@ class SubscriptionCliTest {
             before.put("request", previousEdit.json());
             before.put("inputSha256", previousEdit.hash());
             byte[] actual = cli.prompt(author, true, false, now);
+            assertThat(cli.prompt(author, true, false, now, "CLAUDE")).isEqualTo(cli.prompt(author, true, false, now,
+                    "CODEX"));
             assertThat(new String(actual, StandardCharsets.UTF_8))
                     .containsOnlyOnce(ExpertPrompts.text(expert, author ? "edit-author" : "edit-review"))
                     .contains("Editing principles from the pinned video-editing skills");
@@ -300,8 +322,75 @@ class SubscriptionCliTest {
                 .isEqualTo("{\"verdict\":\"PASS\"}");
         assertThat(cli.run("CODEX", Map.of("kind", "EDIT"), () -> false).exit())
                 .isEqualTo(CliRunner.Exit.START_FAILED);
+        // V28: each AI is judged on its own pinned files; a changed Node runtime stops Codex only.
         Files.writeString(node.file(), "different bytes");
-        assertThat(cli.run("CLAUDE", Map.of(), () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
+        assertThat(cli.run("CODEX", Map.of("draft", "current draft"), () -> false).exit())
+                .isEqualTo(CliRunner.Exit.START_FAILED);
+        assertThat(cli.run("CLAUDE", Map.of("kind", "EDIT"), () -> false).output()).isEqualTo("{\"revision\":1}");
+        Files.writeString(claude.file(), "different bytes");
+        assertThat(cli.run("CLAUDE", Map.of("kind", "EDIT"), () -> false).exit())
+                .isEqualTo(CliRunner.Exit.START_FAILED);
+    }
+
+    @Test
+    void theChosenAiDecidesTheExecutableAndTheSlotDecidesTheInstructions() throws Exception {
+        var claude = pin("claude.exe");
+        var codex = pin("codex.exe");
+        var calls = new java.util.ArrayList<String>();
+        var cli = new SubscriptionCli(JsonMapper.builder().build(), claude, codex, pin("node.exe"),
+                (arguments, prompt, cancelled) -> {
+                    String input = new String(prompt, StandardCharsets.UTF_8);
+                    boolean onClaude = arguments.getFirst().equals(claude.file().toString());
+                    calls.add((onClaude ? "claude:" : "codex:") + (input.contains("Do not rewrite") ? "review" : "author"));
+                    if (onClaude) {
+                        // a fresh, sessionless, tool-less process: a same-AI review sees only the draft as data
+                        assertThat(arguments).contains("--restricted", "--no-session-persistence", "--strict-mcp-config")
+                                .doesNotContain("exec", "--image");
+                        return new CliRunner.Result(CliRunner.Exit.OK, "{\"type\":\"result\",\"subtype\":\"success\","
+                                + "\"is_error\":false,\"result\":\"{\\\"ok\\\":1}\"}", 1);
+                    }
+                    assertThat(arguments).contains("--ephemeral", "--sandbox", "read-only", "--ignore-user-config");
+                    return new CliRunner.Result(CliRunner.Exit.OK, "{\"type\":\"item.completed\",\"item\":"
+                            + "{\"type\":\"agent_message\",\"text\":\"{\\\"ok\\\":2}\"}}\n{\"type\":\"turn.completed\"}", 2);
+                });
+        // Claude reviews (Claude-only or Codex unavailable) and Codex authors (Codex-only or Claude unavailable)
+        assertThat(cli.run("CODEX", "CLAUDE", Map.of("draft", "d"), () -> false).output()).isEqualTo("{\"ok\":1}");
+        assertThat(cli.run("CLAUDE", "CODEX", Map.of("request", "r"), () -> false).output()).isEqualTo("{\"ok\":2}");
+        assertThat(cli.run("CLAUDE", "CLAUDE", Map.of("request", "r"), () -> false).output()).isEqualTo("{\"ok\":1}");
+        assertThat(cli.run("CODEX", "CODEX", Map.of("draft", "d"), () -> false).output()).isEqualTo("{\"ok\":2}");
+        assertThat(calls).containsExactly("claude:review", "codex:author", "claude:author", "codex:review");
+        // an unknown AI or slot never starts a child
+        assertThat(cli.run("CODEX", "OTHER", Map.of("draft", "d"), () -> false).exit())
+                .isEqualTo(CliRunner.Exit.START_FAILED);
+        assertThat(cli.run("OTHER", "CLAUDE", Map.of(), () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
+        // Vision runs only on Codex: Claude image input through this path is not verified
+        assertThat(cli.run("CODEX", "CLAUDE", Map.of("kind", "VISION", "request", "{}"), () -> false).exit())
+                .isEqualTo(CliRunner.Exit.START_FAILED);
+        assertThat(calls).hasSize(4);
+    }
+
+    @Test
+    void onlyClaudesDocumentedUsageLimitMessageMarksAUsageLimit() throws Exception {
+        var outputs = new java.util.ArrayDeque<CliRunner.Result>();
+        var cli = new SubscriptionCli(JsonMapper.builder().build(), pin("claude.exe"), pin("codex.exe"), pin("node.exe"),
+                (arguments, prompt, cancelled) -> outputs.removeFirst());
+        String limit = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,"
+                + "\"result\":\"You've hit your session limit \u00b7 resets 3:45pm\"}";
+        outputs.add(new CliRunner.Result(CliRunner.Exit.OK, limit, 3));
+        assertThat(cli.run("CLAUDE", Map.of("request", "x"), () -> false))
+                .isEqualTo(new CliRunner.Result(CliRunner.Exit.USAGE_LIMIT, null, 3));
+        outputs.add(new CliRunner.Result(CliRunner.Exit.OK, limit.replace("You've", "You\u2019ve")
+                .replace("session", "weekly"), 4));
+        assertThat(cli.run("CODEX", "CLAUDE", Map.of("draft", "d"), () -> false).exit())
+                .isEqualTo(CliRunner.Exit.USAGE_LIMIT);
+        // a failed exit, other error text, or the same text from Codex is an ordinary failure
+        outputs.add(new CliRunner.Result(CliRunner.Exit.FAILED, null, 5));
+        assertThat(cli.run("CLAUDE", Map.of("request", "x"), () -> false).exit()).isEqualTo(CliRunner.Exit.FAILED);
+        outputs.add(new CliRunner.Result(CliRunner.Exit.OK, limit.replace("You've hit your session limit",
+                "Network error"), 6));
+        assertThat(cli.run("CLAUDE", Map.of("request", "x"), () -> false).exit()).isEqualTo(CliRunner.Exit.FAILED);
+        outputs.add(new CliRunner.Result(CliRunner.Exit.OK, limit, 7));
+        assertThat(cli.run("CODEX", Map.of("draft", "d"), () -> false).exit()).isEqualTo(CliRunner.Exit.FAILED);
     }
 
     @Test

@@ -72,9 +72,14 @@ public record EditReview(Verdict verdict, Map<Check, Result> checks, List<Issue>
         return problems;
     }
 
-    /** A short reason for the rejected revision, shown to Claude as data with the next revision. */
+    /** A short reason for the rejected revision, shown to the author as data with the next revision. */
     public String reason() {
-        StringBuilder text = new StringBuilder("CODEX_").append(verdict.name()).append(':');
+        return reason("CODEX");
+    }
+
+    /** @param reviewer the AI that actually reviewed (V28), so the reason never names another AI */
+    public String reason(String reviewer) {
+        StringBuilder text = new StringBuilder(reviewer).append('_').append(verdict.name()).append(':');
         for (Issue issue : issues) {
             text.append(' ').append(issue.check().name());
             if (issue.target() != null) {

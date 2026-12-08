@@ -45,12 +45,12 @@ class LocalWorkerConfiguration {
             com.aistudio.shared.db.LockRetryingTransactions transactions, com.aistudio.shared.db.BudgetControlLock control,
             @Value("${ai-studio.production.worker.exchange-root}") String exchangeRoot,
             @Value("${ai-studio.local-worker.quiet:PT45S}") Duration quiet,
-            @Value("${ai-studio.local-worker.mode:}") String mode, RealWorkerApprovals approvals) {
+            @Value("${ai-studio.local-worker.mode:}") String mode, RealWorkerApprovals approvals, AiEngines engines) {
         var flow = new UserWorkerFlow(executor, files, exchanges, adoption, executor::selectWorker, discovery, planning,
                 json, Instant::now, duration -> Thread.sleep(duration.toMillis()));
         return new LocalWorkerHub(mapper, executor, files, flow, executor::selectWorker, edits,
                 Path.of(exchangeRoot).toAbsolutePath().normalize(), json, quiet, Clock.systemUTC(), transactions, control, mode, approvals)
-                .withVision(vision);
+                .withVision(vision).withEngines(engines);
     }
 
     @Bean

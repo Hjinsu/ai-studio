@@ -57,7 +57,8 @@ class MigrationConventionTest {
             Map.entry("V24__operating_worker_environment.sql", "163bba3353cade64a5133a59fedfd84690affd750fa4e63b2d7221be9b05694e"),
             Map.entry("V25__worker_execution_approvals.sql", "cf3b28e6ed865c631f26e9a3ff23c268854b15e9a7f4e9e1bf848157091f40b6"),
             Map.entry("V26__operational_vision_exchange.sql", "8c13d9cb888956a6c84586887d42ff68c7c325356ef0f32f3ddf37413eba7007"),
-            Map.entry("V27__mybox_delivery.sql", "ba753a01650b167f390f31e6e2a95f559028b3a9ae3501079e2d81cf10e43d04"));
+            Map.entry("V27__mybox_delivery.sql", "ba753a01650b167f390f31e6e2a95f559028b3a9ae3501079e2d81cf10e43d04"),
+            Map.entry("V28__ai_engine_switch.sql", "af3c5d596ea007ab0dbcb78fdacd557fb6f4f3b7aa24b4ea0fd29d4dd4879bd5"));
 
     /** V1은 ADR-014 이전 기준선이므로 collation 규칙 검사에서 제외한다 (수정 금지). */
     private static final List<String> COLLATION_RULE_EXEMPT = List.of("V1__initial_baseline.sql");

@@ -29,9 +29,12 @@ import tools.jackson.databind.json.JsonMapper;
 public class RealWorkerApprovals {
     public enum Level { OFF, L1, L2 }
 
-    public record Feature(Level level, int version, String policySha256, Instant expiresAt, boolean active) {}
+    /** @param engines the AIs a person approved; NULL in the database is the V25 approval of both */
+    public record Feature(Level level, int version, String policySha256, Instant expiresAt, boolean active,
+            List<String> engines) {}
 
-    private record Policy(Feature feature, String readinessSha256) {}
+    /** @param engines the stored approval list, null for a V25 approval */
+    private record Policy(Feature feature, String readinessSha256, String engines) {}
 
     record Scope(Level level, int version, int featureVersion, String profileSha, String policySha,
             String task, Instant expiry, Long singleJob, Integer attempt, Long epoch) {}
@@ -45,6 +48,7 @@ public class RealWorkerApprovals {
     private final AuditService audit;
     private final JsonMapper json;
     private final BooleanSupplier environmentReady;
+    private final java.util.function.Predicate<String> engineReady;
     private String visionModel = "";
 
     @Autowired
@@ -52,7 +56,9 @@ public class RealWorkerApprovals {
             LocalWorkerMapper mapper, MediaProfileMapper profiles, AuditService audit, JsonMapper json,
             OperatingWorkerApproval operating, Environment config) {
         this(jdbc, control, transactions, mapper, profiles, audit, json, () ->
-                RealCliGate.evaluate(RealCliFacts.read(jdbc, config, operating.confirmedLocked())).allowed());
+                RealCliGate.evaluate(RealCliFacts.read(jdbc, config, operating.confirmedLocked())).allowed(),
+                engine -> RealCliGate.evaluate(RealCliFacts.read(jdbc, config, operating.confirmedLocked()))
+                        .engineReady(engine));
         if (config.getProperty("ai-studio.local-worker.enabled", Boolean.class, false)
                 && "REAL".equals(config.getProperty("ai-studio.local-worker.mode"))) {
             withVisionModel(config.getProperty("ai-studio.local-worker.vision-model", ""));
@@ -62,6 +68,14 @@ public class RealWorkerApprovals {
     RealWorkerApprovals(JdbcTemplate jdbc, BudgetControlLock control, LockRetryingTransactions transactions,
             LocalWorkerMapper mapper, MediaProfileMapper profiles, AuditService audit, JsonMapper json,
             BooleanSupplier environmentReady) {
+        this(jdbc, control, transactions, mapper, profiles, audit, json, environmentReady,
+                engine -> environmentReady.getAsBoolean());
+    }
+
+    RealWorkerApprovals(JdbcTemplate jdbc, BudgetControlLock control, LockRetryingTransactions transactions,
+            LocalWorkerMapper mapper, MediaProfileMapper profiles, AuditService audit, JsonMapper json,
+            BooleanSupplier environmentReady, java.util.function.Predicate<String> engineReady) {
+        this.engineReady = engineReady;
         this.jdbc = jdbc;
         this.control = control;
         this.transactions = transactions;
@@ -84,14 +98,25 @@ public class RealWorkerApprovals {
     private Policy readPolicy() {
         return jdbc.queryForObject("""
                 SELECT execution_level, version, policy_sha256, expires_at, readiness_sha256,
-                       COALESCE(expires_at > UTC_TIMESTAMP(6), FALSE) AS live
+                       COALESCE(expires_at > UTC_TIMESTAMP(6), FALSE) AS live, engines
                 FROM worker_automation_feature WHERE id = 1
                 """, (rs, n) -> new Policy(new Feature(Level.valueOf(rs.getString(1)), rs.getInt(2),
-                        rs.getString(3), instant(rs.getTimestamp(4)), rs.getBoolean(6)), rs.getString(5)));
+                        rs.getString(3), instant(rs.getTimestamp(4)), rs.getBoolean(6), engines(rs.getString(7))),
+                        rs.getString(5), rs.getString(7)));
     }
 
     public Feature setFeature(Actor actor, int version, Level level, String readinessSha256, Instant expires) {
+        return setFeature(actor, version, level, readinessSha256, expires, null);
+    }
+
+    /**
+     * @param engines the AIs approved for REAL runs; null approves both as before V28. Every approved AI must be ready
+     *        now; an AI that is not approved never runs.
+     */
+    public Feature setFeature(Actor actor, int version, Level level, String readinessSha256, Instant expires,
+            List<String> engines) {
         requireAdmin(actor);
+        String stored = engines == null ? null : storedEngines(engines);
         return transactions.execute(() -> {
             control.exclusive();
             var policy = readPolicy();
@@ -100,10 +125,11 @@ public class RealWorkerApprovals {
                 throw new ApiException(ErrorCode.RESOURCE_CONFLICT);
             }
             if (level != Level.OFF && (readinessSha256 == null || !readinessSha256.equals(policy.readinessSha256())
-                    || !environmentReady.getAsBoolean() || !future(expires))) {
+                    || !environmentReady.getAsBoolean() || !future(expires)
+                    || !engines(stored).stream().allMatch(engineReady))) {
                 throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET);
             }
-            String hash = level == Level.OFF ? null : policyHash(readinessSha256);
+            String hash = level == Level.OFF ? null : policyHash(readinessSha256, stored);
             if (level != Level.OFF && hash.isEmpty()) {
                 throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET);
             }
@@ -117,15 +143,16 @@ public class RealWorkerApprovals {
             }
             jdbc.update("""
                     UPDATE worker_automation_feature SET execution_level = ?, policy_sha256 = ?, expires_at = ?,
-                        approved_by = ?, version = version + 1, updated_at = UTC_TIMESTAMP(6) WHERE id = 1
-                    """, level.name(), hash, level == Level.OFF ? null : Timestamp.from(expires), actor.userId());
+                        approved_by = ?, engines = ?, version = version + 1, updated_at = UTC_TIMESTAMP(6) WHERE id = 1
+                    """, level.name(), hash, level == Level.OFF ? null : Timestamp.from(expires), actor.userId(),
+                    stored);
             jdbc.update("""
                     UPDATE request_automation_grant SET state = 'REVOKED', version = version + 1,
                         updated_at = UTC_TIMESTAMP(6)
                     WHERE mode = 'REAL' AND state IN ('ACTIVE','PAUSED')
                     """);
             audit.record(actor, "REAL_WORKER_FEATURE_CHANGED", "worker_automation_feature", 1,
-                    Map.of("level", level.name(), "version", version + 1));
+                    Map.of("level", level.name(), "version", version + 1, "engines", engines(stored)));
             return feature();
         });
     }
@@ -195,8 +222,8 @@ public class RealWorkerApprovals {
         }
         jdbc.update("""
                 INSERT INTO request_automation_grant(production_request_id, mode, state, started_by, execution_level,
-                    feature_version, profile_sha256, policy_sha256, authorized_task, expires_at)
-                VALUES (?, 'REAL', 'ACTIVE', ?, ?, ?, ?, ?, ?, ?)
+                    feature_version, profile_sha256, policy_sha256, authorized_task, expires_at, engine_mode)
+                VALUES (?, 'REAL', 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, (SELECT default_mode FROM ai_engine_setting WHERE id = 1))
                 """, requestId, actor.userId(), feature.level().name(), feature.version(), profile.hash(),
                 feature.policySha256(), task, Timestamp.from(expires));
         for (String stage : task == null ? TASKS : List.of(task)) {
@@ -231,11 +258,31 @@ public class RealWorkerApprovals {
 
     private boolean usable(Policy policy) {
         return policy.feature().level() != Level.OFF && policy.feature().active()
-                && policy.readinessSha256() != null && policyHash(policy.readinessSha256()).equals(policy.feature().policySha256())
+                && policy.readinessSha256() != null
+                && policyHash(policy.readinessSha256(), policy.engines())
+                        .equals(policy.feature().policySha256())
                 && environmentReady.getAsBoolean();
     }
 
-    private String policyHash(String evidence) {
+    /** Whether REAL runs may use this AI now: approved by a person and ready on its own. Caller holds control S/X. */
+    boolean engineUsable(String engine) {
+        return readPolicy().feature().engines().contains(engine) && engineReady.test(engine);
+    }
+
+    /** Both AIs when no list was stored (the V25 approval), otherwise the stored list. */
+    private static List<String> engines(String stored) {
+        return stored == null ? List.of(AiEngines.CLAUDE, AiEngines.CODEX) : List.of(stored.split(","));
+    }
+
+    private static String storedEngines(List<String> engines) {
+        var sorted = engines.stream().distinct().sorted().toList();
+        if (sorted.isEmpty() || !List.of(AiEngines.CLAUDE, AiEngines.CODEX).containsAll(sorted)) {
+            throw ApiException.validation("engines", "must name CLAUDE, CODEX or both");
+        }
+        return String.join(",", sorted);
+    }
+
+    private String policyHash(String evidence, String engines) {
         var registration = jdbc.query("""
                 SELECT r.id FROM operating_pc_registration r JOIN app_installation i
                     ON i.id = 1 AND i.installation_id = r.installation_id
@@ -247,6 +294,10 @@ public class RealWorkerApprovals {
         }
         var claims = new java.util.LinkedHashMap<String, Object>(Map.of("ready", evidence, "registration", registration.getFirst(),
                 "policyVersion", 1, "tasks", TASKS.stream().sorted().toList(), "roles", List.of("CLAUDE", "CODEX")));
+        if (engines != null) {
+            // V28: the approved AIs are part of what a person approved; V25 approvals keep their hash.
+            claims.put("engines", List.of(engines.split(",")));
+        }
         if (!visionModel.isBlank()) {
             claims.put("visionModel", visionModel);
             claims.put("visionScope", "L2-CODEX");
@@ -312,10 +363,15 @@ public class RealWorkerApprovals {
                         "verified", verified));
     }
 
-    void auditRun(long requestId, String task, String role, boolean allowed) {
+    /** @param engine the AI the slot starts on; null when the start was denied */
+    void auditRun(long requestId, String task, String role, String engine, boolean allowed) {
+        var details = new java.util.LinkedHashMap<String, Object>(Map.of("task", task, "role", role));
+        if (engine != null) {
+            details.put("engine", engine);
+        }
         audit.record(Actor.system(), allowed ? "REAL_WORKER_RUN_AUTHORIZED" : "REAL_WORKER_RUN_DENIED",
                 allowed ? AuditService.Outcome.SUCCESS : AuditService.Outcome.DENIED, "production_request", requestId,
-                null, Map.of("task", task, "role", role));
+                null, details);
     }
 
     private boolean future(Instant instant) {

@@ -97,6 +97,7 @@ public class LocalWorkerHub {
     private final Map<String, Claimed> claimed = new LinkedHashMap<>();
     private final Map<String, String> lastAdoptedEdit = new LinkedHashMap<>();
     private VisionTasks vision;
+    private AiEngines engines;
 
     LocalWorkerHub(LocalWorkerMapper mapper, com.aistudio.production.execution.ProductionExecutor executor, WorkerPorts.Files files,
             UserWorkerFlow flow, UserWorkerFlow.Selection selection, EditTasks edits, Path exchange, JsonMapper json,
@@ -125,6 +126,34 @@ public class LocalWorkerHub {
     LocalWorkerHub withVision(VisionTasks tasks) {
         this.vision = tasks;
         return this;
+    }
+
+    /** Without it every slot runs on its own AI, as before V28. */
+    LocalWorkerHub withEngines(AiEngines engines) {
+        this.engines = engines;
+        return this;
+    }
+
+    /**
+     * The AI to run a slot of this request now, or null when none may (V28). REAL runs also need the AI approved by a
+     * person and ready on its own. Caller holds the request lock in REAL mode.
+     */
+    private String engineFor(long requestId, String kind, String slot) {
+        if (engines == null) {
+            return slot;
+        }
+        var grant = mapper.read(requestId);
+        if (grant == null) {
+            return null;
+        }
+        var eligible = engines.eligible();
+        return AiEngines.choose(AiEngines.Mode.valueOf(grant.engineMode()), slot, kind,
+                engine -> eligible.contains(engine) && (!real() || approvals.engineUsable(engine)));
+    }
+
+    /** Every slot of an exchange can be run by some AI now; otherwise the request is not claimed and waits. */
+    private boolean slotsCovered(long requestId, String kind, List<String> slots) {
+        return slots.stream().allMatch(slot -> engineFor(requestId, kind, slot) != null);
     }
 
     /**
@@ -210,7 +239,8 @@ public class LocalWorkerHub {
 
     private Map<String, Object> openVision(long taskId, String instance) {
         var task = vision.read(taskId);
-        if (task == null || busy(task.requestId()) || !vision.ready(task.requestId()) || !vision.eligible(task)) {
+        if (task == null || busy(task.requestId()) || !vision.ready(task.requestId()) || !vision.eligible(task)
+                || !covered(task.requestId(), VisionTasks.KIND, List.of(AiEngines.REVIEW_SLOT))) {
             return null;
         }
         var row = mapper.task(task.requestId(), VisionTasks.KIND);
@@ -240,7 +270,7 @@ public class LocalWorkerHub {
 
     private Map<String, Object> openEdit(long taskId, String instance) {
         EditTasks.Task task = edits.read(taskId);
-        if (!modeMatches(task.requestId())) {
+        if (!modeMatches(task.requestId()) || !covered(task.requestId(), EDIT, List.of("CLAUDE", "CODEX"))) {
             return null;
         }
         var row = mapper.task(task.requestId(), EDIT);
@@ -259,7 +289,7 @@ public class LocalWorkerHub {
         }
         Integer approvalVersion = offer(task.requestId(), EDIT, row.id(), EDIT, task.id(), task.revision(), epoch,
                 instance, List.of("CLAUDE", "CODEX"));
-        if (real() && approvalVersion == null) {
+        if (approvalVersion == null) {
             return null;
         }
         Instant now = clock.instant();
@@ -319,6 +349,9 @@ public class LocalWorkerHub {
                 mapper.pause(requestId, "WORKER_FAILED");
                 return null;
             }
+            if (!covered(requestId, STAGE, List.of("CLAUDE", "CODEX"))) {
+                return null; // no AI can run a slot now: the request waits and continues once one is restored
+            }
             Prepared prepared;
             try {
                 prepared = flow.prepare(session);
@@ -335,7 +368,7 @@ public class LocalWorkerHub {
             var id = prepared.identity();
             Integer approvalVersion = offer(requestId, session.stage().name(), task.id(), STAGE, id.jobId(),
                     id.attempt(), id.epoch(), instance, List.of("CLAUDE", "CODEX"));
-            if (real() && approvalVersion == null) {
+            if (approvalVersion == null) {
                 return null;
             }
             byte[] request = files.read(WorkerPorts.Kind.REQUEST, id).getBytes(StandardCharsets.UTF_8);
@@ -375,7 +408,8 @@ public class LocalWorkerHub {
             String instance, List<String> roles) {
         return transactions.execute(() -> {
             lockRequest(requestId);
-            if (!modeMatches(requestId) || (real() && !approvals.permitted(requestId, task, null, job, attempt, epoch))) {
+            if (!modeMatches(requestId) || (real() && !approvals.permitted(requestId, task, null, job, attempt, epoch))
+                    || !slotsCovered(requestId, kind, roles)) {
                 return null;
             }
             Integer version = real() ? approvals.scope(requestId).version() : null;
@@ -383,6 +417,19 @@ public class LocalWorkerHub {
                 mapper.authorize(requestId, taskId, kind, job, attempt, epoch, role, instance, version);
             }
             return real() ? version : 0;
+        });
+    }
+
+    private boolean covered(long requestId, String kind, List<String> slots) {
+        if (engines == null) {
+            return true;
+        }
+        if (!real()) {
+            return slotsCovered(requestId, kind, slots);
+        }
+        return transactions.execute(() -> {
+            lockRequest(requestId);
+            return slotsCovered(requestId, kind, slots);
         });
     }
 
@@ -394,25 +441,35 @@ public class LocalWorkerHub {
 
     /** The server's permission for a role to start, re-checked right before the child is created. */
     synchronized boolean begin(String instance, String token, String role) {
+        return start(instance, token, role) != null;
+    }
+
+    /**
+     * The server's permission for a slot to start, re-checked right before the child is created, and the AI it runs on.
+     * The AI is chosen here, at the slot's start, and recorded once with it; null when the slot may not start.
+     */
+    synchronized String start(String instance, String token, String role) {
         Claimed c = owned(instance, token);
         if (c == null || !c.roles().contains(role)) {
-            return false;
+            return null;
         }
         return transactions.execute(() -> {
             lockRequest(c.requestId());
             boolean allowed = runnableLocked(c)
                     && (!"CODEX".equals(role) || VisionTasks.KIND.equals(c.kind()) || "EXITED_OK".equals(state(c, "CLAUDE")));
+            String engine = allowed ? engineFor(c.requestId(), c.kind(), role) : null;
+            allowed = allowed && engine != null;
             if (real()) {
                 Integer issued = mapper.approvalVersion(c.kind(), c.jobId(), c.attempt(), c.epoch(), role);
                 allowed = allowed && java.util.Objects.equals(c.approvalVersion(), issued)
                         && "AUTHORIZED".equals(state(c, role))
                         && approvals.bindSingle(c.requestId(), issued, c.jobId(), c.attempt(), c.epoch());
             }
-            allowed = allowed && move(c, role, "AUTHORIZED", "STARTING", null) == 1;
+            allowed = allowed && mapper.start(c.kind(), c.jobId(), c.attempt(), c.epoch(), role, engine) == 1;
             if (real()) {
-                approvals.auditRun(c.requestId(), c.task(), role, allowed);
+                approvals.auditRun(c.requestId(), c.task(), role, allowed ? engine : null, allowed);
             }
-            return allowed;
+            return allowed ? engine : null;
         });
     }
 
@@ -424,6 +481,10 @@ public class LocalWorkerHub {
         if ("UNCONFIRMED".equals(exit)) {
             // the Worker could not prove the child ended: never run again on its own (design 4-4)
             expire(c);
+            return;
+        }
+        if ("USAGE_LIMIT".equals(exit)) {
+            usageLimited(c, role);
             return;
         }
         String exitClass = switch (exit) {
@@ -441,6 +502,36 @@ public class LocalWorkerHub {
         });
         if (finishedWithFailure) {
             release(c);
+        }
+    }
+
+    /**
+     * The CLI ran and returned its documented usage-limit message instead of an answer: no content came back, so this is
+     * not a failure of the task. The AI is marked unavailable, the exchange ends, and the next exchange starts on an AI
+     * that is available (V28). Nothing that was adopted or paid for is touched.
+     */
+    private void usageLimited(Claimed c, String role) {
+        boolean limited = transactions.execute(() -> {
+            lockRequest(c.requestId());
+            String engine = mapper.engine(c.kind(), c.jobId(), c.attempt(), c.epoch(), role);
+            if (move(c, role, "STARTING", "EXITED", "USAGE_LIMIT") != 1) {
+                return false;
+            }
+            mark(c, "AUTHORIZED", "CANCELLED");
+            for (String other : c.roles()) {
+                if (!other.equals(role)) {
+                    // an author output that will not be reviewed is never adopted; it is not an unconfirmed adoption
+                    move(c, other, "EXITED", "SUPERSEDED", null);
+                }
+            }
+            if (engines != null && engine != null) {
+                engines.usageLimited(engine, c.requestId());
+            }
+            return true;
+        });
+        if (limited) {
+            release(c);
+            log.warn("Local Worker run of request {} {} hit a documented usage limit", c.requestId(), c.task());
         }
     }
 
@@ -546,7 +637,8 @@ public class LocalWorkerHub {
             return rejectEdit(c, task, "REVIEW_INVALID: " + String.join("; ", problems));
         }
         if (review.review().verdict() != EditReview.Verdict.PASS) {
-            return rejectEdit(c, task, review.review().reason());
+            return rejectEdit(c, task, review.review().reason(
+                    mapper.engine(c.kind(), c.jobId(), c.attempt(), c.epoch(), "CODEX")));
         }
         if (!edits.apply(task.id(), plan, () -> {
             if (real()) {

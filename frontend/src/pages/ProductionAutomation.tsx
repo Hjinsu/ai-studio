@@ -116,7 +116,8 @@ function Body({ requestId, automation }: { requestId: string; automation: Automa
           <ul className="mt-1 grid gap-1">
             {automation.runs.map((run) => (
               <li key={`${run.kind}-${run.jobId}-${run.attempt}-${run.role}-${run.state}`} className="num break-words text-muted">
-                {run.kind === 'EDIT' ? '편집' : '교환'} #{run.jobId}/{run.attempt} · {run.role} · {RUN_STATE[run.state] ?? run.state}
+                {run.kind === 'EDIT' ? '편집' : '교환'} #{run.jobId}/{run.attempt} · {run.role === 'CLAUDE' ? '작성' : '검수'}
+                {run.engine ? ` (${run.engine === 'CLAUDE' ? 'Claude' : 'Codex'} 실행)` : ''} · {RUN_STATE[run.state] ?? run.state}
                 {run.exitClass ? ` · ${run.exitClass}` : ''}
                 {run.updatedAt && <> · <DateTime value={run.updatedAt} seconds /></>}
               </li>

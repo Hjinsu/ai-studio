@@ -48,8 +48,18 @@ public final class LocalWorkerMain {
     private final Path exchange;
     @FunctionalInterface
     interface RoleRunner {
-        CliRunner.Result run(String role, Map<String, ?> job, java.util.function.BooleanSupplier cancelled)
-                throws InterruptedException;
+        /**
+         * @param role the slot: CLAUDE authors, CODEX reviews
+         * @param engine the AI that runs the slot (V28); the backend chose it when the slot began
+         */
+        CliRunner.Result run(String role, String engine, Map<String, ?> job,
+                java.util.function.BooleanSupplier cancelled) throws InterruptedException;
+
+        /** The slot runs on its own AI, as before V28. */
+        default CliRunner.Result run(String role, Map<String, ?> job, java.util.function.BooleanSupplier cancelled)
+                throws InterruptedException {
+            return run(role, role, job, cancelled);
+        }
     }
 
     private final RoleRunner roles;
@@ -121,7 +131,7 @@ public final class LocalWorkerMain {
         cli.addAll(List.of("--verdict", options.getOrDefault("fake-verdict", "PASS"),
                 "--fault", options.getOrDefault("fake-fault", "none"),
                 "--edit-verdict", options.getOrDefault("fake-edit-verdict", "PASS")));
-        return (role, job, cancelled) -> runner.run(cli, codec.writeValueAsBytes(job), cancelled);
+        return (role, engine, job, cancelled) -> runner.run(cli, codec.writeValueAsBytes(job), cancelled);
     }
 
     private static SubscriptionCli.Pin cliPin(Map<String, String> options, String name) {
@@ -353,10 +363,11 @@ public final class LocalWorkerMain {
     /** One role of an edit after the backend allows it; null when it did not end with a usable output. */
     private String editRole(String token, String role, Map<String, Object> job, AtomicBoolean cancelled)
             throws IOException, InterruptedException {
-        if (!client.call("begin", Map.of("token", token, "role", role)).path("allowed").asBoolean(false)) {
+        var begun = client.call("begin", Map.of("token", token, "role", role));
+        if (!begun.path("allowed").asBoolean(false)) {
             return null;
         }
-        CliRunner.Result result = runApproved(token, role, job, cancelled);
+        CliRunner.Result result = runApproved(token, role, begun.path("engine").asString(role), job, cancelled);
         client.call("ended", Map.of("token", token, "role", role, "exit", result.exit().name(), "pid", result.pid()));
         return result.exit() == CliRunner.Exit.OK ? result.output() : null;
     }
@@ -415,20 +426,22 @@ public final class LocalWorkerMain {
     /** Runs one role after the backend allows it; null when the role did not end with a usable output. */
     private String role(String token, String role, Map<String, String> job, AtomicBoolean cancelled)
             throws IOException, InterruptedException {
-        if (!client.call("begin", Map.of("token", token, "role", role)).path("allowed").asBoolean(false)) {
+        var begun = client.call("begin", Map.of("token", token, "role", role));
+        if (!begun.path("allowed").asBoolean(false)) {
             return null;
         }
-        CliRunner.Result result = runApproved(token, role, job, cancelled);
+        CliRunner.Result result = runApproved(token, role, begun.path("engine").asString(role), job, cancelled);
         client.call("ended", Map.of("token", token, "role", role, "exit", result.exit().name(), "pid", result.pid()));
         return result.exit() == CliRunner.Exit.OK ? result.output() : null;
     }
 
-    private CliRunner.Result runApproved(String token, String role, Map<String, ?> job, AtomicBoolean cancelled)
-            throws IOException, InterruptedException {
+    /** @param engine the AI the backend chose for this slot; a backend before V28 sends none and the slot's own AI runs */
+    private CliRunner.Result runApproved(String token, String role, String engine, Map<String, ?> job,
+            AtomicBoolean cancelled) throws IOException, InterruptedException {
         if (real && client.call("renew", Map.of("token", token)).path("cancelled").asBoolean(true)) {
             return new CliRunner.Result(CliRunner.Exit.CANCELLED, null, -1);
         }
-        return roles.run(role, job, () -> stopping.get() || cancelled.get());
+        return roles.run(role, engine, job, () -> stopping.get() || cancelled.get());
     }
 
     private static WorkerExchange.Identity identity(JsonNode id) {

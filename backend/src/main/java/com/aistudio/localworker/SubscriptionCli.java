@@ -60,29 +60,36 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         this.child = child;
     }
 
+    /**
+     * Runs one slot on one AI. The slot ({@code role}: CLAUDE authors, CODEX reviews) decides the instructions; the AI
+     * ({@code engine}) decides only the executable, its fixed flags and how its output is read. Every run is a new
+     * process without a stored session, so a same-AI review never sees the author's conversation, only the draft as data.
+     */
     @Override
-    public CliRunner.Result run(String role, Map<String, ?> job, BooleanSupplier cancelled)
+    public CliRunner.Result run(String role, String engine, Map<String, ?> job, BooleanSupplier cancelled)
             throws InterruptedException {
         boolean author = "CLAUDE".equals(role);
-        if (!author && !"CODEX".equals(role)) {
+        boolean onClaude = "CLAUDE".equals(engine);
+        if (!author && !"CODEX".equals(role) || !onClaude && !"CODEX".equals(engine)) {
             return new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1);
         }
         boolean edit = "EDIT".equals(job.get("kind"));
         boolean vision = "VISION".equals(job.get("kind"));
-        if (vision && author) {
+        if (vision && (author || onClaude)) {
+            // Vision is a review, and only Codex image input through this CLI path was verified.
             return new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1);
         }
         if (!author && edit && !(job.get("plan") instanceof String)) {
             return new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1); // nothing to review
         }
         try {
-            if (!claude.matches() || !codex.matches() || !node.matches()) {
+            if (onClaude ? !matches(claude) : !matches(codex) || !matches(node)) {
                 return new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1);
             }
         } catch (IOException invalid) {
             return new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1);
         }
-        var arguments = author
+        var arguments = onClaude
                 ? List.of(claude.file().toString(), "-p", "--restricted", "--tools", "", "--strict-mcp-config",
                         "--mcp-config", "{\"mcpServers\":{}}", "--no-session-persistence", "--output-format", "json")
                 : List.of(codex.file().toString(), "--ask-for-approval", "never", "exec",
@@ -114,7 +121,7 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         }
         byte[] prompt;
         try {
-            prompt = prompt(author, edit, vision, promptJob);
+            prompt = prompt(author, edit, vision, promptJob, engine);
         } catch (RuntimeException invalid) {
             return new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1);
         }
@@ -125,8 +132,11 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         if (result.exit() != CliRunner.Exit.OK) {
             return result;
         }
+        if (onClaude && claudeUsageLimited(result.output())) {
+            return new CliRunner.Result(CliRunner.Exit.USAGE_LIMIT, null, result.pid());
+        }
         try {
-            String output = author ? claudeOutput(result.output()) : codexOutput(result.output());
+            String output = onClaude ? claudeOutput(result.output()) : codexOutput(result.output());
             if (!json.readTree(output).isObject()) {
                 throw new IllegalArgumentException("Expected one JSON object");
             }
@@ -136,7 +146,16 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         }
     }
 
+    private static boolean matches(Pin pin) throws IOException {
+        return pin != null && pin.matches();
+    }
+
     byte[] prompt(boolean author, boolean edit, boolean vision, Map<String, ?> job) {
+        return prompt(author, edit, vision, job, author ? "CLAUDE" : "CODEX");
+    }
+
+    /** The instructions depend on the slot; only a Claude-run script review adds one line naming its reviewer. */
+    byte[] prompt(boolean author, boolean edit, boolean vision, Map<String, ?> job, String engine) {
         Object input = job.get("request");
         JsonNode request = input instanceof String raw
                 ? (raw.stripLeading().startsWith("{") ? json.readTree(raw) : json.createObjectNode())
@@ -167,7 +186,32 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
                 job = bound;
             }
         }
+        if (!author && !edit && !vision && "CLAUDE".equals(engine)
+                && "SCRIPT".equals(request.path("identity").path("stage").asString(""))) {
+            header += CLAUDE_SCRIPT_REVIEWER;
+        }
         return (header + json.writeValueAsString(job)).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * The script verdict contract names its reviewer; the server records which AI actually reviewed and accepts only that
+     * name, so a Claude-run review must say {@code claude}. Codex-run reviews keep their exact bytes.
+     */
+    static final String CLAUDE_SCRIPT_REVIEWER = "\nThis review is run by Claude in a separate session: set `reviewer` "
+            + "to `claude` instead of `codex`. Every other rule above is unchanged.\n";
+
+    /**
+     * Claude's documented usage-limit message ("You've hit your ... limit"), returned as the result of a run that
+     * otherwise ended normally. Anything else, including a failed exit, stays an ordinary failure.
+     */
+    private boolean claudeUsageLimited(String output) {
+        try {
+            JsonNode result = json.readTree(output);
+            return "result".equals(result.path("type").asString()) && result.path("is_error").asBoolean(false)
+                    && result.path("result").asString("").matches("(?s)You[’']ve hit your [A-Za-z ]{0,40}limit\\b.*");
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
     }
 
     private static String expertHeader(ExpertPrompts.Selection expert, JsonNode request,

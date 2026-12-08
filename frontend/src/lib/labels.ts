@@ -115,6 +115,26 @@ export const CHECK_DETAIL: Record<string, string> = {
     '비용 예약에 필요한 예산 연결이 누락되었거나 올바르지 않습니다. 신규 비용 예약이 차단되었습니다.',
 }
 
+/** AI 실행 모드(V28). 역할(작성·검수)과 실제 실행 AI는 따로 기록된다. */
+export const ENGINE_MODE: Record<string, string> = {
+  AUTO: '자동 전환',
+  HYBRID: '고정 혼합(Claude 작성 · Codex 검수)',
+  CLAUDE_ONLY: 'Claude만 사용',
+  CODEX_ONLY: 'Codex만 사용',
+}
+
+export const ENGINE_MODE_HELP: Record<string, string> = {
+  AUTO: '둘 다 가능하면 Claude가 작성하고 Codex가 검수합니다. 한쪽을 쓸 수 없으면 남은 AI가 작성과 검수를 모두 맡고, 둘 다 쓸 수 없으면 제작이 대기합니다.',
+  HYBRID: '항상 Claude가 작성하고 Codex가 검수합니다. 어느 한쪽을 쓸 수 없으면 제작이 대기합니다.',
+  CLAUDE_ONLY: 'Claude가 작성과 검수를 모두 맡습니다. 이미지·영상 검수(Vision)는 Codex만 검증되어 있어 대기합니다.',
+  CODEX_ONLY: 'Codex가 작성과 검수를 모두 맡습니다.',
+}
+
+export const ENGINE_REASON: Record<string, string> = {
+  OPERATOR: '운영자 지정',
+  USAGE_LIMIT: '사용 한도 응답',
+}
+
 export function label(map: Record<string, Label>, value: string): Label {
   return map[value] ?? of(value, 'neutral')
 }
