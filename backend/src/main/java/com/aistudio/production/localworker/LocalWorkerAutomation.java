@@ -24,8 +24,9 @@ import com.aistudio.shared.db.LockRetryingTransactions;
 public class LocalWorkerAutomation {
     public record TaskView(String task, int failureNo, int failureLimit, int approvedRetries, boolean exhausted) {}
 
+    /** @param role the slot (CLAUDE authors, CODEX reviews); @param engine the AI that ran it, null before it started */
     public record RunView(String kind, long jobId, int attempt, String role, String state, String exitClass,
-            Instant updatedAt) {}
+            Instant updatedAt, String engine) {}
 
     public record EditView(int revision, String state) {}
 
@@ -35,7 +36,7 @@ public class LocalWorkerAutomation {
      */
     public record View(String state, String reason, int version, String mode, boolean workerEnabled, boolean busy,
             List<TaskView> tasks, List<RunView> runs, EditView edit, boolean resumable, String blockedReason,
-            boolean confirmationRequired) {}
+            boolean confirmationRequired, String engineMode) {}
 
     static final List<String> CONFIRM = List.of("WORKER_UNCONFIRMED", "WORKER_FILE_MISMATCH");
     static final List<String> RESUMABLE = List.of("WORKER_FAILED", "WORKER_UNCONFIRMED", "WORKER_FILE_MISMATCH");
@@ -111,18 +112,20 @@ public class LocalWorkerAutomation {
         boolean enabled = hub.getIfAvailable() != null;
         boolean busy = enabled && hub.getObject().busy(requestId);
         if (grant == null) {
-            return new View("NONE", null, 0, null, enabled, false, List.of(), List.of(), null, false, null, false);
+            return new View("NONE", null, 0, null, enabled, false, List.of(), List.of(), null, false, null, false, null);
         }
         var tasks = mapper.tasks(requestId).stream().map(t -> new TaskView(t.task(), t.failureNo(), t.failureLimit(),
                 t.approvedRetries(), t.exhausted())).toList();
         var runs = mapper.runs(requestId).stream().map(r -> new RunView(r.kind(), r.jobId(), r.attempt(), r.role(),
-                r.state(), r.exitClass(), r.updatedAt() == null ? null : r.updatedAt().toInstant(ZoneOffset.UTC))).toList();
+                r.state(), r.exitClass(), r.updatedAt() == null ? null : r.updatedAt().toInstant(ZoneOffset.UTC),
+                r.engine())).toList();
         var task = edits.current(requestId);
         String blocked = "PAUSED".equals(grant.state()) ? blocked(requestId, grant) : null;
         boolean resumable = "PAUSED".equals(grant.state()) && blocked == null;
         return new View(grant.state(), grant.reason(), grant.version(), grant.mode(), enabled, busy, tasks, runs,
                 task == null ? null : new EditView(task.revision(), task.state()), resumable,
-                "PAUSED".equals(grant.state()) ? blocked : null, resumable && CONFIRM.contains(grant.reason()));
+                "PAUSED".equals(grant.state()) ? blocked : null, resumable && CONFIRM.contains(grant.reason()),
+                grant.engineMode());
     }
 
     /** Why a paused grant cannot be resumed now, or null. */

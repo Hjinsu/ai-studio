@@ -16,7 +16,8 @@ import java.util.function.BooleanSupplier;
  */
 public final class CliRunner {
     /** {@code UNCONFIRMED}: the child's end could not be proven; nothing may run the job again on its own. */
-    public enum Exit { OK, FAILED, TIMEOUT, START_FAILED, OUTPUT_LIMIT, CANCELLED, UNCONFIRMED }
+    /** USAGE_LIMIT: the CLI ended normally with its documented usage-limit message instead of an answer (V28). */
+    public enum Exit { OK, FAILED, TIMEOUT, START_FAILED, OUTPUT_LIMIT, CANCELLED, UNCONFIRMED, USAGE_LIMIT }
 
     public record Result(Exit exit, String output, long pid) {}
 

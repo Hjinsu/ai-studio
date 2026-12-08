@@ -29,7 +29,9 @@ class RealWorkerApprovalController {
     }
 
     record FeatureChange(@NotNull @Min(0) Integer version, @NotNull RealWorkerApprovals.Level level,
-            @Pattern(regexp = "[0-9a-f]{64}") String readinessSha256, Instant expiresAt) {}
+            @Pattern(regexp = "[0-9a-f]{64}") String readinessSha256, Instant expiresAt,
+            @jakarta.validation.constraints.Size(min = 1, max = 2)
+            java.util.List<@NotNull @Pattern(regexp = "CLAUDE|CODEX") String> engines) {}
 
     record SingleTrial(@NotNull @Pattern(regexp = "DISCOVER|RESEARCH|SCRIPT|SCENES|EDIT") String task,
             @NotNull @Min(0) Integer featureVersion, @NotNull Instant expiresAt) {}
@@ -43,7 +45,7 @@ class RealWorkerApprovalController {
     @PostMapping("/execution-policy")
     RealWorkerApprovals.Feature setFeature(@Valid @RequestBody FeatureChange input) {
         return approvals.setFeature(CurrentActor.actor(), input.version(), input.level(),
-                input.readinessSha256(), input.expiresAt());
+                input.readinessSha256(), input.expiresAt(), input.engines());
     }
 
     @PostMapping("/requests/{id}/single-trial")

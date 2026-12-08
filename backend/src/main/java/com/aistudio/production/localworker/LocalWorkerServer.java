@@ -157,7 +157,13 @@ public class LocalWorkerServer implements AutoCloseable {
                 out.put("roleMode", mode);
             }
             case "claim" -> out.put("task", hub.claim(caller));
-            case "begin" -> out.put("allowed", hub.begin(caller, text(in, "token"), role(in)));
+            case "begin" -> {
+                String engine = hub.start(caller, text(in, "token"), role(in));
+                out.put("allowed", engine != null);
+                if (engine != null) {
+                    out.put("engine", engine);
+                }
+            }
             case "ended" -> {
                 hub.ended(caller, text(in, "token"), role(in), text(in, "exit"));
                 out.put("ok", true);

@@ -9,15 +9,23 @@ import java.util.Map;
  * Every precondition of a real subscription CLI run (V2-05C design 2-1, 3-3, 3-5), judged one by one and failing
  * closed. Copying the database, the configuration, or both is not enough: the activation secret is protected by this
  * Windows account (DPAPI) and only its hash is in the database, and each process start needs a person's confirmation.
- * This build has no real CLI executor, so a real run is never allowed whatever else holds.
+ * Since V28 the subscription check and pinned CLI are judged per AI: an AI that is ready may run while the other is
+ * not, and an AI that is not ready never runs.
  */
 public final class RealCliGate {
     /** One judged condition. {@code detail} names what is missing; it never contains a secret. */
     public record Condition(String id, boolean met, String detail) {}
 
     public record Report(List<Condition> conditions) {
+        /** Every common condition holds and at least one AI is ready; each run still needs its own AI ready. */
         public boolean allowed() {
-            return conditions.stream().allMatch(Condition::met);
+            return engineReady("CLAUDE") || engineReady("CODEX");
+        }
+
+        /** The common conditions and this AI's own subscription check and pinned CLI. */
+        public boolean engineReady(String engine) {
+            return conditions.stream().filter(c -> !ENGINE_CONDITIONS.contains(c.id()) || c.id().endsWith("_" + engine))
+                    .allMatch(Condition::met) && conditions.stream().anyMatch(c -> c.id().endsWith("_" + engine));
         }
 
         public List<String> unmet() {
@@ -47,6 +55,13 @@ public final class RealCliGate {
             "OPENAI_", "CODEX_API", "AWS_BEARER_TOKEN_BEDROCK", "GOOGLE_APPLICATION_CREDENTIALS");
 
     static final List<String> REQUIRED_CLI_FILES = List.of("CLAUDE", "CODEX", "CODEX_NODE");
+
+    /** The pinned files each AI's CLI needs (V28: an AI is judged on its own files). */
+    static final Map<String, List<String>> ENGINE_CLI_FILES = Map.of("CLAUDE", List.of("CLAUDE"),
+            "CODEX", List.of("CODEX", "CODEX_NODE"));
+
+    static final List<String> ENGINE_CONDITIONS = List.of("SUBSCRIPTION_CLAUDE", "SUBSCRIPTION_CODEX",
+            "CLI_PINNED_CLAUDE", "CLI_PINNED_CODEX");
 
     private RealCliGate() {}
 
@@ -83,11 +98,15 @@ public final class RealCliGate {
                 .filter(name -> FORBIDDEN_PREFIXES.stream().anyMatch(p -> name.toUpperCase(java.util.Locale.ROOT).startsWith(p)))
                 .sorted().toList();
         out.add(new Condition("NO_API_KEYS", forbidden.isEmpty(), "forbidden variables are set: " + forbidden));
-        boolean pinned = REQUIRED_CLI_FILES.stream().allMatch(provider -> {
-            String expected = f.pinnedCli().get(provider);
-            return validSha(expected) && expected.equals(f.actualCli().get(provider));
-        });
-        out.add(new Condition("CLI_PINNED", pinned, "the Claude executable, Codex entrypoint or Node runtime is not pinned or has changed"));
+        for (String engine : List.of("CLAUDE", "CODEX")) {
+            boolean pinned = ENGINE_CLI_FILES.get(engine).stream().allMatch(file -> {
+                String expected = f.pinnedCli().get(file);
+                return validSha(expected) && expected.equals(f.actualCli().get(file));
+            });
+            out.add(new Condition("CLI_PINNED_" + engine, pinned, "CLAUDE".equals(engine)
+                    ? "the Claude executable is not pinned or has changed"
+                    : "the Codex entrypoint or Node runtime is not pinned or has changed"));
+        }
         return new Report(List.copyOf(out));
     }
 }

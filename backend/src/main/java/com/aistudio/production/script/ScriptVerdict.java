@@ -38,6 +38,17 @@ public record ScriptVerdict(Word verdict, int score, Map<String, Integer> criter
         public static Issued worker(long exchangeId) {
             return new Issued("worker:" + exchangeId, REVIEWER, POLICY);
         }
+
+        /**
+         * @param reviewer the AI that actually ran the review slot, lower case ({@code codex} or {@code claude}, V28);
+         *        null for an exchange without a recorded Worker run, which was reviewed by Codex
+         */
+        public static Issued worker(long exchangeId, String reviewer) {
+            if (reviewer != null && !REVIEWER.equals(reviewer) && !"claude".equals(reviewer)) {
+                throw new IllegalArgumentException("Unknown script reviewer");
+            }
+            return new Issued("worker:" + exchangeId, reviewer == null ? REVIEWER : reviewer, POLICY);
+        }
     }
 
     public static final int PASS_SCORE = 90;

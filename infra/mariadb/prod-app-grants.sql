@@ -82,3 +82,12 @@ GRANT UPDATE (execution_level, policy_sha256, expires_at, approved_by, version, 
 GRANT UPDATE (single_job_id, single_attempt, single_epoch, verified_at)
     ON @DB@.request_automation_grant TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT, INSERT, UPDATE ON @DB@.production_mybox_delivery TO '@APP_USER@'@'@APP_HOST@';
+-- V28 (V2-05C): the AI that ran each Worker slot, the request's engine mode, approved AIs and AI availability
+GRANT UPDATE (engine) ON @DB@.worker_run TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (engine_mode) ON @DB@.request_automation_grant TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (engines) ON @DB@.worker_automation_feature TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT ON @DB@.ai_engine_status TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (state, reason, note, reset_at, updated_by, version, updated_at)
+    ON @DB@.ai_engine_status TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT ON @DB@.ai_engine_setting TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (default_mode, updated_by, version, updated_at) ON @DB@.ai_engine_setting TO '@APP_USER@'@'@APP_HOST@';

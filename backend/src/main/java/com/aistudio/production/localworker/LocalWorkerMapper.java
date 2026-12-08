@@ -9,7 +9,8 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 interface LocalWorkerMapper {
-    record Grant(long requestId, String mode, String state, String reason, int version) {}
+    /** @param engineMode which AIs may run the two slots (V28); grants before V28 are HYBRID */
+    record Grant(long requestId, String mode, String state, String reason, int version, String engineMode) {}
 
     record Task(long id, long requestId, String task, int failureNo, int waitNo, int failureLimit, int approvedRetries,
             int version) {
@@ -20,19 +21,22 @@ interface LocalWorkerMapper {
     }
 
     @Insert("""
-            INSERT INTO request_automation_grant(production_request_id, mode, state, started_by)
-            VALUES (#{requestId}, 'FAKE', 'ACTIVE', #{actorId})
+            INSERT INTO request_automation_grant(production_request_id, mode, state, started_by, engine_mode)
+            VALUES (#{requestId}, 'FAKE', 'ACTIVE', #{actorId},
+                    (SELECT default_mode FROM ai_engine_setting WHERE id = 1))
             """)
     int grant(long requestId, long actorId);
 
     @Select("""
-            SELECT production_request_id AS requestId, mode, state, reason, version FROM request_automation_grant
+            SELECT production_request_id AS requestId, mode, state, reason, version, engine_mode AS engineMode
+            FROM request_automation_grant
             WHERE production_request_id = #{requestId}
             """)
     Grant read(long requestId);
 
     @Select("""
-            SELECT production_request_id AS requestId, mode, state, reason, version FROM request_automation_grant
+            SELECT production_request_id AS requestId, mode, state, reason, version, engine_mode AS engineMode
+            FROM request_automation_grant
             WHERE production_request_id = #{requestId} FOR UPDATE
             """)
     Grant lock(long requestId);
@@ -159,11 +163,11 @@ interface LocalWorkerMapper {
             """)
     int approveRetry(long id, int version);
 
-    record Run(String kind, long jobId, int attempt, String role, String state, String exitClass,
+    record Run(String kind, long jobId, int attempt, String role, String engine, String state, String exitClass,
             java.time.LocalDateTime updatedAt) {}
 
     @Select("""
-            SELECT exchange_kind AS kind, job_id AS jobId, exchange_attempt AS attempt, role, state,
+            SELECT exchange_kind AS kind, job_id AS jobId, exchange_attempt AS attempt, role, engine, state,
                    exit_class AS exitClass, updated_at AS updatedAt
             FROM worker_run WHERE production_request_id = #{requestId} ORDER BY id DESC LIMIT 12
             """)
@@ -187,6 +191,21 @@ interface LocalWorkerMapper {
             WHERE state IN ('STARTING', 'RUNNING') AND production_request_id = #{requestId}
             """)
     int unconfirm(long requestId);
+
+    /** The AUTHORIZED slot starts on the chosen AI; the AI is recorded with the start, once. */
+    @Update("""
+            UPDATE worker_run SET state = 'STARTING', engine = #{engine}, updated_at = UTC_TIMESTAMP(6)
+            WHERE exchange_kind = #{kind} AND job_id = #{jobId} AND exchange_attempt = #{attempt}
+              AND lease_epoch = #{epoch} AND role = #{role} AND state = 'AUTHORIZED' AND engine IS NULL
+            """)
+    int start(String kind, long jobId, int attempt, long epoch, String role, String engine);
+
+    /** The AI that ran a slot; a run recorded before V28 ran on its slot's own AI. */
+    @Select("""
+            SELECT COALESCE(engine, role) FROM worker_run WHERE exchange_kind = #{kind} AND job_id = #{jobId}
+              AND exchange_attempt = #{attempt} AND lease_epoch = #{epoch} AND role = #{role}
+            """)
+    String engine(String kind, long jobId, int attempt, long epoch, String role);
 
     @Select("""
             SELECT CASE WHEN state = 'EXITED' AND exit_class = 'OK' THEN 'EXITED_OK' ELSE state END FROM worker_run WHERE exchange_kind = #{kind} AND job_id = #{jobId}

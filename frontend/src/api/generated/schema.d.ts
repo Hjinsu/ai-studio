@@ -801,6 +801,97 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operating-worker/ai-engines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the default AI engine mode and each AI's availability */
+        get: operations["getAiEngines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/ai-engines/default-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set the AI engine mode new requests take */
+        post: operations["setAiEngineDefaultMode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/ai-engines/{engine}/unavailable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine: components["parameters"]["AiEngineName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Declare an AI unavailable, optionally until a reset time */
+        post: operations["markAiEngineUnavailable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/ai-engines/{engine}/available": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine: components["parameters"]["AiEngineName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore an AI so it may be given work again */
+        post: operations["restoreAiEngine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/ai-engines/requests/{id}/mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change the AI engine mode of one unfinished request; the next run that starts uses it */
+        post: operations["setAiEngineRequestMode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operating-worker/requests/{id}/revoke": {
         parameters: {
             query?: never;
@@ -1103,6 +1194,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description AUTO prefers Claude authoring and Codex reviewing and uses the other AI when one is unavailable; HYBRID always pairs Claude author with Codex reviewer; CLAUDE_ONLY and CODEX_ONLY use one AI for both.
+         * @enum {string}
+         */
+        AiEngineMode: "AUTO" | "HYBRID" | "CLAUDE_ONLY" | "CODEX_ONLY";
         ProductionMedia: {
             /** @enum {string} */
             mode: "FAKE" | "V2_MEDIA_2";
@@ -1195,6 +1291,11 @@ export interface components {
                 exitClass?: string | null;
                 /** Format: date-time */
                 updatedAt?: string | null;
+                /**
+                 * @description The AI that actually ran this slot; null for a run that never started or ran before V28
+                 * @enum {string|null}
+                 */
+                engine?: "CLAUDE" | "CODEX" | null;
             }[];
             edit?: {
                 revision: number;
@@ -1204,6 +1305,11 @@ export interface components {
             resumable: boolean;
             blockedReason?: string | null;
             confirmationRequired: boolean;
+            /**
+             * @description Which AIs may run the author and reviewer slots of this request (V28)
+             * @enum {string|null}
+             */
+            engineMode?: "AUTO" | "HYBRID" | "CLAUDE_ONLY" | "CODEX_ONLY" | null;
         };
         MediaCuePositions: {
             [key: string]: number;
@@ -2062,6 +2168,32 @@ export interface components {
                     /** Format: date-time */
                     expiresAt: string | null;
                     active: boolean;
+                    engines: ("CLAUDE" | "CODEX")[];
+                };
+            };
+        };
+        /** @description The mode new requests take and whether each AI may be given work now */
+        AiEngineOverview: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    defaultMode: components["schemas"]["AiEngineMode"];
+                    version: number;
+                    engines: {
+                        /** @enum {string} */
+                        engine: "CLAUDE" | "CODEX";
+                        /** @enum {string} */
+                        state: "AVAILABLE" | "UNAVAILABLE";
+                        /** @enum {string|null} */
+                        reason: "OPERATOR" | "USAGE_LIMIT" | null;
+                        note: string | null;
+                        /** Format: date-time */
+                        resetAt: string | null;
+                        version: number;
+                        eligible: boolean;
+                    }[];
                 };
             };
         };
@@ -2209,6 +2341,7 @@ export interface components {
         /** @description 원장 event_key로 사용. 같은 키·같은 내용은 같은 결과, 다른 내용은 409 RESOURCE_CONFLICT. */
         IdempotencyKey: components["schemas"]["IdempotencyKey"];
         ProductionRequestId: components["schemas"]["Id"];
+        AiEngineName: "CLAUDE" | "CODEX";
         /** @description Topic 또는 콘텐츠 생성 명령의 영속 재생 키. */
         ContentCommandKey: components["schemas"]["IdempotencyKey"];
     };
@@ -3660,6 +3793,8 @@ export interface operations {
                     readinessSha256?: string;
                     /** Format: date-time */
                     expiresAt?: string;
+                    /** @description AIs approved for REAL runs; each must be ready now. Omitted approves both (V25 behavior). */
+                    engines?: ("CLAUDE" | "CODEX")[];
                 };
             };
         };
@@ -3704,6 +3839,128 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getAiEngines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["AiEngineOverview"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setAiEngineDefaultMode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                    mode: components["schemas"]["AiEngineMode"];
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["AiEngineOverview"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    markAiEngineUnavailable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine: components["parameters"]["AiEngineName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                    note?: string;
+                    /** Format: date-time */
+                    resetAt?: string;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["AiEngineOverview"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    restoreAiEngine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine: components["parameters"]["AiEngineName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["AiEngineOverview"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    setAiEngineRequestMode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    mode: components["schemas"]["AiEngineMode"];
+                };
+            };
+        };
+        responses: {
+            /** @description The request's mode was changed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
         };

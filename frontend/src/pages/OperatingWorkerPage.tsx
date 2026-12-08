@@ -9,6 +9,7 @@ import { ConfirmDialog } from '../ui/Dialog'
 import { PageHeader } from '../ui/PageHeader'
 import { InlineNotice, QueryView } from '../ui/States'
 import { StatusBadge } from '../ui/StatusBadge'
+import { AiEnginesCard } from './AiEnginesCard'
 
 type WorkerStatus = operations['getOperatingWorkerStatus']['responses'][200]['content']['application/json']
 
@@ -20,12 +21,13 @@ export function OperatingWorkerPage() {
 
   return (
     <div className="grid gap-5">
-      <PageHeader title="운영 Worker" description="등록된 운영 PC의 실행 환경과 이번 기동의 시작 확인을 관리합니다." />
+      <PageHeader title="운영 Worker" description="등록된 운영 PC의 실행 환경, 이번 기동의 시작 확인, 작업에 쓸 AI를 관리합니다." />
       <Card title="시작 확인">
         <QueryView query={query} rows={2}>
           {(status) => <Startup key={status.bootId} status={status} />}
         </QueryView>
       </Card>
+      <AiEnginesCard />
     </div>
   )
 }

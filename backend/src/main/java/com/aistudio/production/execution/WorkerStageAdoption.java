@@ -190,7 +190,7 @@ public class WorkerStageAdoption {
         }
         var validation = scriptValidation(input, script);
         var decision = scripts.decide(owner, script, input.researchRef().bodyHash(),
-                com.aistudio.production.script.ScriptVerdict.Issued.worker(identity.jobId()), verdict, !validation.blocked());
+                issued(identity), verdict, !validation.blocked());
         int changed = switch (decision) {
             case APPROVED -> {
                 planning.applyWorker(owner, identity.jobId(), ProductionStage.SCRIPT, fixedInput, draft, validation);
@@ -269,10 +269,16 @@ public class WorkerStageAdoption {
         return exchanges.recordLate(owner, draft, review, body -> {
             if (review.identity().stage() == ProductionStage.SCRIPT && requests.lock(owner.requestId()).attempts()) {
                 scripts.recordLate(owner,
-                        com.aistudio.production.script.ScriptVerdict.Issued.worker(review.identity().jobId()),
+                        issued(review.identity()),
                         readCanonical(body, com.aistudio.production.script.ScriptVerdict.class));
             }
         });
+    }
+
+    /** The review this exchange was issued to, named by the AI that actually ran its review slot (V28). */
+    private com.aistudio.production.script.ScriptVerdict.Issued issued(WorkerExchange.Identity identity) {
+        return com.aistudio.production.script.ScriptVerdict.Issued.worker(identity.jobId(),
+                jobs.reviewer(identity.jobId(), identity.attempt(), identity.epoch()));
     }
 
     private Scenes workerScenes(String body) {

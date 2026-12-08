@@ -1234,6 +1234,12 @@ paths:
                 level: { type: string, enum: [OFF, L1, L2] }
                 readinessSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
                 expiresAt: { type: string, format: date-time }
+                engines:
+                  description: AIs approved for REAL runs; each must be ready now. Omitted approves both (V25 behavior).
+                  type: array
+                  minItems: 1
+                  maxItems: 2
+                  items: { type: string, enum: [CLAUDE, CODEX] }
       responses:
         '200': { $ref: '#/components/responses/RealWorkerPolicy' }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -1266,6 +1272,113 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/ai-engines:
+    get:
+      operationId: getAiEngines
+      summary: Read the default AI engine mode and each AI's availability
+      tags: [Production]
+      security: [{sessionCookie: []}]
+      responses:
+        '200': { $ref: '#/components/responses/AiEngineOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/operating-worker/ai-engines/default-mode:
+    post:
+      operationId: setAiEngineDefaultMode
+      summary: Set the AI engine mode new requests take
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, mode]
+              properties:
+                version: { type: integer, minimum: 0 }
+                mode: { $ref: '#/components/schemas/AiEngineMode' }
+      responses:
+        '200': { $ref: '#/components/responses/AiEngineOverview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/ai-engines/{engine}/unavailable:
+    parameters:
+      - $ref: '#/components/parameters/AiEngineName'
+    post:
+      operationId: markAiEngineUnavailable
+      summary: Declare an AI unavailable, optionally until a reset time
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 0 }
+                note: { type: string, maxLength: 200 }
+                resetAt: { type: string, format: date-time }
+      responses:
+        '200': { $ref: '#/components/responses/AiEngineOverview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/ai-engines/{engine}/available:
+    parameters:
+      - $ref: '#/components/parameters/AiEngineName'
+    post:
+      operationId: restoreAiEngine
+      summary: Restore an AI so it may be given work again
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 0 }
+      responses:
+        '200': { $ref: '#/components/responses/AiEngineOverview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/ai-engines/requests/{id}/mode:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    post:
+      operationId: setAiEngineRequestMode
+      summary: Change the AI engine mode of one unfinished request; the next run that starts uses it
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { $ref: '#/components/schemas/AiEngineMode' }
+      responses:
+        '204': { description: The request's mode was changed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
   /api/v1/operating-worker/requests/{id}/revoke:
@@ -1804,6 +1917,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Id' }
+    AiEngineName:
+      name: engine
+      in: path
+      required: true
+      schema: { type: string, enum: [CLAUDE, CODEX] }
 
     ContentCommandKey:
       name: Idempotency-Key
@@ -1819,13 +1937,39 @@ components:
         application/json:
           schema:
             type: object
-            required: [level, version, policySha256, expiresAt, active]
+            required: [level, version, policySha256, expiresAt, active, engines]
             properties:
               level: { type: string, enum: [OFF, L1, L2] }
               version: { type: integer }
               policySha256: { type: [string, 'null'] }
               expiresAt: { type: [string, 'null'], format: date-time }
               active: { type: boolean }
+              engines:
+                type: array
+                items: { type: string, enum: [CLAUDE, CODEX] }
+    AiEngineOverview:
+      description: The mode new requests take and whether each AI may be given work now
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [defaultMode, version, engines]
+            properties:
+              defaultMode: { $ref: '#/components/schemas/AiEngineMode' }
+              version: { type: integer }
+              engines:
+                type: array
+                items:
+                  type: object
+                  required: [engine, state, reason, note, resetAt, version, eligible]
+                  properties:
+                    engine: { type: string, enum: [CLAUDE, CODEX] }
+                    state: { type: string, enum: [AVAILABLE, UNAVAILABLE] }
+                    reason: { type: [string, 'null'], enum: [OPERATOR, USAGE_LIMIT, null] }
+                    note: { type: [string, 'null'] }
+                    resetAt: { type: [string, 'null'], format: date-time }
+                    version: { type: integer }
+                    eligible: { type: boolean }
     OperatingWorkerStatus:
       description: Environment verification and start confirmation for this backend boot
       content:
@@ -1912,6 +2056,11 @@ components:
           schema: { $ref: '#/components/schemas/BudgetPolicy' }
 
   schemas:
+    AiEngineMode:
+      description: AUTO prefers Claude authoring and Codex reviewing and uses the other AI when one is unavailable;
+        HYBRID always pairs Claude author with Codex reviewer; CLAUDE_ONLY and CODEX_ONLY use one AI for both.
+      type: string
+      enum: [AUTO, HYBRID, CLAUDE_ONLY, CODEX_ONLY]
     ProductionMedia:
       type: object
       required: [mode, qc, assets]
@@ -2030,6 +2179,10 @@ components:
               state: { type: string }
               exitClass: { type: [string, 'null'] }
               updatedAt: { type: [string, 'null'], format: date-time }
+              engine:
+                description: The AI that actually ran this slot; null for a run that never started or ran before V28
+                type: [string, 'null']
+                enum: [CLAUDE, CODEX, null]
         edit:
           type: [object, 'null']
           required: [revision, state]
@@ -2039,6 +2192,10 @@ components:
         resumable: { type: boolean }
         blockedReason: { type: [string, 'null'] }
         confirmationRequired: { type: boolean }
+        engineMode:
+          description: Which AIs may run the author and reviewer slots of this request (V28)
+          type: [string, 'null']
+          enum: [AUTO, HYBRID, CLAUDE_ONLY, CODEX_ONLY, null]
 
     MediaCuePositions:
       type: object

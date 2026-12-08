@@ -53,8 +53,8 @@ class DatabaseUpgradeIT {
                 request);
         var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
                 .cleanDisabled(true).load();
-        assertThat(latest.migrate().migrationsExecuted).isEqualTo(16);
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("27");
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(17);
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("28");
         assertThat(jdbc.queryForMap("SELECT * FROM production_request WHERE id = ?", request)).isEqualTo(requestBefore);
         assertThat(jdbc.queryForList("SELECT * FROM production_step WHERE production_request_id = ?", request))
                 .isEqualTo(stepsBefore);
@@ -117,7 +117,7 @@ class DatabaseUpgradeIT {
 
         var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
                 .cleanDisabled(true).load();
-        assertThat(latest.migrate().migrationsExecuted).isEqualTo(7);
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(8);
         latest.validate();
         assertThat(revisions).hasSize(6);
         assertThat(jdbc.queryForList(columns)).isEqualTo(revisions);
@@ -181,7 +181,7 @@ class DatabaseUpgradeIT {
 
         var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
                 .cleanDisabled(true).load();
-        assertThat(latest.migrate().migrationsExecuted).isEqualTo(5);
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(6);
         latest.validate();
         assertThat(jdbc.queryForList(grants)).isEqualTo(grantRows);
         assertThat(jdbc.queryForList(tasks)).isEqualTo(taskRows);
@@ -198,6 +198,83 @@ class DatabaseUpgradeIT {
         assertThatThrownBy(() -> jdbc.update("""
                 INSERT INTO worker_run (production_request_id, worker_task_id, job_id, exchange_attempt, lease_epoch,
                     role, worker_instance, state) VALUES (?, ?, 41, 1, 7, 'CODEX',
+                    '00000000-0000-0000-0000-000000000002', 'AUTHORIZED')
+                """, request, task)).hasMessageContaining("uk_wr_run");
+    }
+
+    /**
+     * V28 (AI engine switch): every V27 grant, run, task and approval row is kept byte for byte. Existing grants keep the
+     * fixed Claude-author/Codex-review pairing (HYBRID), old runs have no recorded engine (their slot's own AI), the V25
+     * approval keeps its policy hash (no engine list), and both AIs start available with new requests defaulting to AUTO.
+     */
+    @Test
+    void upgradesV27KeepingWorkerRunsGrantsAndApprovalsAndAddsTheEngineSwitch() {
+        var old = TestDatabases.create();
+        Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
+                .cleanDisabled(true).target("27").load().migrate();
+        var jdbc = new JdbcTemplate(old.dataSource());
+        var fixtures = new ContentFixtures(jdbc);
+        long channel = fixtures.channel();
+        long config = fixtures.config(channel, 1);
+        jdbc.update("""
+                INSERT INTO production_request (channel_id, channel_config_id, requested_by, content_type,
+                    pipeline_version, request_key, request_hash, limit_krw, status, created_at)
+                VALUES (?, ?, ?, 'SHORTS', 'v2-media-3', 'v27-a', SHA2('v27-a', 256), 3000, 'RUNNING', UTC_TIMESTAMP(6))
+                """, channel, config, fixtures.admin());
+        long request = jdbc.queryForObject("SELECT id FROM production_request WHERE request_key = 'v27-a'", Long.class);
+        jdbc.update("INSERT INTO request_automation_grant (production_request_id, mode, state, reason, version, "
+                + "started_by) VALUES (?, 'FAKE', 'PAUSED', 'WORKER_UNCONFIRMED', 5, ?)", request, fixtures.admin());
+        jdbc.update("INSERT INTO worker_task (production_request_id, task, failure_no, wait_no, failure_limit, version) "
+                + "VALUES (?, 'SCRIPT', 1, 0, 2, 3)", request);
+        long task = jdbc.queryForObject("SELECT id FROM worker_task", Long.class);
+        jdbc.update("""
+                INSERT INTO worker_run (production_request_id, worker_task_id, exchange_kind, job_id, exchange_attempt,
+                    lease_epoch, role, worker_instance, state, exit_class, approval_version) VALUES
+                    (?, ?, 'STAGE', 51, 1, 3, 'CLAUDE', '00000000-0000-0000-0000-000000000027', 'ADOPTED', 'OK', NULL),
+                    (?, ?, 'STAGE', 51, 1, 3, 'CODEX', '00000000-0000-0000-0000-000000000027', 'UNCONFIRMED', NULL, NULL),
+                    (?, ?, 'VISION', 52, 1, 1, 'CODEX', '00000000-0000-0000-0000-000000000027', 'EXITED', 'FAILED', NULL)
+                """, request, task, request, task, request, task);
+        jdbc.update("UPDATE worker_automation_feature SET readiness_sha256 = REPEAT('e', 64), "
+                + "policy_sha256 = REPEAT('f', 64), version = 4 WHERE id = 1");
+        String grants = "SELECT production_request_id, mode, state, reason, version, started_by, execution_level, "
+                + "policy_sha256, created_at, updated_at FROM request_automation_grant";
+        String tasks = "SELECT * FROM worker_task";
+        String runs = "SELECT id, production_request_id, worker_task_id, exchange_kind, job_id, exchange_attempt, "
+                + "lease_epoch, role, worker_instance, state, exit_class, approval_version, created_at, updated_at "
+                + "FROM worker_run ORDER BY id";
+        String feature = "SELECT execution_level, readiness_sha256, policy_sha256, expires_at, approved_by, version, "
+                + "updated_at FROM worker_automation_feature";
+        var grantRows = jdbc.queryForList(grants);
+        var taskRows = jdbc.queryForList(tasks);
+        var runRows = jdbc.queryForList(runs);
+        var featureRows = jdbc.queryForList(feature);
+
+        var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
+                .cleanDisabled(true).load();
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(1);
+        latest.validate();
+        assertThat(jdbc.queryForList(grants)).isEqualTo(grantRows);
+        assertThat(jdbc.queryForList(tasks)).isEqualTo(taskRows);
+        assertThat(jdbc.queryForList(runs)).isEqualTo(runRows);
+        assertThat(jdbc.queryForList(feature)).isEqualTo(featureRows);
+        assertThat(jdbc.queryForObject("SELECT engine_mode FROM request_automation_grant", String.class))
+                .isEqualTo("HYBRID");
+        assertThat(jdbc.queryForList("SELECT engine FROM worker_run", String.class)).containsOnlyNulls();
+        assertThat(jdbc.queryForObject("SELECT engines FROM worker_automation_feature", String.class)).isNull();
+        assertThat(jdbc.queryForList("SELECT CONCAT(engine, ':', state) FROM ai_engine_status ORDER BY engine",
+                String.class)).containsExactly("CLAUDE:AVAILABLE", "CODEX:AVAILABLE");
+        assertThat(jdbc.queryForObject("SELECT default_mode FROM ai_engine_setting", String.class)).isEqualTo("AUTO");
+        // the run key and constraints still hold; an engine outside the two AIs or a reason without a state is refused
+        assertThatThrownBy(() -> jdbc.update("UPDATE worker_run SET engine = 'OTHER' WHERE job_id = 51"))
+                .hasMessageContaining("ck_wr_engine");
+        assertThatThrownBy(() -> jdbc.update("UPDATE ai_engine_status SET reason = 'OPERATOR' WHERE engine = 'CLAUDE'"))
+                .hasMessageContaining("ck_aes_reason");
+        assertThatThrownBy(() -> jdbc.update("UPDATE request_automation_grant SET engine_mode = 'ANY'"))
+                .hasMessageContaining("ck_rag_engine_mode");
+        jdbc.update("UPDATE worker_run SET exit_class = 'USAGE_LIMIT' WHERE job_id = 52");
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO worker_run (production_request_id, worker_task_id, job_id, exchange_attempt, lease_epoch,
+                    role, worker_instance, state) VALUES (?, ?, 51, 1, 3, 'CODEX',
                     '00000000-0000-0000-0000-000000000002', 'AUTHORIZED')
                 """, request, task)).hasMessageContaining("uk_wr_run");
     }
@@ -240,7 +317,7 @@ class DatabaseUpgradeIT {
         DatabaseGuardTestAccess.guardedMigrate(flyway(null), DB.name());
         List<String> versions = jdbc.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank", String.class);
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28");
         assertThat(databaseCollation(jdbc)).isEqualTo("utf8mb4_unicode_ci");
         assertThat(flyway(null).info().pending()).isEmpty();
         // V6(T03-B): 기존 channel_config에 소유권 대체 키 추가, 도메인 테이블 생성. T02 데이터 보존은 ContentUpgradeIT

@@ -81,4 +81,13 @@ interface WorkerExchangeMapper {
             """)
     int apply(@Param("owner") StepOwner owner, @Param("jobId") long jobId, @Param("draftHash") String draftHash,
             @Param("resultHash") String resultHash);
+
+    /** The AI that ran the review slot of a local Worker exchange, lower case; null without a recorded run (V28). */
+    @Select("""
+            SELECT LOWER(COALESCE(engine, role)) FROM worker_run WHERE exchange_kind = 'STAGE' AND job_id = #{jobId}
+              AND exchange_attempt = #{attempt} AND lease_epoch = #{epoch} AND role = 'CODEX'
+            """)
+    String reviewer(@org.apache.ibatis.annotations.Param("jobId") long jobId,
+            @org.apache.ibatis.annotations.Param("attempt") int attempt,
+            @org.apache.ibatis.annotations.Param("epoch") long epoch);
 }

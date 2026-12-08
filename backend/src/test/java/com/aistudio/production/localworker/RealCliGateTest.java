@@ -69,14 +69,25 @@ class RealCliGateTest {
                 .contains("OpenAI_Api_Key");
         var updatedCli = new RealCliGate.Facts(true, true, ID, full.installation(), full.registration(), SECRET, true,
                 full.checks(), full.environment(), CLI, Map.of("CLAUDE", "e".repeat(64), "CODEX", "d".repeat(64)), NOW);
-        assertThat(unmet(updatedCli)).containsExactly("SUBSCRIPTION_CLAUDE", "CLI_PINNED");
+        assertThat(unmet(updatedCli)).containsExactly("SUBSCRIPTION_CLAUDE", "CLI_PINNED_CLAUDE", "CLI_PINNED_CODEX");
         var noConfirmation = new RealCliGate.Facts(false, true, ID, full.installation(), full.registration(), SECRET,
                 false, full.checks(), full.environment(), CLI, CLI, NOW);
         assertThat(unmet(noConfirmation)).containsExactly("USER_APPROVAL", "STARTUP_CONFIRMATION");
         var noRuntime = new RealCliGate.Facts(true, true, ID, full.installation(), full.registration(), SECRET,
                 true, full.checks(), full.environment(), CLI, Map.of("CLAUDE", CLI.get("CLAUDE"),
                         "CODEX", CLI.get("CODEX")), NOW);
-        assertThat(unmet(noRuntime)).containsExactly("CLI_PINNED");
+        assertThat(unmet(noRuntime)).containsExactly("CLI_PINNED_CODEX");
+        // V28: Claude stays ready when only the Codex runtime is missing; Codex does not.
+        assertThat(RealCliGate.evaluate(noRuntime).engineReady("CLAUDE")).isTrue();
+        assertThat(RealCliGate.evaluate(noRuntime).engineReady("CODEX")).isFalse();
+        assertThat(RealCliGate.evaluate(noRuntime).allowed()).isTrue();
+        assertThat(RealCliGate.evaluate(oldCheck).engineReady("CLAUDE")).isFalse();
+        assertThat(RealCliGate.evaluate(oldCheck).engineReady("CODEX")).isTrue();
+        // a common condition stops both AIs
+        assertThat(RealCliGate.evaluate(noConfirmation).engineReady("CLAUDE")).isFalse();
+        assertThat(RealCliGate.evaluate(noConfirmation).engineReady("CODEX")).isFalse();
+        assertThat(RealCliGate.evaluate(noConfirmation).allowed()).isFalse();
+        assertThat(RealCliGate.evaluate(key).allowed()).isFalse();
     }
 
     @Test
@@ -86,7 +97,8 @@ class RealCliGateTest {
                 true, true, true, true, NOW.plusSeconds(60), null), check("CODEX", NOW.plusSeconds(60)));
         var missing = new RealCliGate.Facts(true, true, ID, full.installation(), full.registration(), SECRET,
                 true, checks, full.environment(), CLI, Map.of("CODEX", CLI.get("CODEX")), NOW);
-        assertThat(unmet(missing)).containsExactly("SUBSCRIPTION_CLAUDE", "CLI_PINNED");
+        assertThat(unmet(missing)).containsExactly("SUBSCRIPTION_CLAUDE", "CLI_PINNED_CLAUDE", "CLI_PINNED_CODEX");
+        assertThat(RealCliGate.evaluate(missing).allowed()).isFalse();
         assertThat(RealCliFacts.configuredFileSha256("relative.exe")).isNull();
         assertThat(RealCliFacts.configuredFileSha256("bad\0path")).isNull();
     }
