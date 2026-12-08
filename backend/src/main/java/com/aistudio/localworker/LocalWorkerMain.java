@@ -388,6 +388,12 @@ public final class LocalWorkerMain {
         JsonNode request;
         try {
             request = CODEC.readTree(requestText);
+            var expert = com.aistudio.production.content.ExpertPrompts.fromEnvelope(request);
+            if (request.has("instructionsVersion")
+                    && (expert != null) != com.aistudio.production.content.ExpertPrompts.VERSION
+                            .equals(request.path("instructionsVersion").asString(""))) {
+                return false;
+            }
         } catch (RuntimeException unreadable) {
             return false;
         }

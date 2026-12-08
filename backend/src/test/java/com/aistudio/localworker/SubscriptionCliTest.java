@@ -7,14 +7,176 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import com.aistudio.channel.ChannelMediaOptions;
+import com.aistudio.production.content.ExpertPrompts;
+import com.aistudio.production.content.GuidancePacks;
+import com.aistudio.production.contract.PlanningJson;
+import com.aistudio.production.contract.ProductionDiscovery;
+import com.aistudio.production.contract.ProductionPlanning;
+import com.aistudio.production.contract.ProductionStage;
+import com.aistudio.production.contract.RealMediaProfile;
+import com.aistudio.production.contract.WorkerExchange;
+import com.aistudio.production.contract.WorkerDiscoveryRequest;
+import com.aistudio.production.localworker.VisionTasks;
+import com.aistudio.production.worker.WorkerEnvelopes;
+import com.aistudio.production.worker.WorkerInstructions;
 
 import tools.jackson.databind.json.JsonMapper;
 
 class SubscriptionCliTest {
     @TempDir Path root;
+
+    @Test
+    void expertPromptsUseTheActualCliSerializerAndKeepTheLegacyContract() throws Exception {
+        var json = JsonMapper.builder().build();
+        var cli = new SubscriptionCli(json, null, null, null, null);
+        var profile = RealMediaProfile.fromChannel(7, "en-US", "Puck", "fixture-price",
+                RealMediaProfile.ExecutionMode.USER_FILE_WORKER, List.of("fixture-tts"),
+                ChannelMediaOptions.from(Map.of("realMedia", Map.of("contentStrategy", "ifnova"))),
+                RealMediaProfile.SupplierMode.FAKE);
+        var frozen = WorkerInstructions.freezeAttempts(profile);
+        var expert = frozen.expertPrompts();
+        assertThat(expert).isEqualTo(ExpertPrompts.current());
+        String raw = Files.readString(Path.of("../docs/reports/V2-05C_IMPL11_PROMPTS_RAW.md"));
+        Path examples = Path.of("build/reports/expert-prompts");
+        Files.createDirectories(examples);
+        var sizes = new java.util.ArrayList<>(List.of("path\tpreviousBytes\texpertBytes\tdelta\tSHA256"));
+        String sha = "a".repeat(64);
+        String question = "What if shadows could lag behind you?";
+        var script = new ProductionPlanning.Script("en-US",
+                List.of(new ProductionPlanning.Segment("s1", question, List.of("claim-1"))),
+                List.of("s1"), 2500, "fixture-timing", "NOVA turns and observes the delayed shadow.");
+        String draft = PlanningJson.encode(script).json();
+        var research = new ProductionPlanning.Research(question, "Delayed response to occlusion", List.of(),
+                List.of(new ProductionPlanning.Claim("claim-1", ProductionPlanning.ClaimKind.SCENARIO,
+                        "In this hypothetical NOVA turns before the shadow responds.", List.of(), "Hypothetical")),
+                List.of(), List.of("No physical lag of this kind is assumed for ordinary shadows."), List.of("claim-1"));
+        var snapshot = new ProductionPlanning.Snapshot(1, 1, 1, sha, 7, sha, "en-US",
+                "ifnova", "Curious viewers", "Conversational", "NOVA science comedy", 30);
+        var version = new ProductionPlanning.InputVersion("fixture-prompt", "fixture-rules", "fixture-provider");
+        for (var stage : List.of(ProductionStage.DISCOVER, ProductionStage.RESEARCH,
+                ProductionStage.SCRIPT, ProductionStage.SCENES)) {
+            var input = PlanningJson.encode(switch (stage) {
+                case DISCOVER -> new WorkerDiscoveryRequest(
+                        new ProductionDiscovery.Input(1, 7, "en-US", 8, 1, 180, "ifnova", "Curious viewers", List.of(), 1),
+                        7, "Science comedy", "3000", 1, List.of(), List.of("scienceAccuracy", "firstSecondsHook",
+                                "characterAction", "visualComedy", "visualPotential", "noDuplicate"));
+                case RESEARCH -> new ProductionPlanning.ResearchInput(snapshot, version, 1, sha, question,
+                        research.angle(), List.of("NOVA turns", "The shadow follows later"),
+                        List.of(new ProductionDiscovery.EvidencePlan("REFERENCE", "How does occlusion form shadows?")),
+                        List.of());
+                case SCRIPT -> new ProductionPlanning.ScriptInput(snapshot, version,
+                        new ProductionPlanning.ResultRef(1, ProductionStage.RESEARCH, PlanningJson.encode(research).hash()),
+                        research, List.of());
+                case SCENES -> new ProductionPlanning.ScenesInput(snapshot, version,
+                        new ProductionPlanning.ResultRef(1, ProductionStage.SCRIPT, PlanningJson.encode(script).hash()), script);
+                default -> throw new IllegalStateException("Unexpected fixture stage");
+            });
+            var identity = new WorkerExchange.Identity(1, 1, 1, 1, stage, 1, 1, input.hash(),
+                    stage == ProductionStage.DISCOVER ? null : sha);
+            var request = new WorkerExchange.Request(identity, input.json());
+            var text = frozen.worker().get(stage);
+            String current = WorkerEnvelopes.request(request,
+                    new WorkerInstructions.Instruction(text.version(), text.sha256(), text.text()), null, expert, json);
+            assertThat(LocalWorkerMain.guidanceIntact(current)).isTrue();
+            String previous = WorkerEnvelopes.request(request, previousInstruction(raw, stage), json);
+            for (boolean author : List.of(true, false)) {
+                Map<String, String> now = author ? Map.of("request", current, "role", "CLAUDE")
+                        : Map.of("request", current, "role", "CODEX", "draft", draft);
+                var before = new java.util.LinkedHashMap<>(now);
+                before.put("request", previous);
+                byte[] actual = cli.prompt(author, false, false, now);
+                String result = new String(actual, StandardCharsets.UTF_8);
+                String stem = ExpertPrompts.stage(stage);
+                String role = ExpertPrompts.text(expert, stem + (author ? "-author" : "-review"));
+                assertThat(result).containsOnlyOnce(role).doesNotContain("40–60", "40~60", "40-60");
+                assertThat(result.contains("## The opening")).isEqualTo(author && stage == ProductionStage.SCRIPT);
+                assertThat(result.contains("script-verdict-1")).isEqualTo(!author && stage == ProductionStage.SCRIPT);
+                if (!author && stage == ProductionStage.SCRIPT) {
+                    assertThat(result).contains(LocalWorkerProtocol.sha256(draft.getBytes(StandardCharsets.UTF_8)));
+                }
+                report(examples, sizes, stem + (author ? "-claude" : "-codex"),
+                        cli.prompt(author, false, false, before), actual);
+            }
+            var changed = (tools.jackson.databind.node.ObjectNode) json.readTree(current);
+            changed.remove(ExpertPrompts.FIELD);
+            assertThat(LocalWorkerMain.guidanceIntact(changed.toString())).isFalse();
+            changed.putObject(ExpertPrompts.FIELD).put("version", expert.version()).put("sha256", sha);
+            assertThat(LocalWorkerMain.guidanceIntact(changed.toString())).isFalse();
+        }
+
+        var editFixture = json.readTree(indentedBlock(raw, "## EditPlan ", "## "));
+        var previousEdit = PlanningJson.encode(editFixture);
+        var expertEdit = GuidancePacks.editGuidance(expert.version());
+        ((tools.jackson.databind.node.ObjectNode) editFixture).put("guidanceVersion", expertEdit.version())
+                .put("guidance", expertEdit.text()).put("guidanceSha256", GuidancePacks.sha256(expertEdit.text()));
+        var currentEdit = PlanningJson.encode(editFixture);
+        assertThat(LocalWorkerMain.guidanceIntact(currentEdit.json())).isTrue();
+        for (boolean author : List.of(true, false)) {
+            var now = new java.util.LinkedHashMap<String, Object>(Map.of("kind", "EDIT", "request", currentEdit.json(),
+                    "revision", 1, "inputSha256", currentEdit.hash(), "role", author ? "CLAUDE" : "CODEX"));
+            if (!author) {
+                now.put("plan", "{\"schema\":\"edit-plan-1\",\"shots\":[]}");
+            }
+            var before = new java.util.LinkedHashMap<>(now);
+            before.put("request", previousEdit.json());
+            before.put("inputSha256", previousEdit.hash());
+            byte[] actual = cli.prompt(author, true, false, now);
+            assertThat(new String(actual, StandardCharsets.UTF_8))
+                    .containsOnlyOnce(ExpertPrompts.text(expert, author ? "edit-author" : "edit-review"))
+                    .contains("Editing principles from the pinned video-editing skills");
+            report(examples, sizes, author ? "edit-claude" : "edit-codex",
+                    cli.prompt(author, true, false, before), actual);
+        }
+
+        for (String kind : List.of("IMAGE", "VIDEO", "FINAL")) {
+            var checks = switch (kind) {
+                case "IMAGE" -> List.of("CHARACTER_IDENTITY", "SCENE_MATCH", "DEFORMATION", "TEXT_OR_LOGOS", "COMPOSITION");
+                case "VIDEO" -> List.of("START_IMAGE_MATCH", "CHARACTER_CONSISTENCY", "SAMPLED_ACTION", "SAMPLED_ARTIFACTS");
+                default -> List.of("SAMPLED_SCRIPT_MATCH", "SAMPLED_COMPOSITION", "SAMPLED_VISUAL_ARTIFACTS");
+            };
+            var attachments = List.of(new VisionTasks.Attachment("image-00.png", sha, null));
+            var old = new VisionTasks.Input(VisionTasks.SCHEMA, "approved-model", "IMAGE", kind, sha,
+                    checks, List.of(), Map.of("generationPrompt", "NOVA reaches for a moving object"), attachments);
+            var next = new VisionTasks.Input(old.schema(), old.model(), old.stage(), old.kind(), old.mediaSha256(),
+                    old.checks(), old.notEvaluated(), old.evidence(), old.attachments(), expert);
+            var oldJob = Map.of("request", old, "inputSha256", PlanningJson.encode(old).hash());
+            var newJob = Map.of("request", next, "inputSha256", PlanningJson.encode(next).hash());
+            byte[] actual = cli.prompt(false, false, true, newJob);
+            assertThat(new String(actual, StandardCharsets.UTF_8)).contains(SubscriptionCli.visionInstructions());
+            report(examples, sizes, kind.toLowerCase(java.util.Locale.ROOT) + "-vision",
+                    cli.prompt(false, false, true, oldJob), actual);
+        }
+        Files.write(examples.resolve("sizes.tsv"), sizes, StandardCharsets.UTF_8);
+    }
+
+    private static WorkerInstructions.Instruction previousInstruction(String raw, ProductionStage stage) {
+        String heading = raw.lines().filter(line -> line.startsWith("## " + stage + " · ")).findFirst().orElseThrow();
+        String[] parts = heading.split(" · ");
+        String text = indentedBlock(raw, heading, "## ") + "\n";
+        assertThat(LocalWorkerProtocol.sha256(text.getBytes(StandardCharsets.UTF_8))).isEqualTo(parts[2]);
+        return new WorkerInstructions.Instruction(parts[1], parts[2], text);
+    }
+
+    private static String indentedBlock(String raw, String heading, String nextHeading) {
+        int start = raw.indexOf('\n', raw.indexOf(heading)) + 1;
+        int end = raw.indexOf("\n" + nextHeading, start);
+        return raw.substring(start, end).lines().map(line -> line.startsWith("    ") ? line.substring(4) : line)
+                .collect(java.util.stream.Collectors.joining("\n")).strip();
+    }
+
+    private static void report(Path examples, List<String> sizes, String name, byte[] previous, byte[] actual)
+            throws Exception {
+        assertThat(actual.length).isLessThan(CliRunner.MAX_OUTPUT);
+        sizes.add(name + "\t" + previous.length + "\t" + actual.length + "\t" + (actual.length - previous.length)
+                + "\t" + LocalWorkerProtocol.sha256(actual));
+        Files.write(examples.resolve(name + ".txt"), actual);
+    }
 
     @Test
     void visionAttachesOnlyHashBoundImagesThroughThePinnedCodexChild() throws Exception {
@@ -43,6 +205,11 @@ class SubscriptionCliTest {
                 "inputSha256", sha, "imageDirectory", directory);
         assertThat(cli.run("CLAUDE", job, () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
         assertThat(cli.run("CODEX", job, () -> false).exit()).isEqualTo(CliRunner.Exit.OK);
+        var invalid = (tools.jackson.databind.node.ObjectNode) json.valueToTree(input);
+        invalid.putObject(ExpertPrompts.FIELD).put("version", ExpertPrompts.VERSION).put("sha256", sha);
+        var invalidJob = new java.util.LinkedHashMap<String, Object>(job);
+        invalidJob.put("request", invalid.toString());
+        assertThat(cli.run("CODEX", invalidJob, () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
         Files.writeString(image, "tampered");
         assertThat(cli.run("CODEX", job, () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
         assertThat(calls.get()).isEqualTo(1);

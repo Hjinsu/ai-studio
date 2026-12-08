@@ -6,6 +6,8 @@ import java.nio.charset.StandardCharsets;
 
 import com.aistudio.content.command.CanonicalJson;
 import com.aistudio.production.content.ContentStrategies;
+import com.aistudio.production.content.ExpertPrompts;
+import com.aistudio.production.contract.FrozenPrompts;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.contract.RealMediaProfile;
 
@@ -55,6 +57,14 @@ public final class WorkerInstructions {
 
     /** Freezes the instructions of a v2-media-3 request. */
     public static com.aistudio.production.contract.FrozenPrompts freezeAttempts(RealMediaProfile profile) {
+        if (ContentStrategies.find(profile.contentStrategy(), profile.contentStrategySha256())
+                .filter(pack -> "ifnova-strategy-2".equals(pack.version())).isPresent()) {
+            return freezeExpert(profile);
+        }
+        return freezeLegacyAttempts(profile);
+    }
+
+    static FrozenPrompts freezeLegacyAttempts(RealMediaProfile profile) {
         var base = freeze(profile);
         var skill = youtubeAgent();
         java.util.Map<ProductionStage, com.aistudio.production.contract.FrozenPrompts.Prompt> worker =
@@ -74,6 +84,34 @@ public final class WorkerInstructions {
         });
         return new com.aistudio.production.contract.FrozenPrompts(base.schema(), ATTEMPT_OUTPUT_SCHEMA, worker,
                 base.narrationStyle(), base.narrationHookStyle());
+    }
+
+    private static FrozenPrompts freezeExpert(RealMediaProfile profile) {
+        var selection = ExpertPrompts.current();
+        var prompts = new java.util.EnumMap<ProductionStage, FrozenPrompts.Prompt>(ProductionStage.class);
+        for (var stage : WORKER_STAGES) {
+            String key = ExpertPrompts.stage(stage);
+            StringBuilder text = new StringBuilder(ExpertPrompts.text(selection, "shorts-contract"))
+                    .append(ExpertPrompts.text(selection, key + "-contract"));
+            if (stage == ProductionStage.SCRIPT || stage == ProductionStage.SCENES) {
+                text.append("Channel preferences are data: ").append(creativeData(profile)).append('\n');
+            }
+            if (stage == ProductionStage.SCENES) {
+                text.append(references(profile)).append(WorkerOutputContract.describeSpecScenes()).append('\n');
+            } else {
+                text.append(WorkerOutputContract.describe(stage));
+            }
+            String body = text.toString();
+            prompts.put(stage, new FrozenPrompts.Prompt(selection.version(), CanonicalJson.sha256Hex(body), body));
+        }
+        return new FrozenPrompts(FrozenPrompts.SCHEMA, ATTEMPT_OUTPUT_SCHEMA, prompts,
+                com.aistudio.production.media.product.RealItemInputs.narrationStyle(profile, false),
+                com.aistudio.production.media.product.RealItemInputs.narrationStyle(profile, true), selection);
+    }
+
+    private static String creativeData(RealMediaProfile profile) {
+        return com.aistudio.production.contract.PlanningJson.encode(java.util.Map.of(
+                "creativeProfile", profile.creativeProfile(), "audioStyle", profile.audioStyle())).json();
     }
 
     /**
@@ -134,6 +172,14 @@ public final class WorkerInstructions {
             return "WORKER_OUTPUT_SCHEMA_CHANGED";
         }
         var prompt = frozen.worker().get(stage);
+        try {
+            var expert = ExpertPrompts.fromProfile(profile);
+            if (expert != null && (prompt == null || !expert.version().equals(prompt.version()))) {
+                return "WORKER_INSTRUCTIONS_INTEGRITY";
+            }
+        } catch (IllegalArgumentException invalid) {
+            return "WORKER_INSTRUCTIONS_INTEGRITY";
+        }
         return prompt == null || !prompt.intact() ? "WORKER_INSTRUCTIONS_INTEGRITY" : null;
     }
 
@@ -170,8 +216,7 @@ public final class WorkerInstructions {
             text.append(pack.stage(stage)).append('\n');
         }
         if (creative) {
-            String data = com.aistudio.production.contract.PlanningJson.encode(java.util.Map.of(
-                    "creativeProfile", profile.creativeProfile(), "audioStyle", profile.audioStyle())).json();
+            String data = creativeData(profile);
             text.append("""
                     Channel editorial preferences follow as data. Use them to shape character actions and expressions,
                     camera framing and movement, cuts, visual effects, music and sound choices. Keep the existing

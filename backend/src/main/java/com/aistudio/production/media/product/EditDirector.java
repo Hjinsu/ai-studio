@@ -43,13 +43,22 @@ final class EditDirector {
     private EditDirector() {}
 
     static EditGuidance guidance(EditTasks.Task task, JsonMapper json) {
+        return guidance(task, null, json);
+    }
+
+    static EditGuidance guidance(EditTasks.Task task,
+            com.aistudio.production.content.ExpertPrompts.Selection expert, JsonMapper json) {
         if (task != null && !PlanningJson.matches(task.inputJson(), task.inputSha256())) {
             throw MediaFailure.blocked("MEDIA_RENDER_INPUT_CHANGED", "The frozen edit input hash differs");
         }
         var frozen = task == null ? null : json.readTree(task.inputJson());
-        String version = frozen == null ? GuidancePacks.CURRENT_EDIT_VERSION
-                : frozen.path("guidanceVersion").asString("");
+        String initialVersion = expert == null ? GuidancePacks.CURRENT_EDIT_VERSION : expert.version();
+        String version = frozen == null ? initialVersion : frozen.path("guidanceVersion").asString("");
         try {
+            if (expert != null ? !expert.version().equals(version)
+                    : com.aistudio.production.content.ExpertPrompts.VERSION.equals(version)) {
+                throw new GuidancePacks.Invalid("Edit guidance differs from the request profile");
+            }
             var guidance = GuidancePacks.editGuidance(version);
             if (frozen != null && !guidance.matches(frozen.path("guidance").asString(""),
                     frozen.path("guidanceSha256").asString(""))) {

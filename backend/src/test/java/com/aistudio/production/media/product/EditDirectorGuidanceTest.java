@@ -25,6 +25,21 @@ class EditDirectorGuidanceTest {
     }
 
     @Test
+    void editSelectionIsBoundToTheRequestAndPreservesEditingPrinciples() {
+        var expert = com.aistudio.production.content.ExpertPrompts.current();
+        var guidance = EditDirector.guidance(null, expert, json);
+        assertThat(guidance.version()).isEqualTo(expert.version());
+        assertThat(guidance.text()).contains("Editing principles from the pinned video-editing skills",
+                "REFINED or CONFIRMED", "Preserve narration");
+        var frozen = input(guidance.version(), guidance.text());
+        assertThat(EditDirector.guidance(task(frozen.json(), frozen.hash()), expert, json)).isEqualTo(guidance);
+        assertBlocked(task(frozen.json(), frozen.hash()), "MEDIA_EDIT_GUIDANCE");
+        var old = input(legacy.version(), legacy.text());
+        assertThatThrownBy(() -> EditDirector.guidance(task(old.json(), old.hash()), expert, json))
+                .isInstanceOf(MediaFailure.class);
+    }
+
+    @Test
     void blocksChangedInputsAndDoesNotSubstituteGuidance() {
         var frozen = input(legacy.version(), legacy.text());
         var changed = input(legacy.version(), legacy.text() + "changed");

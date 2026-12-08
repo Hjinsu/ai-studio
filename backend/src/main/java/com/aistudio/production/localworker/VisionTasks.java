@@ -13,6 +13,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import com.aistudio.localworker.LocalWorkerProtocol;
+import com.aistudio.production.content.ExpertPrompts;
 import com.aistudio.production.contract.MediaStageWork.Context;
 import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.shared.db.BudgetControlLock;
@@ -33,7 +34,14 @@ public class VisionTasks {
     public record Attachment(String file, String sha256, Integer atMs) {}
     public record Image(byte[] bytes, Integer atMs) {}
     public record Input(String schema, String model, String stage, String kind, String mediaSha256,
-            List<String> checks, List<String> notEvaluated, Map<String, Object> evidence, List<Attachment> attachments) {}
+            List<String> checks, List<String> notEvaluated, Map<String, Object> evidence, List<Attachment> attachments,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            ExpertPrompts.Selection expertPrompts) {
+        public Input(String schema, String model, String stage, String kind, String mediaSha256,
+                List<String> checks, List<String> notEvaluated, Map<String, Object> evidence, List<Attachment> attachments) {
+            this(schema, model, stage, kind, mediaSha256, checks, notEvaluated, evidence, attachments, null);
+        }
+    }
     public record Result(String schema, String inputSha256, String verdict, Map<String, String> checks, String reason) {}
     public record Review(Input input, Result result) {}
     record Task(long id, long requestId, String sha256, String input, String result) {}
@@ -91,7 +99,8 @@ public class VisionTasks {
         var scoped = new LinkedHashMap<>(evidence);
         scoped.put("executionPolicySha256", policy);
         var request = new Input(SCHEMA, model, context.stage().name(), kind, mediaSha256,
-                checks, pending, scoped, List.copyOf(attachments));
+                checks, pending, scoped, List.copyOf(attachments),
+                ExpertPrompts.fromProfile(context.profileJson(), context.profileHash(), json));
         var input = PlanningJson.encode(request);
         if (input.json().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_BODY) {
             throw new IllegalArgumentException("Vision request is too large");
