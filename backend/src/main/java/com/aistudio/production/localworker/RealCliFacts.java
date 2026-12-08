@@ -46,8 +46,8 @@ final class RealCliFacts {
             if (!sha.isBlank()) {
                 pinned.put(provider, sha);
             }
-            if (!path.isBlank()) {
-                String actualSha = configuredFileSha256(path);
+            if (!path.isBlank() && !com.aistudio.localworker.CliExecutables.scriptLauncher(path)) {
+                String actualSha = configuredFileSha256(path); // a .cmd/.bat/.ps1 pin never matches
                 if (actualSha != null) {
                     actual.put(provider, actualSha);
                 }

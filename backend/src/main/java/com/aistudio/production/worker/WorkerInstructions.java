@@ -57,9 +57,18 @@ public final class WorkerInstructions {
 
     /** Freezes the instructions of a v2-media-3 request. */
     public static com.aistudio.production.contract.FrozenPrompts freezeAttempts(RealMediaProfile profile) {
+        return freezeAttempts(profile, false);
+    }
+
+    /**
+     * @param researchEvidence the server collects RESEARCH evidence for the request: an expert request freezes
+     *        {@code ifnova-expert-prompts-4} instead of the default version
+     */
+    public static com.aistudio.production.contract.FrozenPrompts freezeAttempts(RealMediaProfile profile,
+            boolean researchEvidence) {
         if (ContentStrategies.find(profile.contentStrategy(), profile.contentStrategySha256())
                 .filter(pack -> "ifnova-strategy-2".equals(pack.version())).isPresent()) {
-            return freezeExpert(profile);
+            return freezeExpert(profile, ExpertPrompts.current(researchEvidence));
         }
         return freezeLegacyAttempts(profile);
     }
@@ -86,8 +95,7 @@ public final class WorkerInstructions {
                 base.narrationStyle(), base.narrationHookStyle());
     }
 
-    private static FrozenPrompts freezeExpert(RealMediaProfile profile) {
-        var selection = ExpertPrompts.current();
+    private static FrozenPrompts freezeExpert(RealMediaProfile profile, ExpertPrompts.Selection selection) {
         var prompts = new java.util.EnumMap<ProductionStage, FrozenPrompts.Prompt>(ProductionStage.class);
         for (var stage : WORKER_STAGES) {
             String key = ExpertPrompts.stage(stage);

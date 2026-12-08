@@ -29,6 +29,8 @@ import com.aistudio.production.edit.EditPlan;
 import com.aistudio.production.edit.EditPlanValidator;
 import com.aistudio.production.edit.EditReview;
 import com.aistudio.production.edit.EditTasks;
+import com.aistudio.production.research.EvidenceCollector;
+import com.aistudio.production.research.ResearchEvidence;
 import com.aistudio.production.worker.UserWorkerFlow;
 import com.aistudio.production.worker.UserWorkerFlow.Outcome;
 import com.aistudio.production.worker.UserWorkerFlow.Prepared;
@@ -82,6 +84,8 @@ public class LocalWorkerHub {
     private final WorkerPorts.Files files;
     private final UserWorkerFlow flow;
     private final UserWorkerFlow.Selection selection;
+    private ResearchEvidence evidence;
+    private EvidenceCollector collector;
     private final com.aistudio.production.execution.ProductionExecutor executor;
     private final String mode;
     private final RealWorkerApprovals approvals;
@@ -121,6 +125,13 @@ public class LocalWorkerHub {
         this.clock = clock;
         this.transactions = transactions;
         this.control = control;
+    }
+
+    /** V2-05C: SELECT of a version 4 request waits for its evidence pack; null collector means collection is off. */
+    LocalWorkerHub withEvidence(ResearchEvidence evidence, EvidenceCollector collector) {
+        this.evidence = evidence;
+        this.collector = collector;
+        return this;
     }
 
     LocalWorkerHub withVision(VisionTasks tasks) {
@@ -340,9 +351,38 @@ public class LocalWorkerHub {
         boolean keep = false;
         try {
             if (session.stage() == ProductionStage.SELECT) {
-                boolean selected = real() ? executor.selectWorker(session.owner(),
-                        () -> approvals.permitted(requestId, "SELECT", null, null, null, null))
-                        : selection.select(session.owner());
+                var status = evidence == null ? null : evidence.status(requestId);
+                boolean selected;
+                if (status == null || status.state() == ResearchEvidence.State.NOT_REQUIRED) {
+                    selected = real() ? executor.selectWorker(session.owner(),
+                            () -> approvals.permitted(requestId, "SELECT", null, null, null, null))
+                            : selection.select(session.owner());
+                } else {
+                    switch (status.state()) {
+                        case PENDING -> {
+                            if (collector == null) {
+                                mapper.pause(requestId, "EVIDENCE_COLLECTION_OFF");
+                            } else {
+                                collector.submit(requestId); // off this thread; SELECT is retried afterwards
+                            }
+                            return null;
+                        }
+                        case UNAVAILABLE -> {
+                            mapper.pause(requestId, "EVIDENCE_UNAVAILABLE");
+                            return null;
+                        }
+                        default -> { }
+                    }
+                    var result = real() ? executor.selectWorker(session.owner(),
+                            () -> approvals.permitted(requestId, "SELECT", null, null, null, null),
+                            status.ready()::contains)
+                            : executor.selectWorker(session.owner(), status.ready()::contains);
+                    if (result == com.aistudio.production.execution.ProductionExecutor.WorkerSelect.EVIDENCE_MISSING) {
+                        mapper.pause(requestId, "EVIDENCE_UNAVAILABLE");
+                        return null;
+                    }
+                    selected = result == com.aistudio.production.execution.ProductionExecutor.WorkerSelect.SELECTED;
+                }
                 if (!selected) {
                     return null;
                 }

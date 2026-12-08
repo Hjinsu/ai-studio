@@ -91,3 +91,9 @@ GRANT UPDATE (state, reason, note, reset_at, updated_by, version, updated_at)
     ON @DB@.ai_engine_status TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT ON @DB@.ai_engine_setting TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (default_mode, updated_by, version, updated_at) ON @DB@.ai_engine_setting TO '@APP_USER@'@'@APP_HOST@';
+-- V29 (V2-05C): research documents are insert-only; packs and items are written once; counters only grow
+GRANT SELECT, INSERT ON @DB@.research_document TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.request_evidence_pack TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.request_evidence_item TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT, UPDATE ON @DB@.request_evidence_budget TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT, UPDATE ON @DB@.research_provider_usage TO '@APP_USER@'@'@APP_HOST@';

@@ -130,3 +130,46 @@ AI 웹 도구를 근거 원문으로 쓰지 않는다. Claude `WebFetch`는 별�
 4. 새 증거 문서의 SHA를 `claude-vision-evidence-sha256`에 등록한다.
 
 시험은 구독 CLI 실행이며 유료 API 호출은 없다.
+
+## 8. 구현 결과 (2026-12-08)
+
+사용자 구현 승인 범위만 구현했다. Claude WebSearch·Codex web_search, 유료 검색 API, NASA 등 HTML 페이지 수집은 구현하지 않았다. 상태: **IMPLEMENTED**, Codex 독립 리뷰 미수행.
+
+### 8.1 흐름
+
+1. 수집 기능이 켜진 상태(`ai-studio.production.research.collection.enabled=true`)에서 만든 요청만 지시문 4로 동결된다. 꺼진 상태의 요청과 기존 요청은 지시문 3 이하와 기존 입력을 그대로 쓴다.
+2. 로컬 Worker 허브가 SELECT 단계에서 근거 상태를 본다.
+   - `PENDING`: 수집기를 백그라운드 스레드에 맡기고 이번 클레임은 넘긴다. 수집기가 꺼져 있으면 `EVIDENCE_COLLECTION_OFF`로 보류한다.
+   - `UNAVAILABLE`: `EVIDENCE_UNAVAILABLE`로 보류한다.
+   - `READY`: READY 근거가 있는 후보만 SELECT할 수 있다. 실행기도 같은 규칙을 적용하므로 수동 CLI 경로로 우회할 수 없다.
+3. 수집기는 후보의 `evidencePlan[].searchQuestion`(최대 4개)에서 라틴 문자 검색어를 뽑는다(불용어 제외, 최대 6개). 한글만 있는 질문은 검색어가 없어 실패로 끝난다.
+4. 질문마다 먼저 30일 이내 보유 문서를 FULLTEXT로 찾는다. 관련 있는 동료 평가 문서가 있으면 내려받지 않는다. 없으면 OpenAlex → Crossref → arXiv → Wikipedia(첫 질문만) 순으로 조회한다.
+5. 관련성: 검색어 2개 이상(검색어가 1개면 그 1개)이 제목이나 본문에 있어야 한다.
+6. 결과는 후보마다 한 행(`READY`+묶음 해시 또는 `FAILED`+사유)으로 기록한다. READY에는 동료 평가 문서가 1건 이상 있어야 한다.
+7. RESEARCH 입력은 DB의 문서 본문과 발췌 범위로 다시 만들어지고, 저장된 묶음 해시와 다르면 거부된다. 채택 시 입력 바이트 비교는 기존 구조 그대로다.
+
+### 8.2 보안
+
+- `SafeHttp`가 유일한 네트워크 경로다. HTTPS GET, 정확한 호스트 허용 목록, 기본 포트만 허용하고 사용자 정보가 든 URL은 거부한다.
+- 이름이 가리키는 모든 주소가 공인 주소여야 한다. 사설·루프백·링크로컬·CGNAT·문서용, IPv4 매핑·6to4·Teredo·NAT64 우회를 거부한다. 검사한 주소로 직접 접속하므로 DNS 재바인딩이 통하지 않고, TLS는 호스트 이름으로 인증서를 검사한다.
+- redirect는 매번 다시 검사하고 3회까지 허용한다. 쿠키·인증 헤더는 보내지 않는다.
+- 응답 512KB, gzip 해제 2MB, 헤더 32KB 상한을 둔다. 읽는 동안에도 호출 마감 시각을 검사한다.
+- arXiv XML은 DOCTYPE과 외부 엔터티를 막는다. 외부 문서 안의 지시문은 데이터로만 다루며, 검수는 묶음 밖 출처나 지시를 따른 VERIFIED를 그대로 차단한다.
+- Worker와 CLI 권한은 바뀌지 않았다.
+
+### 8.3 설정 (기본 모두 OFF)
+
+| 키 | 기본 | 설명 |
+|---|---|---|
+| `ai-studio.production.research.collection.enabled` | false | 켜면 이후 생성 요청부터 지시문 4·자동 수집 |
+| `ai-studio.production.research.sources` | `OPENALEX,CROSSREF,ARXIV` | WIKIPEDIA는 `contact-url`이 있어야 켤 수 있다 |
+| `ai-studio.production.research.user-agent` | `AI-Studio-ResearchCollector/1.0` | 인쇄 가능한 ASCII |
+| `ai-studio.production.research.contact-url` | 없음 | https 프로젝트 페이지. `@` 포함 시 기동 거부 |
+| `ai-studio.production.research.openalex.api-key` | 없음 | 선택. 무료 키는 사용자가 OpenAlex에서 직접 발급(이메일 인증) |
+
+### 8.4 남은 일과 한계
+
+- Codex 독립 리뷰: V29·권한, `ResearchInput` 신규 버전, 네트워크 경계, 실행기 SELECT 필터, 지시문 4, CLI 고정 보호.
+- 실제 자료원 응답 형식은 공식 문서 기준으로 구현했다. 실제 연결은 집 PC에서 자료원별 최소 무료 조회로 확인한다.
+- `PEER_REVIEWED`는 메타데이터(학술지 게재) 기준이며 개별 논문의 심사 여부를 따로 확인하지는 않는다.
+- 근거가 없어 보류된 요청은 자동으로 다시 조회하지 않는다. 사용자가 취소하고 새 요청을 만든다.

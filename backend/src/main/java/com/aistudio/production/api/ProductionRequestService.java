@@ -70,6 +70,9 @@ class ProductionRequestService {
     private final com.aistudio.production.execution.ProductionHolds holds;
     private final com.aistudio.production.media.product.CharacterReferences references;
     private final org.springframework.beans.factory.ObjectProvider<com.aistudio.production.localworker.LocalWorkerGrants> localWorker;
+    /** New requests freeze ifnova-expert-prompts-4 and collect research evidence when this is on (V2-05C). */
+    private final boolean researchEvidence;
+    private final com.aistudio.production.research.ResearchEvidence evidence;
 
     ProductionRequestService(ProductionRequestMapper mapper, ChannelService channels,
             BudgetControlLock control, LockRetryingTransactions transactions, ProductionDiscoveryMapper discovery,
@@ -81,7 +84,11 @@ class ProductionRequestService {
             @Value("${ai-studio.production.media.attempt-fake-suppliers:false}") boolean attemptFakeSuppliers,
             com.aistudio.production.execution.ProductionHolds holds,
             com.aistudio.production.media.product.CharacterReferences references,
-            org.springframework.beans.factory.ObjectProvider<com.aistudio.production.localworker.LocalWorkerGrants> localWorker) {
+            org.springframework.beans.factory.ObjectProvider<com.aistudio.production.localworker.LocalWorkerGrants> localWorker,
+            @Value("${ai-studio.production.research.collection.enabled:false}") boolean researchEvidence,
+            com.aistudio.production.research.ResearchEvidence evidence) {
+        this.researchEvidence = researchEvidence;
+        this.evidence = evidence;
         this.localWorker = localWorker;
         this.holds = holds;
         this.references = references;
@@ -236,7 +243,7 @@ class ProductionRequestService {
                             base = base.withReferences(references.load()); // the instructions list them
                         }
                         profile = base.withPrompts(attempts
-                                ? com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base)
+                                ? com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base, researchEvidence)
                                 : com.aistudio.production.worker.WorkerInstructions.freeze(base));
                     } else {
                         profile = media.snapshot(configId, channel.language());
@@ -302,6 +309,12 @@ class ProductionRequestService {
     }
 
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    /** V2-05C: the evidence packs collected for the request, newest decision last; never the document text. */
+    public List<com.aistudio.production.research.ResearchEvidence.PackView> evidence(long actorId, long id) {
+        requireOwner(mapper.byId(id), actorId);
+        return evidence.view(id);
+    }
+
     public ProductionRequestController.Discovery discovery(long actorId, long id) {
         var request = requireOwner(mapper.byId(id), actorId);
         var batch = requireBatch(id);
@@ -394,6 +407,14 @@ class ProductionRequestService {
                 usage.recognizedKrw().toPlainString(), steps, workerStatus(request, steps));
     }
 
+    private WorkerReason evidenceReason(long requestId) {
+        return switch (evidence.status(requestId).state()) {
+            case PENDING -> WorkerReason.EVIDENCE_COLLECTING;
+            case UNAVAILABLE -> WorkerReason.EVIDENCE_UNAVAILABLE;
+            default -> null;
+        };
+    }
+
     private WorkerStatus workerStatus(ProductionRequestMapper.Request request, List<ProductionRequestMapper.Step> steps) {
         if (!RealMediaProfile.workerPipeline(request.pipelineVersion()) || request.cancelRequestedAt() != null
                 || (request.status() != ProductionStatus.RUNNING && request.status() != ProductionStatus.QUEUED)) {
@@ -415,6 +436,8 @@ class ProductionRequestService {
             reason = WorkerReason.INSTRUCTIONS_UNAVAILABLE;
         } else if (first.attempts() >= ExecutionProperties.MAX_ATTEMPTS) {
             reason = WorkerReason.ATTEMPTS_EXHAUSTED;
+        } else if (first.stage() == ProductionStage.SELECT && evidenceReason(request.id()) != null) {
+            reason = evidenceReason(request.id());
         } else if (first.stage() == ProductionStage.SELECT
                 && discoveryView(request, requireBatch(request.id())).awaitingSelection()) {
             reason = WorkerReason.WAITING_FOR_SELECTION;

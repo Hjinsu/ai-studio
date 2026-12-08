@@ -22,7 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
 final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
     record Pin(Path file, String sha256) {
         boolean matches() throws IOException {
-            if (!file.isAbsolute() || !file.normalize().equals(file.toRealPath())
+            if (CliExecutables.scriptLauncher(file) || !file.isAbsolute() || !file.normalize().equals(file.toRealPath())
                     || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
                     || sha256 == null || !sha256.matches("[0-9a-f]{64}")) {
                 return false;

@@ -57,7 +57,7 @@ class ProductionRequestController {
             String recognizedKrw, List<ProductionRequestMapper.Step> steps, WorkerStatus worker) {}
 
     enum WorkerReason { WAITING_FOR_USER, WAITING_FOR_SELECTION, LEASE_ACTIVE, RETRY_WAIT, ATTEMPTS_EXHAUSTED,
-        INSTRUCTIONS_UNAVAILABLE, WAITING_FOR_REVIEW }
+        INSTRUCTIONS_UNAVAILABLE, WAITING_FOR_REVIEW, EVIDENCE_COLLECTING, EVIDENCE_UNAVAILABLE }
 
     record WorkerStatus(ProductionStage stage, WorkerReason reason) {}
 
@@ -167,6 +167,12 @@ class ProductionRequestController {
     @GetMapping("/{id}/planning")
     Planning planning(@PathVariable @Pattern(regexp = ApiId.PATTERN) String id) {
         return service.planning(CurrentActor.principal().id(), ApiId.parse("id", id));
+    }
+
+    @GetMapping("/{id}/evidence")
+    java.util.List<com.aistudio.production.research.ResearchEvidence.PackView> evidence(
+            @PathVariable @Pattern(regexp = ApiId.PATTERN) String id) {
+        return service.evidence(CurrentActor.principal().id(), ApiId.parse("id", id));
     }
 
     @GetMapping("/{id}/discovery")

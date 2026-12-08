@@ -1008,6 +1008,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/production-requests/{id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Evidence packs the server collected for RESEARCH (V2-05C), read only, without document text */
+        get: operations["listProductionEvidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/production-requests/{id}/media": {
         parameters: {
             query?: never;
@@ -1218,6 +1237,33 @@ export interface components {
          * @enum {string}
          */
         AiEngineMode: "AUTO" | "HYBRID" | "CLAUDE_ONLY" | "CODEX_ONLY";
+        ProductionEvidencePack: {
+            candidateId: number;
+            title: string | null;
+            /** @enum {string} */
+            status: "READY" | "FAILED";
+            reason: string | null;
+            packSha256: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            documents: {
+                documentHash: string;
+                /** @enum {string} */
+                source: "OPENALEX" | "CROSSREF" | "ARXIV" | "WIKIPEDIA" | "OPERATOR";
+                /** @enum {string} */
+                tier: "PEER_REVIEWED" | "PREPRINT" | "REFERENCE" | "OTHER";
+                /** @enum {string} */
+                kind: "ABSTRACT" | "ARTICLE_TEXT";
+                title: string;
+                publisher: string;
+                url: string;
+                publishedOn: string | null;
+                license: string;
+                /** Format: date-time */
+                retrievedAt: string;
+                excerpts: number;
+            }[];
+        };
         ProductionMedia: {
             /** @enum {string} */
             mode: "FAKE" | "V2_MEDIA_2";
@@ -1608,7 +1654,7 @@ export interface components {
                 /** @enum {string} */
                 stage: "DISCOVER" | "SELECT" | "RESEARCH" | "SCRIPT" | "SCENES";
                 /** @enum {string} */
-                reason: "WAITING_FOR_USER" | "WAITING_FOR_SELECTION" | "LEASE_ACTIVE" | "RETRY_WAIT" | "ATTEMPTS_EXHAUSTED" | "INSTRUCTIONS_UNAVAILABLE" | "WAITING_FOR_REVIEW";
+                reason: "WAITING_FOR_USER" | "WAITING_FOR_SELECTION" | "LEASE_ACTIVE" | "RETRY_WAIT" | "ATTEMPTS_EXHAUSTED" | "INSTRUCTIONS_UNAVAILABLE" | "WAITING_FOR_REVIEW" | "EVIDENCE_COLLECTING" | "EVIDENCE_UNAVAILABLE";
             } | null;
             steps: {
                 /** @enum {string} */
@@ -4237,6 +4283,31 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["ProductionDiscoveryDetail"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listProductionEvidence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One entry per candidate tried, in the order they were decided */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionEvidencePack"][];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];

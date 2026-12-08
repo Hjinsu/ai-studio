@@ -34,6 +34,8 @@ const REASON: Record<string, string> = {
   WORKER_FILE_MISMATCH: '교환 폴더의 요청 파일이 서버 값과 다릅니다. 폴더 변경 여부를 확인하세요.',
   INSTRUCTIONS_UNAVAILABLE: '동결된 지시문을 전달할 수 없어 대기합니다.',
   WORKER_SELECT_INCOMPLETE: '소재 선택을 끝내지 못했습니다.',
+  EVIDENCE_UNAVAILABLE: '근거 자료를 확보하지 못해 보류했습니다. 소재를 바꾸지 않으며 자동으로 다시 조회하지 않습니다.',
+  EVIDENCE_COLLECTION_OFF: '자동 자료 수집이 꺼져 있어 근거가 필요한 이 요청을 진행할 수 없습니다.',
 }
 
 const BLOCKED: Record<string, string> = {

@@ -9,6 +9,8 @@ export type ProductionRequestSummary = Schemas['ProductionRequestSummary']
 export type ProductionStatus = Schemas['ProductionStatus']
 export type ProductionStep = ProductionRequestDetail['steps'][number]
 export type ProductionDiscovery = Schemas['ProductionDiscoveryDetail']
+export type ProductionEvidencePack = Schemas['ProductionEvidencePack']
+export type EvidenceDocument = ProductionEvidencePack['documents'][number]
 export type EvaluatedCandidate = Schemas['EvaluatedDiscoveryCandidate']
 export type DiscoveryScores = Schemas['DiscoveryScores']
 export type BlockCode = EvaluatedCandidate['blockCodes'][number]
@@ -68,6 +70,8 @@ export const cancelProductionRequest = (id: string) => request<ProductionRequest
 export const getProductionDiscovery = (id: string) => request<ProductionDiscovery>('GET', `${PATH}/${id}/discovery`)
 /** 적용된 조사·대본·장면 본문과 검수 지적(V2-03). 과거 요청과 미실행 단계는 결과가 비어 있다. */
 export const getProductionPlanning = (id: string) => request<ProductionPlanning>('GET', `${PATH}/${id}/planning`)
+/** 서버가 RESEARCH를 위해 수집해 고정한 근거 묶음(V2-05C). 문서 본문은 내려오지 않는다. */
+export const getProductionEvidence = (id: string) => request<ProductionEvidencePack[]>('GET', `${PATH}/${id}/evidence`)
 export const listProductionRequests = (page: number, size = 20) =>
   request<ProductionRequestPage>('GET', PATH, { query: { page, size } })
 
@@ -85,6 +89,7 @@ export const productionListKey = (page: number) => ['production-requests', page]
 export const productionKey = (id: string) => ['production-request', id] as const
 export const discoveryKey = (id: string) => ['production-request', id, 'discovery'] as const
 export const planningKey = (id: string) => ['production-request', id, 'planning'] as const
+export const evidenceKey = (id: string) => ['production-request', id, 'evidence'] as const
 
 export function isTerminal(status: ProductionStatus): boolean {
   return status === 'SUCCEEDED' || status === 'FAILED' || status === 'CANCELLED'
