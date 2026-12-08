@@ -36,6 +36,7 @@ AI 선택은 자리가 시작되는 순간(`begin`)에 한 번 한다. 선택한
 | 영역 | 내용 |
 |---|---|
 | [V28](../../backend/src/main/resources/db/migration/V28__ai_engine_switch.sql) | 아래 "V28 마이그레이션" 참조. 기존 행의 값은 바꾸지 않는다 |
+| [운영 앱 권한](../../infra/mariadb/prod-app-grants.sql) | V28 열·테이블의 최소 권한(SELECT, 필요한 열 UPDATE). DELETE·DDL 없음. 회사 PC 설치 시 V28 적용 뒤 이 권한을 함께 반영해야 한다 |
 | [`AiEngines`](../../backend/src/main/java/com/aistudio/production/localworker/AiEngines.java) | 모드별 선호 순서, 능력, 선택(순수 함수). 상태 조회. 운영자 선언·복구, 기본 모드, 요청별 모드(낙관적 버전 + 감사). 문서화된 사용 한도 기록 |
 | [`AiEngineController`](../../backend/src/main/java/com/aistudio/production/localworker/AiEngineController.java) | `GET /api/v1/operating-worker/ai-engines`, `POST …/default-mode`, `POST …/{engine}/unavailable`, `POST …/{engine}/available`, `POST …/requests/{id}/mode`. 변경은 관리자만 할 수 있다 |
 | [`LocalWorkerHub`](../../backend/src/main/java/com/aistudio/production/localworker/LocalWorkerHub.java) | `start`: 자리 시작 시 AI를 선택·기록하고 Worker에 알린다. `offer`·`open`: 모든 자리에 실행 가능한 AI가 있어야 교환을 연다. `USAGE_LIMIT` 종료는 실패로 세지 않는다. AI를 사용 불가로 두고, 교환을 끝내고, 다음 교환에서 다른 AI를 쓴다. 편집 거절 사유에 실제 검수 AI를 표시한다 |

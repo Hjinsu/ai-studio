@@ -299,7 +299,8 @@ class AiEngineSwitchIT {
         long id = realRequest(actor);
         mvc.perform(post(BASE + "/requests/" + id + "/single-trial").with(ApiTestSupport.as(admin))
                 .contentType("application/json").content(json.writeValueAsString(Map.of("task", "DISCOVER",
-                        "featureVersion", featureVersion, "expiresAt", expiry.toString()))))
+                        "featureVersion", featureVersion, "expiresAt", Instant.now().plusSeconds(900)
+                                .truncatedTo(ChronoUnit.SECONDS).toString()))))
                 .andExpect(status().isNoContent());
         assertThat(jdbc.queryForObject("SELECT engine_mode FROM request_automation_grant WHERE production_request_id = ?",
                 String.class, id)).isEqualTo("AUTO");
