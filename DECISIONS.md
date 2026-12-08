@@ -1,5 +1,17 @@
 # 결정 기록
 
+## V2-05C RESEARCH 자동 과학 자료 조사 · 제안 (2026-12-08, Claude Code, 사용자 승인·Codex 검수 필요)
+
+- 사용자 승인(2026-12-08): What If 방향과 DISCOVER A안, RESEARCH 문서 재로딩·Worker 자료 전달 방향. 단, 사람이 소재마다 자료를 찾거나 등록하지 않는 자동 조사를 목표로 한다. 유료 검색 API는 승인하지 않는다.
+- 제안: [설계](docs/v2/V2-05C_RESEARCH_EVIDENCE_DESIGN.md).
+  - 서버가 무료 구조화 API(OpenAlex, Crossref, arXiv, Wikipedia)에서 `evidencePlan` 질문으로 자료를 검색한다.
+  - 원문은 서버가 허용 도메인에서 직접 가져와 해시와 함께 DB(V29)에 저장한다.
+  - 요청별 근거 묶음으로 고정한 뒤 RESEARCH Worker 입력(신규 버전)에 싣는다.
+  - AI 웹 도구는 원문 근거로 쓰지 않는다. 출처 후보 제안은 선택 기능이며 기본 OFF다.
+  - 기존 검수 규칙, 예산, 12개 역할·9개 Skill, What If 방향은 유지한다.
+- 함께 제안: Claude CLI 고정 대상을 `claude.cmd`에서 `claude.exe`로 바꾸고, 배치·스크립트 파일 고정을 거부한다. 집 PC Vision은 신규 시험으로 준비한다.
+- Codex 검수 범위: V29와 권한, `ResearchInput` 신규 버전, 채택 비교, 네트워크 경계(SSRF·redirect·상한), 실행기 발행 전 준비와 재시작 복구, 지시문 4, CLI 고정 보호.
+
 ## V2-05C RESEARCH 검증 원문 전달 · 제안 (2026-12-08, Claude Code, 사용자 결정 필요)
 
 **문제.** 운영 Worker의 RESEARCH는 현재 구조로는 통과할 수 없다.
