@@ -48,10 +48,23 @@ public final class CliRunner {
 
     /** On Windows the child runs inside a Job Object (design 4-6); elsewhere as a plain process tree. */
     public Result run(List<String> command, byte[] input, BooleanSupplier cancelled) throws InterruptedException {
+        return run(command, input, Map.of(), cancelled);
+    }
+
+    /**
+     * @param files bytes the caller already verified, written into the child's own new, empty working folder before it
+     *        starts (Claude Vision attachments); the names are plain image file names, never paths
+     */
+    public Result run(List<String> command, byte[] input, Map<String, byte[]> files, BooleanSupplier cancelled)
+            throws InterruptedException {
+        if (!files.keySet().stream().allMatch(name -> name.matches("image-[0-9]{2}\\.(png|jpg)"))) {
+            return new Result(Exit.START_FAILED, null, -1);
+        }
         if (WINDOWS) {
             java.nio.file.Path work = null;
             try {
                 work = java.nio.file.Files.createTempDirectory("ai-studio-cli-");
+                place(work, files);
                 return new JobObjectCli().run(command, allowedEnvironment(), input, work,
                         java.time.Duration.ofMillis(timeoutMillis), cancelled);
             } catch (IOException | RuntimeException e) {
@@ -60,7 +73,13 @@ public final class CliRunner {
                 delete(work);
             }
         }
-        return plain(command, input, cancelled);
+        return plain(command, input, files, cancelled);
+    }
+
+    private static void place(java.nio.file.Path work, Map<String, byte[]> files) throws IOException {
+        for (var file : files.entrySet()) {
+            java.nio.file.Files.write(work.resolve(file.getKey()), file.getValue(), java.nio.file.StandardOpenOption.CREATE_NEW);
+        }
     }
 
     private static void delete(java.nio.file.Path work) {
@@ -78,18 +97,24 @@ public final class CliRunner {
     }
 
     Result plain(List<String> command, byte[] input, BooleanSupplier cancelled) throws InterruptedException {
+        return plain(command, input, Map.of(), cancelled);
+    }
+
+    Result plain(List<String> command, byte[] input, Map<String, byte[]> files, BooleanSupplier cancelled)
+            throws InterruptedException {
         java.nio.file.Path work = null;
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         try {
             work = java.nio.file.Files.createTempDirectory("ai-studio-cli-");
             var stdin = java.nio.file.Files.write(work.resolve("stdin"), input);
+            place(work, files);
             if (cancelled.getAsBoolean()) {
                 return new Result(Exit.CANCELLED, null, -1);
             }
             if (System.nanoTime() >= deadline) {
                 return new Result(Exit.TIMEOUT, null, -1);
             }
-            return runPlain(command, stdin, deadline, cancelled);
+            return runPlain(command, stdin, files.isEmpty() ? null : work, deadline, cancelled);
         } catch (IOException e) {
             return new Result(Exit.START_FAILED, null, -1);
         } finally {
@@ -97,10 +122,13 @@ public final class CliRunner {
         }
     }
 
-    private Result runPlain(List<String> command, java.nio.file.Path stdin, long deadline, BooleanSupplier cancelled)
-            throws InterruptedException {
+    private Result runPlain(List<String> command, java.nio.file.Path stdin, java.nio.file.Path directory, long deadline,
+            BooleanSupplier cancelled) throws InterruptedException {
         ProcessBuilder builder = new ProcessBuilder(command).redirectInput(stdin.toFile())
                 .redirectError(ProcessBuilder.Redirect.DISCARD);
+        if (directory != null) {
+            builder.directory(directory.toFile()); // the child works where its files are, as on Windows
+        }
         Map<String, String> environment = builder.environment();
         Map<String, String> parent = System.getenv();
         environment.clear();

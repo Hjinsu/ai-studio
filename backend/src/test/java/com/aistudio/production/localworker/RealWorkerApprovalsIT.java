@@ -81,12 +81,14 @@ class RealWorkerApprovalsIT {
                 LockRetryingTransactions transactions, LocalWorkerMapper mapper, MediaProfileMapper profiles,
                 AuditService audit, JsonMapper json) {
             return new RealWorkerApprovals(jdbc, control, transactions, mapper, profiles, audit, json, READY::get)
-                    .withVisionModel("approved-test-model");
+                    .withVisionModel("approved-test-model")
+                    .withClaudeVision("claude-test-model", "c".repeat(64));
         }
     }
 
     @Autowired JdbcTemplate jdbc;
     @Autowired RealWorkerApprovals approvals;
+    @Autowired AiEngines engines;
     @Autowired LocalWorkerMapper mapper;
     @Autowired MediaProfileMapper profiles;
     @Autowired ChannelService channels;
@@ -268,6 +270,91 @@ class RealWorkerApprovalsIT {
                 SELECT COUNT(*) FROM worker_run WHERE production_request_id=? AND exchange_kind='VISION' AND state='ADOPTED'
                 """, Integer.class, requestId)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation", Integer.class)).isZero();
+        verifyClaudeVision(requestId, step, tasks, context);
+    }
+
+    /**
+     * With Claude Vision approved (model and trial evidence in the approved policy) and Codex unavailable, the review
+     * slot of a video Vision task runs on Claude with Claude's model; its REJECT is adopted as it is, never retried
+     * on another AI. Restored, Codex reviews the final Vision task again.
+     */
+    private void verifyClaudeVision(long requestId, long step, VisionTasks tasks,
+            com.aistudio.production.contract.MediaStageWork.Context context) throws Exception {
+        assertThat(approvals.visionModel("CLAUDE")).isEqualTo("claude-test-model");
+        assertThat(approvals.visionModel("CODEX")).isEqualTo("approved-test-model");
+        var hub = fixtureHub().withVision(tasks).withEngines(engines);
+        String instance = UUID.randomUUID().toString();
+        jdbc.update("UPDATE ai_engine_status SET state='UNAVAILABLE', reason='OPERATOR' WHERE engine='CODEX'");
+        try {
+            var offer = park(hub, instance, requestId, step, tasks, context, "VIDEO", 9, true);
+            String token = (String) offer.get("token");
+            assertThat(hub.visionModel(instance, token, "CLAUDE")).isEqualTo("claude-test-model");
+            assertThat(hub.start(instance, token, "CODEX")).isEqualTo("CLAUDE");
+            var rejected = new VisionTasks.Result(VisionTasks.SCHEMA, (String) offer.get("requestSha256"), "REJECT",
+                    Map.of("VISUAL", "REJECT"), "Sampled frames show a sliding still image");
+            LocalWorkerHub.publish(exchange.resolve("visionResult").resolve((String) offer.get("requestFile")),
+                    json.writeValueAsBytes(rejected));
+            hub.ended(instance, token, "CODEX", "OK");
+            assertThat(hub.submitted(instance, token)).isEqualTo("ADOPTED");
+            // the verdict stands: the task is not offered again, so no other AI reviews it
+            assertThat(jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM production_vision_task WHERE production_request_id=? AND result_json IS NULL
+                    """, Integer.class, requestId)).isZero();
+            assertThat(jdbc.queryForObject("""
+                    SELECT JSON_VALUE(result_json, '$.verdict') FROM production_vision_task
+                    WHERE production_request_id=? ORDER BY id DESC LIMIT 1
+                    """, String.class, requestId)).isEqualTo("REJECT");
+            assertThat(jdbc.queryForObject("""
+                    SELECT CONCAT(role, ':', engine) FROM worker_run
+                    WHERE production_request_id=? AND exchange_kind='VISION' ORDER BY id DESC LIMIT 1
+                    """, String.class, requestId)).isEqualTo("CODEX:CLAUDE");
+            assertThat(jdbc.queryForObject("""
+                    SELECT CONCAT(JSON_VALUE(details_json, '$.engine'), ':', JSON_VALUE(details_json, '$.model'))
+                    FROM audit_event WHERE action='REAL_WORKER_RUN_AUTHORIZED' AND entity_id=? ORDER BY id DESC LIMIT 1
+                    """, String.class, Long.toString(requestId))).isEqualTo("CLAUDE:claude-test-model");
+        } finally {
+            jdbc.update("UPDATE ai_engine_status SET state='AVAILABLE', reason=NULL WHERE engine='CODEX'");
+        }
+        // neither AI available: the final Vision task waits unclaimed (nothing else is claimable either), then runs
+        // on Codex once both are restored
+        jdbc.update("UPDATE ai_engine_status SET state='UNAVAILABLE', reason='OPERATOR'");
+        park(hub, instance, requestId, step, tasks, context, "FINAL", 10, false);
+        assertThat(hub.claim(instance)).isNull();
+        // this fixture's executor leases the request while looking for a stage and has no close(); the real one releases it
+        jdbc.update("UPDATE production_request SET lease_owner=NULL,lease_until=NULL WHERE id=?", requestId);
+        jdbc.update("UPDATE ai_engine_status SET state='AVAILABLE', reason=NULL");
+        var offer = hub.claim(instance);
+        assertThat(offer).containsEntry("kind", VisionTasks.KIND);
+        String token = (String) offer.get("token");
+        assertThat(hub.start(instance, token, "CODEX")).isEqualTo("CODEX");
+        assertThat(hub.visionModel(instance, token, "CODEX")).isEqualTo("approved-test-model");
+        hub.ended(instance, token, "CODEX", "FAILED");
+        assertThat(jdbc.queryForList("""
+                SELECT CONCAT(role, ':', COALESCE(engine, '-'), ':', state) FROM worker_run
+                WHERE production_request_id=? AND exchange_kind='VISION' ORDER BY id
+                """, String.class, requestId)).containsExactly("CODEX:CODEX:ADOPTED", "CODEX:CLAUDE:ADOPTED",
+                        "CODEX:CODEX:REJECTED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation", Integer.class)).isZero();
+    }
+
+    /** One more Vision task of the same step, parked as the media stage parks it, then claimed. */
+    private Map<String, Object> park(LocalWorkerHub hub, String instance, long requestId, long step, VisionTasks tasks,
+            com.aistudio.production.contract.MediaStageWork.Context context, String kind, int marker, boolean claim)
+            throws Exception {
+        jdbc.update("""
+                UPDATE production_request SET lease_owner='vision-test',lease_until=UTC_TIMESTAMP(6)+INTERVAL 3 MINUTE
+                WHERE id=?
+                """, requestId);
+        assertThat(tasks.request(context, kind, EVIDENCE, List.of("VISUAL"), List.of(), Map.of(),
+                List.of(new VisionTasks.Image(new byte[] {1,2,3,4,5,6,7,(byte) marker}, 500)))).isNull();
+        jdbc.update("UPDATE production_step SET status='RETRY_WAIT',last_error_code=? WHERE id=?", VisionTasks.PENDING, step);
+        jdbc.update("UPDATE production_request SET lease_owner=NULL,lease_until=NULL WHERE id=?", requestId);
+        if (!claim) {
+            return null;
+        }
+        var offer = hub.claim(instance);
+        assertThat(offer).containsEntry("kind", VisionTasks.KIND);
+        return offer;
     }
 
     private LocalWorkerHub fixtureHub() throws Exception {

@@ -70,12 +70,23 @@ public class VisionTasks {
     }
 
     public boolean ready(long requestId) {
-        return exchange != null && model.matches("[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}") && transactions.execute(() -> {
+        return exchange != null && inputModel() != null && transactions.execute(() -> {
             control.shared();
             worker.lockRequest(requestId);
             worker.lock(requestId);
             return approvals.permitted(requestId, KIND, null, null, null, null);
         });
+    }
+
+    /**
+     * The model recorded in the input: the approved Codex Vision model, or Claude's when only Claude may review Vision.
+     * Codex runs a task only while its own model is approved; Claude always receives its model when its run begins.
+     */
+    private String inputModel() {
+        if (model.matches("[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}")) {
+            return model;
+        }
+        return approvals.visionModel(AiEngines.CLAUDE);
     }
 
     /** Returns the adopted verdict or makes exactly one immutable exchange visible after this step parks. */
@@ -98,7 +109,7 @@ public class VisionTasks {
         String policy = approvals.feature().policySha256();
         var scoped = new LinkedHashMap<>(evidence);
         scoped.put("executionPolicySha256", policy);
-        var request = new Input(SCHEMA, model, context.stage().name(), kind, mediaSha256,
+        var request = new Input(SCHEMA, inputModel(), context.stage().name(), kind, mediaSha256,
                 checks, pending, scoped, List.copyOf(attachments),
                 ExpertPrompts.fromProfile(context.profileJson(), context.profileHash(), json));
         var input = PlanningJson.encode(request);
@@ -173,7 +184,7 @@ public class VisionTasks {
             return false;
         }
         var input = json.readValue(task.input(), Input.class);
-        return model.equals(input.model())
+        return java.util.Objects.equals(inputModel(), input.model())
                 && java.util.Objects.equals(approvals.feature().policySha256(), input.evidence().get("executionPolicySha256"));
     }
 

@@ -148,7 +148,14 @@ public class LocalWorkerHub {
         }
         var eligible = engines.eligible();
         return AiEngines.choose(AiEngines.Mode.valueOf(grant.engineMode()), slot, kind,
-                engine -> eligible.contains(engine) && (!real() || approvals.engineUsable(engine)));
+                engine -> eligible.contains(engine) && (!real() || approvals.engineUsable(engine)),
+                engine -> real() ? approvals.visionModel(engine) != null : AiEngines.CODEX.equals(engine));
+    }
+
+    /** The approved Vision model a claimed Vision slot runs with on this AI, or null for any other exchange. */
+    synchronized String visionModel(String instance, String token, String engine) {
+        Claimed c = owned(instance, token);
+        return c == null || !VisionTasks.KIND.equals(c.kind()) || !real() ? null : approvals.visionModel(engine);
     }
 
     /** Every slot of an exchange can be run by some AI now; otherwise the request is not claimed and waits. */

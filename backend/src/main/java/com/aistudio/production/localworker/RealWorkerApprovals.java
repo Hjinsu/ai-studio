@@ -49,7 +49,10 @@ public class RealWorkerApprovals {
     private final JsonMapper json;
     private final BooleanSupplier environmentReady;
     private final java.util.function.Predicate<String> engineReady;
+    private static final java.util.regex.Pattern MODEL = java.util.regex.Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}");
     private String visionModel = "";
+    private String claudeVisionModel = "";
+    private String claudeVisionEvidence = "";
 
     @Autowired
     RealWorkerApprovals(JdbcTemplate jdbc, BudgetControlLock control, LockRetryingTransactions transactions,
@@ -62,6 +65,8 @@ public class RealWorkerApprovals {
         if (config.getProperty("ai-studio.local-worker.enabled", Boolean.class, false)
                 && "REAL".equals(config.getProperty("ai-studio.local-worker.mode"))) {
             withVisionModel(config.getProperty("ai-studio.local-worker.vision-model", ""));
+            withClaudeVision(config.getProperty("ai-studio.local-worker.claude-vision-model", ""),
+                    config.getProperty("ai-studio.local-worker.claude-vision-evidence-sha256", ""));
         }
     }
 
@@ -89,6 +94,25 @@ public class RealWorkerApprovals {
     RealWorkerApprovals withVisionModel(String approvedModel) {
         this.visionModel = approvedModel;
         return this;
+    }
+
+    /**
+     * Claude reviews Vision only with a pinned model and the SHA-256 of the evidence document of its real CLI trial
+     * (2026-12-08, Read tool in the attachment-only working directory). Both become part of the approved policy.
+     */
+    RealWorkerApprovals withClaudeVision(String model, String evidenceSha256) {
+        this.claudeVisionModel = model == null ? "" : model;
+        this.claudeVisionEvidence = evidenceSha256 == null ? "" : evidenceSha256;
+        return this;
+    }
+
+    /** The model an AI reviews Vision with, or null when that AI may not review Vision. */
+    String visionModel(String engine) {
+        if (AiEngines.CODEX.equals(engine)) {
+            return MODEL.matcher(visionModel).matches() ? visionModel : null;
+        }
+        return AiEngines.CLAUDE.equals(engine) && MODEL.matcher(claudeVisionModel).matches()
+                && claudeVisionEvidence.matches("[0-9a-f]{64}") ? claudeVisionModel : null;
     }
 
     public Feature feature() {
@@ -302,6 +326,12 @@ public class RealWorkerApprovals {
             claims.put("visionModel", visionModel);
             claims.put("visionScope", "L2-CODEX");
         }
+        if (visionModel(AiEngines.CLAUDE) != null) {
+            // Claude Vision approval; without it the approved policy keeps its earlier hash
+            claims.put("claudeVisionModel", claudeVisionModel);
+            claims.put("claudeVisionEvidence", claudeVisionEvidence);
+            claims.put("claudeVisionScope", "L2-CLAUDE-READ");
+        }
         return CanonicalJson.sha256(claims);
     }
 
@@ -329,7 +359,8 @@ public class RealWorkerApprovals {
                 || (scope.level() == Level.L1 && (!task.equals(scope.task())
                     || (scope.singleJob() != null && !(scope.singleJob().equals(job)
                         && scope.attempt().equals(attempt) && scope.epoch().equals(epoch)))))
-                || (VisionTasks.KIND.equals(task) && (scope.level() != Level.L2 || visionModel.isBlank()))
+                || (VisionTasks.KIND.equals(task) && (scope.level() != Level.L2
+                        || visionModel.isBlank() && visionModel(AiEngines.CLAUDE) == null))
                 || (scope.level() == Level.L2 && !TASKS.contains(task) && !"SELECT".equals(task)
                         && !VisionTasks.KIND.equals(task))) {
             return false;
@@ -368,6 +399,9 @@ public class RealWorkerApprovals {
         var details = new java.util.LinkedHashMap<String, Object>(Map.of("task", task, "role", role));
         if (engine != null) {
             details.put("engine", engine);
+            if (VisionTasks.KIND.equals(task) && visionModel(engine) != null) {
+                details.put("model", visionModel(engine));
+            }
         }
         audit.record(Actor.system(), allowed ? "REAL_WORKER_RUN_AUTHORIZED" : "REAL_WORKER_RUN_DENIED",
                 allowed ? AuditService.Outcome.SUCCESS : AuditService.Outcome.DENIED, "production_request", requestId,

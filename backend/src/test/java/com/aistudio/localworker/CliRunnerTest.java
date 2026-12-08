@@ -35,6 +35,37 @@ class CliRunnerTest {
                 || name.equals("PATH") || name.equals("USERPROFILE") || name.equals("APPDATA"));
     }
 
+    /** Prints the image files of its working folder and their sizes. */
+    public static final class FolderProbe {
+        public static void main(String[] args) throws IOException {
+            try (var files = Files.list(Path.of("").toAbsolutePath())) {
+                System.out.print(String.join(",", files.map(Path::getFileName).map(Path::toString)
+                        .filter(name -> name.startsWith("image-")).sorted().map(name -> {
+                            try {
+                                return name + ":" + Files.size(Path.of(name));
+                            } catch (IOException e) {
+                                throw new java.io.UncheckedIOException(e);
+                            }
+                        }).toList()));
+            }
+        }
+    }
+
+    @Test
+    void verifiedFilesAreThePlainImageFilesOfTheChildsOwnWorkingFolder() throws Exception {
+        var files = new java.util.LinkedHashMap<String, byte[]>();
+        files.put("image-00.png", new byte[] {1, 2, 3});
+        files.put("image-01.jpg", new byte[] {4, 5, 6, 7});
+        var result = new CliRunner(60_000).run(java(FolderProbe.class.getName()), new byte[0], files, () -> false);
+        assertThat(result.exit()).isEqualTo(CliRunner.Exit.OK);
+        assertThat(result.output()).isEqualTo("image-00.png:3,image-01.jpg:4");
+        // a name that could leave the folder or is not an attachment never starts a child
+        for (String name : List.of("../image-00.png", "image-00.png/x", "notes.txt", "image-0.png")) {
+            assertThat(new CliRunner(60_000).run(java(FolderProbe.class.getName()), new byte[0],
+                    java.util.Map.of(name, new byte[] {1}), () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
+        }
+    }
+
     @Test
     void endsAreClassifiedAndTheTreeIsStopped() throws Exception {
         assertThat(new CliRunner(60_000).run(fake("exit"), new byte[0], () -> false).exit())
