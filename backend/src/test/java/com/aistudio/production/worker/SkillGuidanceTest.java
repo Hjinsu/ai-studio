@@ -62,9 +62,9 @@ class SkillGuidanceTest {
     }
 
     @Test
-    void onlyScriptOfANewAttemptRequestFreezesTheYoutubeGuidance() {
+    void legacyAttemptAssemblyStillReproducesItsPinnedYoutubeGuidance() {
         var profile = ContentStrategyPromptTest.profile("ko-KR", ContentStrategies.IFNOVA);
-        var frozen = WorkerInstructions.freezeAttempts(profile);
+        var frozen = WorkerInstructions.freezeLegacyAttempts(profile);
         String skill = GuidancePacks.load(GuidancePacks.YOUTUBE_AGENT).file("script.md");
         var script = frozen.worker().get(ProductionStage.SCRIPT);
         assertThat(script.text()).contains(skill);

@@ -13,7 +13,9 @@ import com.aistudio.content.command.CanonicalJson;
  * the request uses these bytes, or waits when it cannot. The profile hash covers this record.
  */
 public record FrozenPrompts(int schema, String outputSchema, Map<ProductionStage, Prompt> worker,
-        String narrationStyle, String narrationHookStyle) {
+        String narrationStyle, String narrationHookStyle,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        com.aistudio.production.content.ExpertPrompts.Selection expertPrompts) {
     public static final int SCHEMA = 1;
 
     public record Prompt(String version, String sha256, String text) {
@@ -32,6 +34,11 @@ public record FrozenPrompts(int schema, String outputSchema, Map<ProductionStage
     /** Whether this app can use the snapshot's bytes. Any other format waits; it is never reinterpreted. */
     public static boolean supported(FrozenPrompts prompts) {
         return prompts != null && prompts.schema() == SCHEMA;
+    }
+
+    public FrozenPrompts(int schema, String outputSchema, Map<ProductionStage, Prompt> worker,
+            String narrationStyle, String narrationHookStyle) {
+        this(schema, outputSchema, worker, narrationStyle, narrationHookStyle, null);
     }
 
     public FrozenPrompts {

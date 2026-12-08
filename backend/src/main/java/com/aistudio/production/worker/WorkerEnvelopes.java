@@ -28,6 +28,11 @@ public final class WorkerEnvelopes {
     /** @param revision previous script and its verdict as data, or null */
     public static String request(WorkerExchange.Request request, WorkerInstructions.Instruction instruction,
             String revision, JsonMapper json) {
+        return request(request, instruction, revision, null, json);
+    }
+
+    public static String request(WorkerExchange.Request request, WorkerInstructions.Instruction instruction,
+            String revision, com.aistudio.production.content.ExpertPrompts.Selection expert, JsonMapper json) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("schemaVersion", 1);
         body.put("type", "requestScript");
@@ -35,6 +40,9 @@ public final class WorkerEnvelopes {
         body.put("instructionsVersion", instruction.version());
         body.put("instructionsSha256", instruction.sha256());
         body.put("instructions", instruction.text());
+        if (expert != null) {
+            body.put(com.aistudio.production.content.ExpertPrompts.FIELD, expert);
+        }
         body.put("input", request.canonicalInput());
         if (revision != null) {
             body.put("revision", json.readTree(revision));

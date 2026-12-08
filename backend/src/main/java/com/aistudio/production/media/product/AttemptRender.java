@@ -317,7 +317,8 @@ public class AttemptRender {
         if (context.stage() == ProductionStage.QC && (task == null || !"APPLIED".equals(task.state()))) {
             return blocked("MEDIA_RENDER_INPUT_CHANGED");
         }
-        var guidance = EditDirector.guidance(task, json);
+        var guidance = EditDirector.guidance(task,
+                com.aistudio.production.content.ExpertPrompts.fromProfile(profile), json);
         AudioLibrary.Loaded library = audioRoot.isBlank() ? null : library();
         SoundFeatures.Loaded features = library == null ? SoundFeatures.Loaded.NONE
                 : SoundFeatures.load(library.directory(), library.library(), json);

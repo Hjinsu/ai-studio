@@ -36,6 +36,9 @@ public final class GuidancePacks {
     }
 
     public static EditGuidance editGuidance(String version) {
+        if (ExpertPrompts.VERSION.equals(version)) {
+            return new EditGuidance(version, ExpertPrompts.text(ExpertPrompts.current(), "edit-contract"));
+        }
         if (!CURRENT_EDIT_VERSION.equals(version) && !"edit-director-guidance-1".equals(version)) {
             throw new Invalid("Unsupported frozen edit guidance version");
         }

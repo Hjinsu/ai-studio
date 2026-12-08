@@ -149,7 +149,8 @@ public class UserWorkerFlow {
         var identity = request.identity();
         String name = WorkerEnvelopes.name(identity);
         files.publish(Kind.REQUEST, identity, WorkerEnvelopes.request(request, instruction,
-                adoption.revision(session.owner(), stage), json));
+                adoption.revision(session.owner(), stage),
+                com.aistudio.production.content.ExpertPrompts.fromProfile(session.profile()), json));
         log.info("Worker request {} published requestScript/{}", session.owner().requestId(), name);
         return new Prepared(session, identity, name, request.canonicalInput());
     }
