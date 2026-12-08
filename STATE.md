@@ -1,5 +1,35 @@
 # 작업 상태
 
+## 2026-12-08 · PR #25 병합과 집 PC 반영 (L1 준비)
+
+- [PR #25](https://github.com/Hjinsu/ai-studio/pull/25): CI 7/7 통과 후 병합(`e89b863`). Codex 독립 리뷰는 아직 없다.
+- 집 PC `C:\AI-Studio\app`: `82637f8`(조상)에서 새 로컬 브랜치 `ops/home-first-real-20261208`로 `e89b863`을 받았다. bootJar와 `npm ci`를 실행했다.
+- DB 3320:
+  - 백업 `C:\AI-Studio\backup\db-20261208-224221-bb7e726b`.
+  - Flyway V26→V28 성공(검증 26, 실패 0). 마이그레이션 계정으로 1회 실행했다.
+  - V27 MYBOX·V28 앱 권한을 적용하고 `SHOW GRANTS`로 확인했다.
+  - 요청 #1(SUCCEEDED), 지출 OFF, 정책 OFF, PC 등록(만료 2027-01-06)은 그대로다. `ai_engine_setting`은 AUTO, 두 AI는 AVAILABLE이다. 3306은 접근하지 않았다.
+- 설정·스크립트: [가이드](docs/guides/OPERATING_WORKER_HOME_PC.md) 첫 절 참조.
+  - `start-production.ps1`, `register-readiness.ps1`을 추가했다.
+  - `config\readiness-evidence.md`는 집 PC 초안이다. 미체크 항목은 사용자가 확인한다.
+- 확인:
+  - CLI 고정 SHA 3개가 실제 파일과 일치한다.
+  - Claude는 구독 로그인(pro) 상태이고, 금지 변수가 없다.
+  - `RealCliGate`는 AI별로 판정하므로 Codex가 없어도 CLAUDE_ONLY는 막히지 않는다. 정책 화면에서 Claude만 고르면 된다.
+- 기동(`start-production.ps1`): health UP, 화면 200, 미인증 API 401. Worker 대기, 실행기 1개 시작, 경고 없음.
+- 미설정(L2 전에 결정):
+  - 공급자 SKU·`real-dispatch-enabled`.
+  - Claude Vision: CLI 버전이 달라 재시험 또는 버전 일치가 필요하다.
+  - RESEARCH 검증 원문 전달 제안.
+- 다음(사용자, 웹):
+  1. `real-cli-approved=true`를 추가하고 재기동한다.
+  2. 기동을 확인한다.
+  3. 기본 모드를 CLAUDE_ONLY로 바꾼다.
+  4. 구독 확인을 등록한다.
+  5. 준비 근거를 등록한다.
+  6. L1(Claude)을 승인한다.
+  7. v2-media-3 요청을 만들고 L1 단일 시험을 진행한다.
+
 ## 2026-12-08 · V2-05C-WHATIF 지시문 3·What If 방향 (IMPLEMENTED, 집 PC)
 
 - 작업: 사용자 승인 A안 + IFNOVA What If 방향. 브랜치 `feat/v2-05c-ifnova-whatif`(기준 `e8b514f`, worktree `ai-studio-v2-05c-whatif`). 기존 worktree의 STATE/TASKS 미커밋 변경은 그대로 두었다.
