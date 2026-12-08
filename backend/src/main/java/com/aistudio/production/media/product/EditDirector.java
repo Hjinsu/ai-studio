@@ -101,7 +101,8 @@ final class EditDirector {
                 List<String> ids = new ArrayList<>();
                 for (var candidate : features.forEvent(library.library(), event)) {
                     offered.computeIfAbsent(candidate.sound().id(), id -> sound(candidate.sound(),
-                            candidate.feature().impactSample()));
+                            candidate.feature().impactSample(), candidate.feature().source() == null
+                                    ? null : candidate.feature().source().object()));
                     ids.add(candidate.sound().id());
                 }
                 candidates.put(event.id(), List.copyOf(ids));
@@ -110,7 +111,7 @@ final class EditDirector {
                     .map(AudioLibrary.Sound::id).sorted().limit(3).toList();
             for (String id : beds) {
                 var sound = library.library().sounds().stream().filter(s -> s.id().equals(id)).findFirst().orElseThrow();
-                offered.computeIfAbsent(id, key -> sound(sound, null));
+                offered.computeIfAbsent(id, key -> sound(sound, null, null));
             }
             candidates.put(EditInput.EDIT_POINTS, beds);
         }
@@ -130,10 +131,10 @@ final class EditDirector {
                 (long) plan.frames() * EditInput.SAMPLES_PER_FRAME, plan.quality());
     }
 
-    private static EditInput.Sound sound(AudioLibrary.Sound sound, Long impact) {
+    private static EditInput.Sound sound(AudioLibrary.Sound sound, Long impact, String object) {
         int[] range = gains(sound.category());
         return new EditInput.Sound(sound.id(), sound.sha256(), EditPlan.Kind.valueOf(sound.category().name()), impact,
-                (long) sound.durationMs() * MixGraphs.RATE / 1000, range[0], range[1], sound.loopable());
+                (long) sound.durationMs() * MixGraphs.RATE / 1000, range[0], range[1], sound.loopable(), object);
     }
 
     /** The validation view of a request: what the server checks a plan against. */

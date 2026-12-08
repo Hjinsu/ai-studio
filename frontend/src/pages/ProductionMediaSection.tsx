@@ -128,6 +128,18 @@ export function MediaSection({ request }: { request: ProductionRequestDetail }) 
           : '기술 QC는 파일이 재생 가능하고 기술 기준을 충족하는지 확인합니다.'}
         {' 게시 전에는 콘텐츠 품질과 사실성을 검토하세요.'}
       </InlineNotice>
+      {media.data.delivery && (
+        <InlineNotice tone={media.data.delivery.status === 'DELIVERED' ? 'primary' : 'warning'}>
+          MYBOX {{
+            WAITING: '전달 대기',
+            RETRYABLE: '전달 재시도 대기',
+            INELIGIBLE: '최종 승인 조건 미충족',
+            AUTH_REQUIRED: '계정 또는 PAT 확인 필요',
+            VERIFY_PENDING: '원격 파일 확인 중',
+            DELIVERED: '전달 완료',
+          }[media.data.delivery.status]}
+        </InlineNotice>
+      )}
       <Card
         title="최종 영상"
         description={video ? '기술 QC를 통과한 1080×1920 30 FPS MP4입니다.' : undefined}

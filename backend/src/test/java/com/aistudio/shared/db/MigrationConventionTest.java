@@ -56,7 +56,8 @@ class MigrationConventionTest {
             Map.entry("V23__edit_director.sql", "9f42d183972d05fe4627a69a2c836cb6fc9b2a8ea92dff2b9609ac0e493ce3fc"),
             Map.entry("V24__operating_worker_environment.sql", "163bba3353cade64a5133a59fedfd84690affd750fa4e63b2d7221be9b05694e"),
             Map.entry("V25__worker_execution_approvals.sql", "cf3b28e6ed865c631f26e9a3ff23c268854b15e9a7f4e9e1bf848157091f40b6"),
-            Map.entry("V26__operational_vision_exchange.sql", "8c13d9cb888956a6c84586887d42ff68c7c325356ef0f32f3ddf37413eba7007"));
+            Map.entry("V26__operational_vision_exchange.sql", "8c13d9cb888956a6c84586887d42ff68c7c325356ef0f32f3ddf37413eba7007"),
+            Map.entry("V27__mybox_delivery.sql", "ba753a01650b167f390f31e6e2a95f559028b3a9ae3501079e2d81cf10e43d04"));
 
     /** V1은 ADR-014 이전 기준선이므로 collation 규칙 검사에서 제외한다 (수정 금지). */
     private static final List<String> COLLATION_RULE_EXEMPT = List.of("V1__initial_baseline.sql");
@@ -197,7 +198,9 @@ class MigrationConventionTest {
                                 "provider_operation.input_sha256", "provider_operation.basis_sha256",
                                 "production_script_revision.body_sha256", "production_script_revision.evidence_sha256",
                                 "production_script_verdict.payload_sha256", "production_script_approval.body_sha256",
-                                "production_hold.subject_sha256", "production_hold_decision.subject_sha256");
+                                "production_hold.subject_sha256", "production_hold_decision.subject_sha256",
+                                "production_mybox_delivery.sha256", "production_mybox_delivery.root_id",
+                                "production_mybox_delivery.folder_id", "production_mybox_delivery.remote_id");
                     } else {
                         assertThat(collation).as("%s: %s collation", name, qualified).isEqualTo("utf8mb4_unicode_ci");
                     }

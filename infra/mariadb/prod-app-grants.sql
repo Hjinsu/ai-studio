@@ -81,3 +81,4 @@ GRANT UPDATE (execution_level, policy_sha256, expires_at, approved_by, version, 
     ON @DB@.worker_automation_feature TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (single_job_id, single_attempt, single_epoch, verified_at)
     ON @DB@.request_automation_grant TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT, UPDATE ON @DB@.production_mybox_delivery TO '@APP_USER@'@'@APP_HOST@';
