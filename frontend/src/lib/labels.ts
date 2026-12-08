@@ -126,7 +126,7 @@ export const ENGINE_MODE: Record<string, string> = {
 export const ENGINE_MODE_HELP: Record<string, string> = {
   AUTO: '둘 다 가능하면 Claude가 작성하고 Codex가 검수합니다. 한쪽을 쓸 수 없으면 남은 AI가 작성과 검수를 모두 맡고, 둘 다 쓸 수 없으면 제작이 대기합니다.',
   HYBRID: '항상 Claude가 작성하고 Codex가 검수합니다. 어느 한쪽을 쓸 수 없으면 제작이 대기합니다.',
-  CLAUDE_ONLY: 'Claude가 작성과 검수를 모두 맡습니다. 이미지·영상 검수(Vision)는 Codex만 검증되어 있어 대기합니다.',
+  CLAUDE_ONLY: 'Claude가 작성과 검수를 모두 맡습니다. 이미지·영상 검수(Vision)는 Claude Vision 모델과 시험 증거가 실행 정책에 승인된 경우 Claude가 맡고, 승인되지 않았으면 대기합니다.',
   CODEX_ONLY: 'Codex가 작성과 검수를 모두 맡습니다.',
 }
 
