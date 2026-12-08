@@ -37,9 +37,15 @@ class RealWorkerApprovalController {
             @NotNull @Min(0) Integer featureVersion, @NotNull Instant expiresAt) {}
 
     @GetMapping("/execution-policy")
-    RealWorkerApprovals.Feature feature() {
+    RealWorkerApprovals.Overview feature() {
         CurrentActor.principal();
-        return approvals.feature();
+        return approvals.overview();
+    }
+
+    @GetMapping("/requests/{id}/real-grant")
+    RealWorkerApprovals.RequestView requestGrant(@PathVariable @Pattern(regexp = ApiId.PATTERN) String id) {
+        CurrentActor.principal();
+        return approvals.requestView(ApiId.parse("id", id));
     }
 
     @PostMapping("/execution-policy")

@@ -119,6 +119,70 @@ public class RealWorkerApprovals {
         return readPolicy().feature();
     }
 
+    /** One AI as the policy screen shows it: ready now (subscription check and pinned CLI) and its Vision model. */
+    public record EngineState(String engine, boolean ready, String visionModel) {}
+
+    /**
+     * The policy with what a person needs to decide on it: the registered readiness SHA-256, the environment and each
+     * AI's readiness, and whether this L1 version's trial is granted and completed (the L2 precondition). Read only.
+     */
+    public record Overview(Level level, int version, String policySha256, Instant expiresAt, boolean active,
+            List<String> engines, String readinessSha256, boolean environmentReady, List<EngineState> engineStates,
+            boolean trialGranted, boolean trialCompleted) {}
+
+    public Overview overview() {
+        return transactions.execute(() -> {
+            control.shared();
+            var policy = readPolicy();
+            var f = policy.feature();
+            boolean l1 = f.level() == Level.L1 && f.policySha256() != null;
+            boolean granted = l1 && Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM request_automation_grant
+                        WHERE mode = 'REAL' AND execution_level = 'L1' AND feature_version = ?)
+                    """, Boolean.class, f.version()));
+            boolean completed = l1 && Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM request_automation_grant
+                        WHERE mode = 'REAL' AND execution_level = 'L1' AND policy_sha256 = ?
+                          AND feature_version = ? AND state = 'COMPLETED' AND verified_at IS NOT NULL)
+                    """, Boolean.class, f.policySha256(), f.version()));
+            var engines = List.of(AiEngines.CLAUDE, AiEngines.CODEX).stream()
+                    .map(e -> new EngineState(e, engineReady.test(e), visionModel(e))).toList();
+            return new Overview(f.level(), f.version(), f.policySha256(), f.expiresAt(), f.active(), f.engines(),
+                    policy.readinessSha256(), environmentReady.getAsBoolean(), engines, granted, completed);
+        });
+    }
+
+    /** This request's REAL grant as stored: L1 single trial or L2 production, its task, state and verification. */
+    public record GrantView(Level level, String task, String state, int featureVersion, Instant expiresAt,
+            boolean verified) {}
+
+    /**
+     * What the request screen needs to offer an L1 single trial: the policy, the request's current Worker step, whether
+     * it is a live REAL request, and its grant. Read only; the trial itself is still judged by {@link #grantL1}.
+     */
+    public record RequestView(Level policyLevel, int policyVersion, Instant policyExpiresAt, boolean policyActive,
+            String currentTask, boolean realProfile, GrantView grant) {}
+
+    public RequestView requestView(long requestId) {
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM production_request WHERE id = ?)",
+                Boolean.class, requestId))) {
+            throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        var f = readPolicy().feature();
+        String current = mapper.editWaiting(requestId) ? "EDIT" : jdbc.query("""
+                SELECT stage FROM production_step WHERE production_request_id = ? AND status <> 'SUCCEEDED'
+                ORDER BY id LIMIT 1
+                """, (rs, n) -> rs.getString(1), requestId).stream().findFirst().orElse(null);
+        var grant = jdbc.query("""
+                SELECT execution_level, authorized_task, state, feature_version, expires_at, verified_at IS NOT NULL
+                FROM request_automation_grant WHERE production_request_id = ? AND mode = 'REAL'
+                """, (rs, n) -> new GrantView(Level.valueOf(rs.getString(1)), rs.getString(2), rs.getString(3),
+                        rs.getInt(4), instant(rs.getTimestamp(5)), rs.getBoolean(6)), requestId)
+                .stream().findFirst().orElse(null);
+        return new RequestView(f.level(), f.version(), f.expiresAt(), f.active(), current, liveRealProfile(requestId),
+                grant);
+    }
+
     private Policy readPolicy() {
         return jdbc.queryForObject("""
                 SELECT execution_level, version, policy_sha256, expires_at, readiness_sha256,
@@ -234,14 +298,20 @@ public class RealWorkerApprovals {
         }
     }
 
-    private void insertGrant(Actor actor, long requestId, Feature feature, String task, Instant expires) {
+    /** A live v2-media-3 request whose frozen attempt profile is intact and REAL: the only kind a grant may name. */
+    private boolean liveRealProfile(long requestId) {
         var profile = profiles.find(requestId);
-        if (profile == null || !PlanningJson.matches(profile.json(), profile.hash())
-                || !"REAL".equals(json.readTree(profile.json()).path("supplierMode").asString())
-                || !Boolean.TRUE.equals(jdbc.queryForObject("""
+        return profile != null && PlanningJson.matches(profile.json(), profile.hash())
+                && "REAL".equals(json.readTree(profile.json()).path("supplierMode").asString())
+                && Boolean.TRUE.equals(jdbc.queryForObject("""
                     SELECT EXISTS(SELECT 1 FROM production_request WHERE id = ? AND pipeline_version = 'v2-media-3'
                         AND cancel_requested_at IS NULL AND status IN ('QUEUED','RUNNING'))
-                    """, Boolean.class, requestId))) {
+                    """, Boolean.class, requestId));
+    }
+
+    private void insertGrant(Actor actor, long requestId, Feature feature, String task, Instant expires) {
+        var profile = profiles.find(requestId);
+        if (!liveRealProfile(requestId)) {
             throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "A live REAL attempt profile is required.");
         }
         jdbc.update("""

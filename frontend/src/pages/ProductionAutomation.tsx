@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../api/client'
-import { assertSession } from '../api/http'
+import { assertSession, request } from '../api/http'
 import {
   automationKey,
   getProductionAutomation,
@@ -18,6 +18,8 @@ import { DateTime } from '../ui/Display'
 import { ErrorState, InlineNotice, QueryView } from '../ui/States'
 import { StatusBadge } from '../ui/StatusBadge'
 import { useToast } from '../ui/toast-context'
+import { realGrantKey, realGrantPath, type RealGrant } from '../api/realWorker'
+import { RealTrialPanel } from './RealTrialPanel'
 
 const STATE: Record<string, { label: string; tone: Tone }> = {
   ACTIVE: { label: '자동 진행 중', tone: 'primary' },
@@ -56,16 +58,29 @@ export function ProductionAutomation({ requestId }: { requestId: string }) {
     queryFn: () => getProductionAutomation(requestId),
     retry: (failures, error) => !(error instanceof ApiError && error.status === 404) && failures < 2,
   })
+  const real = useQuery({
+    queryKey: realGrantKey(requestId),
+    queryFn: () => request<RealGrant>('GET', realGrantPath(requestId)),
+    retry: (failures, error) => !(error instanceof ApiError && error.status === 404) && failures < 2,
+  })
   // not shown until known: most requests are not carried by the local Worker
-  if (query.isPending || query.data?.state === 'NONE'
-    || (query.error instanceof ApiError && query.error.status === 404)) {
+  const hidden = query.isPending || query.data?.state === 'NONE'
+    || (query.error instanceof ApiError && query.error.status === 404)
+  // a live REAL request shows its execution approval even before any grant (to start the L1 single trial)
+  const realView = real.data && (real.data.realProfile || real.data.grant) ? real.data : null
+  if (hidden && !realView) {
     return null
   }
   return (
-    <Card title="자동 진행 (로컬 Worker)" description="Claude 작성·편집, Codex 검수를 로컬 Worker가 이어서 실행합니다.">
-      <QueryView query={query} rows={2}>
-        {(automation) => <Body key={automation.version} requestId={requestId} automation={automation} />}
-      </QueryView>
+    <Card title="자동 진행 (로컬 Worker)" description="승인된 AI가 작성·검수·편집을 로컬 Worker로 이어서 실행합니다.">
+      <div className="grid gap-4">
+        {realView && <RealTrialPanel requestId={requestId} real={realView} />}
+        {!hidden && (
+          <QueryView query={query} rows={2}>
+            {(automation) => <Body key={automation.version} requestId={requestId} automation={automation} />}
+          </QueryView>
+        )}
+      </div>
     </Card>
   )
 }

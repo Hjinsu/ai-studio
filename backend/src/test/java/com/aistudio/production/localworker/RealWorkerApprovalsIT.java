@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -124,6 +125,16 @@ class RealWorkerApprovalsIT {
         mvc.perform(post(BASE + "/execution-policy").with(ApiTestSupport.as(admin))
                 .contentType("application/json").content(enableL1))
                 .andExpect(status().isOk()).andExpect(ApiTestSupport.matchesContract());
+        // the policy screen's read: registered readiness, each AI's state, no trial yet (contract-checked)
+        var overview = read(admin, BASE + "/execution-policy");
+        assertThat(overview.path("level").asString()).isEqualTo("L1");
+        assertThat(overview.path("readinessSha256").asString()).isEqualTo(EVIDENCE);
+        assertThat(overview.path("environmentReady").asBoolean()).isTrue();
+        assertThat(overview.path("engineStates").size()).isEqualTo(2);
+        assertThat(overview.path("trialGranted").asBoolean()).isFalse();
+        assertThat(overview.path("trialCompleted").asBoolean()).isFalse();
+        mvc.perform(get(BASE + "/requests/999999/real-grant").with(ApiTestSupport.as(admin)))
+                .andExpect(status().isNotFound());
 
         String enableL2 = body(Map.of("version", 1, "level", "L2", "readinessSha256", EVIDENCE,
                 "expiresAt", expiry.toString()));
@@ -132,6 +143,11 @@ class RealWorkerApprovalsIT {
         long trial = request(actor);
         long other = request(actor);
         String grant = body(Map.of("task", "DISCOVER", "featureVersion", 1, "expiresAt", expiry.toString()));
+        var before = read(admin, BASE + "/requests/" + trial + "/real-grant");
+        assertThat(before.path("policyLevel").asString()).isEqualTo("L1");
+        assertThat(before.path("currentTask").asString()).isEqualTo("DISCOVER");
+        assertThat(before.path("realProfile").asBoolean()).isTrue();
+        assertThat(before.path("grant").isNull()).isTrue();
         for (long id : new long[] {trial, trial, other}) {
             mvc.perform(post(BASE + "/requests/" + id + "/single-trial").with(ApiTestSupport.as(admin))
                     .contentType("application/json").content(grant))
@@ -140,6 +156,11 @@ class RealWorkerApprovalsIT {
         assertThat(permitted(trial, "SCRIPT")).isFalse();
         assertThat(permitted(trial, "DISCOVER")).isTrue();
         assertThat(permitted(other, "DISCOVER")).isFalse();
+        var granted = read(admin, BASE + "/requests/" + trial + "/real-grant").path("grant");
+        assertThat(granted.path("level").asString()).isEqualTo("L1");
+        assertThat(granted.path("task").asString()).isEqualTo("DISCOVER");
+        assertThat(granted.path("state").asString()).isEqualTo("ACTIVE");
+        assertThat(read(admin, BASE + "/execution-policy").path("trialGranted").asBoolean()).isTrue();
 
         var hub = fixtureHub();
         String instance = UUID.randomUUID().toString();
@@ -153,6 +174,9 @@ class RealWorkerApprovalsIT {
         hub.ended(instance, token, "CODEX", "OK");
         assertThat(hub.submitted(instance, token)).isEqualTo("ADOPTED");
         assertThat(mapper.read(trial).state()).isEqualTo("COMPLETED");
+        assertThat(read(admin, BASE + "/requests/" + trial + "/real-grant").path("grant").path("verified").asBoolean())
+                .isTrue();
+        assertThat(read(admin, BASE + "/execution-policy").path("trialCompleted").asBoolean()).isTrue();
 
         mvc.perform(post(BASE + "/execution-policy").with(ApiTestSupport.as(admin))
                 .contentType("application/json").content(enableL2))
@@ -427,6 +451,13 @@ class RealWorkerApprovalsIT {
         jdbc.update("INSERT INTO production_step(production_request_id, stage) VALUES (?, 'DISCOVER'), (?, 'IMAGE')", id, id);
         assertThat(profiles.insert(id, PlanningJson.encode(Map.of("supplierMode", "REAL")))).isEqualTo(1);
         return id;
+    }
+
+    /** A GET of the operating screens, checked against the OpenAPI contract. */
+    private tools.jackson.databind.JsonNode read(com.aistudio.security.AdminPrincipal admin, String path) throws Exception {
+        return json.readTree(mvc.perform(get(path).with(ApiTestSupport.as(admin)))
+                .andExpect(status().isOk()).andExpect(ApiTestSupport.matchesContract())
+                .andReturn().getResponse().getContentAsString());
     }
 
     private String body(Map<String, Object> values) {
