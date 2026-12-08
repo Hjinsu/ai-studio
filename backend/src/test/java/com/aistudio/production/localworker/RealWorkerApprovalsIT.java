@@ -122,6 +122,24 @@ class RealWorkerApprovalsIT {
         mvc.perform(post(BASE + "/execution-policy").with(ApiTestSupport.as(admin))
                 .contentType("application/json").content(enableL1)).andExpect(status().isConflict());
         READY.set(true); // fixture replaces only the PC/subscription probes; no launcher bean is enabled
+        // the server hashes the readiness document itself: one edited after registration refuses L1 and L2
+        var document = exchange.resolve("readiness-evidence.md");
+        java.nio.file.Files.writeString(document, "edited after registration");
+        approvals.withReadinessDocument(document.toString());
+        mvc.perform(post(BASE + "/execution-policy").with(ApiTestSupport.as(admin))
+                .contentType("application/json").content(enableL1)).andExpect(status().isConflict());
+        var changed = read(admin, BASE + "/execution-policy");
+        assertThat(changed.path("evidenceState").asString()).isEqualTo("CHANGED");
+        assertThat(changed.path("documentSha256").asString()).hasSize(64).isNotEqualTo(EVIDENCE);
+        java.nio.file.Files.delete(document);
+        assertThat(read(admin, BASE + "/execution-policy").path("evidenceState").asString()).isEqualTo("MISSING");
+        java.nio.file.Files.writeString(document, "registered as is");
+        String registered = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(java.nio.file.Files.readAllBytes(document)));
+        jdbc.update("UPDATE worker_automation_feature SET readiness_sha256 = ? WHERE id = 1", registered);
+        assertThat(read(admin, BASE + "/execution-policy").path("evidenceState").asString()).isEqualTo("MATCHES");
+        jdbc.update("UPDATE worker_automation_feature SET readiness_sha256 = ? WHERE id = 1", EVIDENCE);
+        approvals.withReadinessDocument("");
         mvc.perform(post(BASE + "/execution-policy").with(ApiTestSupport.as(admin))
                 .contentType("application/json").content(enableL1))
                 .andExpect(status().isOk()).andExpect(ApiTestSupport.matchesContract());
@@ -129,6 +147,7 @@ class RealWorkerApprovalsIT {
         var overview = read(admin, BASE + "/execution-policy");
         assertThat(overview.path("level").asString()).isEqualTo("L1");
         assertThat(overview.path("readinessSha256").asString()).isEqualTo(EVIDENCE);
+        assertThat(overview.path("evidenceState").asString()).isEqualTo("UNCONFIGURED");
         assertThat(overview.path("environmentReady").asBoolean()).isTrue();
         assertThat(overview.path("engineStates").size()).isEqualTo(2);
         assertThat(overview.path("trialGranted").asBoolean()).isFalse();

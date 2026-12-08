@@ -2208,6 +2208,13 @@ export interface components {
                     engines: ("CLAUDE" | "CODEX")[];
                     /** @description The readiness evidence hash registered on the maintenance connection; null when none is */
                     readinessSha256: string | null;
+                    /**
+                     * @description The readiness document as the server hashed it now, against the registered hash. L1 and L2 are refused unless MATCHES when a document path is configured (UNCONFIGURED: no path)
+                     * @enum {string}
+                     */
+                    evidenceState: "UNCONFIGURED" | "UNREGISTERED" | "MISSING" | "MATCHES" | "CHANGED";
+                    /** @description SHA-256 of the readiness document now; null when no path is configured or it is unreadable */
+                    documentSha256: string | null;
                     environmentReady: boolean;
                     engineStates: {
                         /** @enum {string} */

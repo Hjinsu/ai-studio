@@ -7,18 +7,31 @@ export type PolicyLevel = PolicyOverview['level']
 export type EngineName = PolicyOverview['engineStates'][number]['engine']
 
 export const policyKey = ['operating-worker', 'execution-policy'] as const
-const SHA = /^[0-9a-f]{64}$/
 const NAMES: Record<string, string> = { CLAUDE: 'Claude', CODEX: 'Codex' }
 
+/** 준비 근거 문서의 무결성 상태(서버가 문서를 직접 해시해 등록값과 비교한다). */
+export const EVIDENCE: Record<PolicyOverview['evidenceState'], { label: string; ok: boolean; blocks: boolean; problem?: string }> = {
+  MATCHES: { label: '등록된 준비 근거와 문서 일치', ok: true, blocks: false },
+  UNCONFIGURED: { label: '준비 근거 등록됨(문서 위치 미설정)', ok: true, blocks: false },
+  UNREGISTERED: {
+    label: '준비 근거 미등록', ok: false, blocks: true,
+    problem: '준비 근거가 아직 등록되지 않았습니다. 준비 근거 문서를 확인해 등록한 뒤 승인할 수 있습니다.',
+  },
+  MISSING: {
+    label: '준비 근거 문서를 읽을 수 없음', ok: false, blocks: true,
+    problem: '준비 근거 문서를 찾거나 읽을 수 없습니다. 문서 위치를 확인하세요.',
+  },
+  CHANGED: {
+    label: '등록 이후 문서가 변경됨', ok: false, blocks: true,
+    problem: '준비 근거 문서가 등록 이후 변경되었습니다. 변경 내용을 확인해 다시 등록한 뒤 승인하세요.',
+  },
+}
+
 /** 선택한 값으로 서버가 거부할 사유(서버 판단과 같은 조건을 화면에서 미리 점검한다). */
-export function policyProblems(policy: PolicyOverview, level: PolicyLevel, sha: string, expires: string, engines: EngineName[]): string[] {
+export function policyProblems(policy: PolicyOverview, level: PolicyLevel, expires: string, engines: EngineName[]): string[] {
   const problems: string[] = []
-  if (!policy.readinessSha256) {
-    problems.push('준비 근거가 등록되지 않았습니다. register-readiness로 준비 근거 문서를 먼저 등록하세요.')
-  } else if (sha !== policy.readinessSha256) {
-    problems.push('입력한 준비 근거 SHA-256이 등록된 값과 다릅니다.')
-  }
-  if (!SHA.test(sha)) problems.push('준비 근거 SHA-256은 소문자 16진수 64자여야 합니다.')
+  const evidence = EVIDENCE[policy.evidenceState]
+  if (!policy.readinessSha256 || evidence.blocks) problems.push(evidence.problem ?? EVIDENCE.UNREGISTERED.problem!)
   if (!policy.environmentReady) {
     problems.push('실행 환경이 준비되지 않았습니다. 이번 기동 확인, 운영 PC 등록, 구독 확인과 CLI 고정을 확인하세요.')
   }
@@ -35,13 +48,14 @@ export function policyProblems(policy: PolicyOverview, level: PolicyLevel, sha: 
   return problems
 }
 
-/** 서버 거부를 한국어로 바꾼다. 422는 화면에서 점검한 사유를 함께 보여 준다. */
+/** 서버 거부를 한국어로 바꾼다. 선행 조건 거부는 화면에서 점검한 사유를 함께 보여 준다. */
 export function policyErrorText(error: unknown): string {
   if (error instanceof ApiError) {
     const code = error.body?.code
-    if (error.status === 409 || code === 'RESOURCE_CONFLICT') return '다른 곳에서 정책이 바뀌었습니다. 화면을 새로 고친 뒤 다시 시도하세요.'
+    // PREREQUISITE_NOT_MET도 409로 오므로 코드부터 본다
     if (code === 'PREREQUISITE_NOT_MET') return '선행 조건을 충족하지 않아 승인하지 못했습니다. 아래 점검 항목을 확인하세요.'
-    if (error.status === 400) return '입력 형식이 올바르지 않습니다. SHA-256과 만료 시각을 확인하세요.'
+    if (code === 'RESOURCE_CONFLICT') return '다른 곳에서 정책이 바뀌었습니다. 화면을 새로 고친 뒤 다시 시도하세요.'
+    if (error.status === 400) return '입력 형식이 올바르지 않습니다. 만료 시각을 확인하세요.'
     if (error.status === 403) return '관리자만 실행 정책을 바꿀 수 있습니다.'
   }
   return '실행 정책을 저장하지 못했습니다. 잠시 후 다시 시도하세요.'

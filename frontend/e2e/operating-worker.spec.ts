@@ -56,7 +56,7 @@ for (const layout of [
     const readiness = 'a'.repeat(64)
     const policy = {
       level: 'OFF', version: 2, policySha256: null as string | null, expiresAt: null as string | null, active: false,
-      engines: ['CLAUDE', 'CODEX'], readinessSha256: readiness, environmentReady: true,
+      engines: ['CLAUDE', 'CODEX'], readinessSha256: readiness, evidenceState: 'MATCHES', documentSha256: readiness, environmentReady: true,
       engineStates: [
         { engine: 'CLAUDE', ready: true, visionModel: 'claude-sonnet-5-5' },
         { engine: 'CODEX', ready: false, visionModel: 'gpt-6.2-sol' },
@@ -115,7 +115,7 @@ for (const layout of [
     // 실행 정책: Claude만 골라 L1을 승인한다(준비되지 않은 Codex는 고르면 승인 버튼이 막힌다)
     const policyCard = page.locator('section', { has: page.getByText('실행 정책', { exact: true }) })
     await expect(policyCard.getByText('Vision 승인 · claude-sonnet-5-5')).toBeVisible()
-    await expect(policyCard.getByLabel('준비 근거 SHA-256')).toHaveValue(readiness)
+    await expect(policyCard.getByText('등록된 준비 근거와 문서 일치')).toBeVisible()
     const approve = policyCard.getByRole('button', { name: 'L1 승인…' })
     await policyCard.getByRole('checkbox', { name: /Codex/ }).check()
     await expect(policyCard.getByText('Codex의 구독 확인 또는 CLI 고정이 유효하지 않습니다.')).toBeVisible()

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { policyErrorText, policyKey, policyProblems, type EngineName, type PolicyLevel as Level, type PolicyOverview } from '../api/realWorker'
+import { EVIDENCE, policyErrorText, policyKey, policyProblems, type EngineName, type PolicyLevel as Level, type PolicyOverview } from '../api/realWorker'
 import { request } from '../api/http'
 import { invalidateSessionQueries, useSessionMutation } from '../api/useSessionMutation'
 import { POLICY_LEVEL } from '../lib/labels'
@@ -8,7 +8,7 @@ import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
 import { ConfirmDialog } from '../ui/Dialog'
 import { DateTime } from '../ui/Display'
-import { DateTimePicker, FormField, Input, Select } from '../ui/Form'
+import { DateTimePicker, FormField, Select } from '../ui/Form'
 import { InlineNotice, QueryView } from '../ui/States'
 import { StatusBadge } from '../ui/StatusBadge'
 
@@ -37,7 +37,6 @@ function Policy({ policy }: { policy: PolicyOverview }) {
   const client = useQueryClient()
   const ready = policy.engineStates.filter((state) => state.ready).map((state) => state.engine)
   const [level, setLevel] = useState<Level>(policy.level === 'L1' && policy.trialCompleted ? 'L2' : 'L1')
-  const [sha, setSha] = useState(policy.readinessSha256 ?? '')
   const [expires, setExpires] = useState(() =>
     localInput(policy.active && policy.expiresAt ? new Date(policy.expiresAt) : new Date(Date.now() + 6 * 24 * 3600 * 1000)),
   )
@@ -50,7 +49,7 @@ function Policy({ policy }: { policy: PolicyOverview }) {
   const approve = useSessionMutation({
     mutationFn: () =>
       request('POST', path, {
-        body: { version: policy.version, level, readinessSha256: sha, expiresAt: new Date(expires).toISOString(), engines },
+        body: { version: policy.version, level, readinessSha256: policy.readinessSha256, expiresAt: new Date(expires).toISOString(), engines },
       }),
     onSuccess: done,
   })
@@ -58,7 +57,8 @@ function Policy({ policy }: { policy: PolicyOverview }) {
     mutationFn: () => request('POST', path, { body: { version: policy.version, level: 'OFF' } }),
     onSuccess: done,
   })
-  const problems = policyProblems(policy, level, sha, expires, engines)
+  const problems = policyProblems(policy, level, expires, engines)
+  const evidence = EVIDENCE[policy.evidenceState]
   const live = policy.level !== 'OFF' && policy.active
   const toggle = (engine: EngineName, on: boolean) =>
     setEngines((current) => (on ? [...current.filter((e) => e !== engine), engine] : current.filter((e) => e !== engine)))
@@ -92,9 +92,20 @@ function Policy({ policy }: { policy: PolicyOverview }) {
             </StatusBadge>
           </dd>
         </div>
-        <div className="flex min-w-0 flex-wrap gap-2 @xl:col-span-2">
-          <dt className="text-muted">등록된 준비 근거</dt>
-          <dd className="num min-w-0 break-all">{policy.readinessSha256 ?? '등록되지 않음'}</dd>
+        <div className="flex min-w-0 flex-wrap items-center gap-2 @xl:col-span-2">
+          <dt className="text-muted">준비 근거</dt>
+          <dd className="grid min-w-0 gap-1">
+            <StatusBadge tone={evidence.ok ? 'success' : 'warning'}>{evidence.label}</StatusBadge>
+            {policy.readinessSha256 && (
+              <details className="text-xs text-muted">
+                <summary className="cursor-pointer">무결성 값 보기</summary>
+                <span className="num break-all">등록 SHA-256 {policy.readinessSha256}</span>
+                {policy.documentSha256 && policy.documentSha256 !== policy.readinessSha256 && (
+                  <span className="num block break-all">현재 문서 SHA-256 {policy.documentSha256}</span>
+                )}
+              </details>
+            )}
+          </dd>
         </div>
       </dl>
 
@@ -109,6 +120,12 @@ function Policy({ policy }: { policy: PolicyOverview }) {
           </li>
         ))}
       </ul>
+
+      {live && evidence.blocks && (
+        <InlineNotice tone="warning">
+          승인 이후 준비 근거 문서가 바뀌었거나 읽을 수 없습니다. 현재 승인은 등록 당시 내용 기준입니다. 문서를 확인해 다시 등록하고 실행 정책을 다시 승인하세요.
+        </InlineNotice>
+      )}
 
       {policy.level === 'L1' && (
         <InlineNotice tone={policy.trialCompleted ? 'primary' : 'neutral'}>
@@ -132,9 +149,6 @@ function Policy({ policy }: { policy: PolicyOverview }) {
             <DateTimePicker value={expires} onChange={(event) => setExpires(event.target.value)} />
           </FormField>
         </div>
-        <FormField label="준비 근거 SHA-256" hint="register-readiness가 출력한 값입니다. 등록된 값이 있으면 미리 채웁니다.">
-          <Input value={sha} spellCheck={false} autoComplete="off" maxLength={64} onChange={(event) => setSha(event.target.value.trim().toLowerCase())} />
-        </FormField>
         <fieldset className="grid gap-2">
           <legend className="mb-1 text-sm font-medium">승인할 AI</legend>
           {policy.engineStates.map((state) => (
@@ -187,6 +201,7 @@ function Policy({ policy }: { policy: PolicyOverview }) {
             : 'L1은 제작 요청 하나의 지정한 단계 하나만 실제 AI로 실행할 수 있게 합니다.'}
         </p>
         <p className="mt-2 text-sm">승인 AI: {engines.map((e) => NAMES[e] ?? e).join(', ')}</p>
+        <p className="text-sm">준비 근거: {evidence.label} (등록된 값을 자동으로 적용합니다)</p>
         {approve.isError && <InlineNotice tone="danger">{policyErrorText(approve.error)}</InlineNotice>}
       </ConfirmDialog>
       <ConfirmDialog

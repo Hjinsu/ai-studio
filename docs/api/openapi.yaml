@@ -1231,7 +1231,7 @@ paths:
               required: [version, level]
               properties:
                 version: { type: integer, minimum: 0 }
-                level: { type: string, enum: [OFF, L1, L2] }
+                level: { type: string, enum: ['OFF', L1, L2] }
                 readinessSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
                 expiresAt: { type: string, format: date-time }
                 engines:
@@ -1953,7 +1953,7 @@ components:
             type: object
             required: [level, version, policySha256, expiresAt, active, engines]
             properties:
-              level: { type: string, enum: [OFF, L1, L2] }
+              level: { type: string, enum: ['OFF', L1, L2] }
               version: { type: integer }
               policySha256: { type: [string, 'null'] }
               expiresAt: { type: [string, 'null'], format: date-time }
@@ -1967,10 +1967,10 @@ components:
         application/json:
           schema:
             type: object
-            required: [level, version, policySha256, expiresAt, active, engines, readinessSha256, environmentReady,
-              engineStates, trialGranted, trialCompleted]
+            required: [level, version, policySha256, expiresAt, active, engines, readinessSha256, evidenceState,
+              documentSha256, environmentReady, engineStates, trialGranted, trialCompleted]
             properties:
-              level: { type: string, enum: [OFF, L1, L2] }
+              level: { type: string, enum: ['OFF', L1, L2] }
               version: { type: integer }
               policySha256: { type: [string, 'null'] }
               expiresAt: { type: [string, 'null'], format: date-time }
@@ -1980,6 +1980,14 @@ components:
                 items: { type: string, enum: [CLAUDE, CODEX] }
               readinessSha256:
                 description: The readiness evidence hash registered on the maintenance connection; null when none is
+                type: [string, 'null']
+              evidenceState:
+                description: "The readiness document as the server hashed it now, against the registered hash. L1 and
+                  L2 are refused unless MATCHES when a document path is configured (UNCONFIGURED: no path)"
+                type: string
+                enum: [UNCONFIGURED, UNREGISTERED, MISSING, MATCHES, CHANGED]
+              documentSha256:
+                description: SHA-256 of the readiness document now; null when no path is configured or it is unreadable
                 type: [string, 'null']
               environmentReady: { type: boolean }
               engineStates:
@@ -2001,7 +2009,7 @@ components:
             type: object
             required: [policyLevel, policyVersion, policyExpiresAt, policyActive, currentTask, realProfile, grant]
             properties:
-              policyLevel: { type: string, enum: [OFF, L1, L2] }
+              policyLevel: { type: string, enum: ['OFF', L1, L2] }
               policyVersion: { type: integer }
               policyExpiresAt: { type: [string, 'null'], format: date-time }
               policyActive: { type: boolean }
@@ -2011,7 +2019,7 @@ components:
                 type: [object, 'null']
                 required: [level, task, state, featureVersion, expiresAt, verified]
                 properties:
-                  level: { type: string, enum: [OFF, L1, L2] }
+                  level: { type: string, enum: ['OFF', L1, L2] }
                   task: { type: [string, 'null'], description: The single trial task; null for an L2 production grant }
                   state: { type: string }
                   featureVersion: { type: integer }

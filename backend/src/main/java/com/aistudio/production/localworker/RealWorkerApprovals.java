@@ -53,6 +53,7 @@ public class RealWorkerApprovals {
     private String visionModel = "";
     private String claudeVisionModel = "";
     private String claudeVisionEvidence = "";
+    private java.nio.file.Path readinessDocument;
 
     @Autowired
     RealWorkerApprovals(JdbcTemplate jdbc, BudgetControlLock control, LockRetryingTransactions transactions,
@@ -68,6 +69,7 @@ public class RealWorkerApprovals {
             withClaudeVision(config.getProperty("ai-studio.local-worker.claude-vision-model", ""),
                     config.getProperty("ai-studio.local-worker.claude-vision-evidence-sha256", ""));
         }
+        withReadinessDocument(config.getProperty("ai-studio.local-worker.readiness-evidence-path", ""));
     }
 
     RealWorkerApprovals(JdbcTemplate jdbc, BudgetControlLock control, LockRetryingTransactions transactions,
@@ -106,6 +108,37 @@ public class RealWorkerApprovals {
         return this;
     }
 
+    /**
+     * The readiness evidence document whose SHA-256 the maintenance connection registered. When set, the server hashes
+     * it itself so nobody types the hash, and refuses L1/L2 while the document differs from what was registered.
+     */
+    RealWorkerApprovals withReadinessDocument(String path) {
+        this.readinessDocument = path == null || path.isBlank() ? null : java.nio.file.Path.of(path.trim());
+        return this;
+    }
+
+    /** UNCONFIGURED: no document path; MISSING: the document cannot be read; else the registered value compared. */
+    public enum EvidenceState { UNCONFIGURED, UNREGISTERED, MISSING, MATCHES, CHANGED }
+
+    private record Evidence(EvidenceState state, String documentSha256) {}
+
+    private Evidence evidence(String registered) {
+        if (readinessDocument == null) {
+            return new Evidence(registered == null ? EvidenceState.UNREGISTERED : EvidenceState.UNCONFIGURED, null);
+        }
+        String sha;
+        try {
+            sha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(java.nio.file.Files.readAllBytes(readinessDocument)));
+        } catch (java.io.IOException | java.security.NoSuchAlgorithmException e) {
+            return new Evidence(EvidenceState.MISSING, null);
+        }
+        if (registered == null) {
+            return new Evidence(EvidenceState.UNREGISTERED, sha);
+        }
+        return new Evidence(sha.equals(registered) ? EvidenceState.MATCHES : EvidenceState.CHANGED, sha);
+    }
+
     /** The model an AI reviews Vision with, or null when that AI may not review Vision. */
     String visionModel(String engine) {
         if (AiEngines.CODEX.equals(engine)) {
@@ -127,8 +160,8 @@ public class RealWorkerApprovals {
      * AI's readiness, and whether this L1 version's trial is granted and completed (the L2 precondition). Read only.
      */
     public record Overview(Level level, int version, String policySha256, Instant expiresAt, boolean active,
-            List<String> engines, String readinessSha256, boolean environmentReady, List<EngineState> engineStates,
-            boolean trialGranted, boolean trialCompleted) {}
+            List<String> engines, String readinessSha256, EvidenceState evidenceState, String documentSha256,
+            boolean environmentReady, List<EngineState> engineStates, boolean trialGranted, boolean trialCompleted) {}
 
     public Overview overview() {
         return transactions.execute(() -> {
@@ -147,8 +180,9 @@ public class RealWorkerApprovals {
                     """, Boolean.class, f.policySha256(), f.version()));
             var engines = List.of(AiEngines.CLAUDE, AiEngines.CODEX).stream()
                     .map(e -> new EngineState(e, engineReady.test(e), visionModel(e))).toList();
+            var evidence = evidence(policy.readinessSha256());
             return new Overview(f.level(), f.version(), f.policySha256(), f.expiresAt(), f.active(), f.engines(),
-                    policy.readinessSha256(), environmentReady.getAsBoolean(), engines, granted, completed);
+                    policy.readinessSha256(), evidence.state(), evidence.documentSha256(), environmentReady.getAsBoolean(), engines, granted, completed);
         });
     }
 
@@ -216,6 +250,11 @@ public class RealWorkerApprovals {
                     || !environmentReady.getAsBoolean() || !future(expires)
                     || !engines(stored).stream().allMatch(engineReady))) {
                 throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET);
+            }
+            if (level != Level.OFF && readinessDocument != null
+                    && evidence(policy.readinessSha256()).state() != EvidenceState.MATCHES) {
+                throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET,
+                        "The readiness document differs from the registered evidence.");
             }
             String hash = level == Level.OFF ? null : policyHash(readinessSha256, stored);
             if (level != Level.OFF && hash.isEmpty()) {

@@ -9,7 +9,7 @@ const future = '2099-01-01T00:00:00Z'
 function policy(overrides: Record<string, unknown> = {}) {
   return {
     level: 'OFF', version: 4, policySha256: null, expiresAt: null, active: false, engines: ['CLAUDE', 'CODEX'],
-    readinessSha256: readiness, environmentReady: true,
+    readinessSha256: readiness, evidenceState: 'MATCHES', documentSha256: readiness, environmentReady: true,
     engineStates: [
       { engine: 'CLAUDE', ready: true, visionModel: 'claude-sonnet-5-5' },
       { engine: 'CODEX', ready: false, visionModel: null },
@@ -49,7 +49,8 @@ describe('Execution policy card (V2-05C)', () => {
     const card = (await screen.findByText('실행 정책', { selector: 'h2' })).closest('section') as HTMLElement
     expect(await within(card).findByText('Vision 승인 · claude-sonnet-5-5')).toBeInTheDocument()
     expect(within(card).getByText('Vision 미승인')).toBeInTheDocument()
-    expect(within(card).getByLabelText('준비 근거 SHA-256')).toHaveValue(readiness)
+    expect(within(card).getByText('등록된 준비 근거와 문서 일치')).toBeInTheDocument()
+    expect(within(card).queryByRole('textbox')).not.toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(within(card).getByRole('button', { name: 'L1 승인…' }))
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '승인' }))
@@ -59,11 +60,23 @@ describe('Execution policy card (V2-05C)', () => {
     expect(Date.parse(String(body.expiresAt))).toBeGreaterThan(Date.now())
   })
 
+  it('blocks approval while the readiness document differs from the registered evidence', async () => {
+    workerApi(on('GET', '/api/v1/operating-worker/execution-policy', 200,
+      policy({ level: 'L1', version: 5, policySha256: 'b'.repeat(64), expiresAt: future, active: true, engines: ['CLAUDE'],
+        evidenceState: 'CHANGED', documentSha256: 'c'.repeat(64) })))
+    renderApp('/system/worker')
+    const card = (await screen.findByText('실행 정책', { selector: 'h2' })).closest('section') as HTMLElement
+    expect(await within(card).findByText('등록 이후 문서가 변경됨')).toBeInTheDocument()
+    expect(within(card).getByText(/다시 등록하고 실행 정책을 다시 승인하세요/)).toBeInTheDocument()
+    expect(within(card).getByText(/변경 내용을 확인해 다시 등록한 뒤 승인하세요/)).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'L1 승인…' })).toBeDisabled()
+  })
+
   it('blocks L2 until the L1 trial completed and explains a refused approval in Korean', async () => {
     workerApi(
       on('GET', '/api/v1/operating-worker/execution-policy', 200,
         policy({ level: 'L1', version: 5, policySha256: 'b'.repeat(64), expiresAt: future, active: true, engines: ['CLAUDE'], trialGranted: true })),
-      on('POST', '/api/v1/operating-worker/execution-policy', 422, error('PREREQUISITE_NOT_MET', 'A completed L1 trial is required.')),
+      on('POST', '/api/v1/operating-worker/execution-policy', 409, error('PREREQUISITE_NOT_MET', 'A completed L1 trial is required.')),
     )
     renderApp('/system/worker')
     const card = (await screen.findByText('실행 정책', { selector: 'h2' })).closest('section') as HTMLElement
