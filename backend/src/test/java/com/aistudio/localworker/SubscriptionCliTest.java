@@ -293,6 +293,95 @@ class SubscriptionCliTest {
         assertThat(calls.get()).isEqualTo(1);
     }
 
+    /**
+     * Claude reviews Vision with its Read tool only, in a working folder that holds exactly the hash-checked attachment
+     * bytes, with the backend-approved model, the trial's flags and the same expert, Skill and Vision text as Codex plus
+     * one reader line.
+     */
+    @Test
+    void claudeReviewsVisionByReadingOnlyVerifiedCopiesInItsOwnFolder() throws Exception {
+        var json = JsonMapper.builder().build();
+        Path directory = root.toRealPath();
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', 1, 2, 3, 4};
+        byte[] jpg = {(byte) 0xff, (byte) 0xd8, 9, 8, 7, 6, 5, 4};
+        Files.write(directory.resolve("image-00.png"), png);
+        Files.write(directory.resolve("image-01.jpg"), jpg);
+        var attachments = List.of(
+                new com.aistudio.production.localworker.VisionTasks.Attachment("image-00.png",
+                        LocalWorkerProtocol.sha256(png), null),
+                new com.aistudio.production.localworker.VisionTasks.Attachment("image-01.jpg",
+                        LocalWorkerProtocol.sha256(jpg), 567));
+        var input = new com.aistudio.production.localworker.VisionTasks.Input("media-vision-review-1", "codex-model",
+                "VIDEO", "VIDEO", LocalWorkerProtocol.sha256(jpg),
+                List.of("START_IMAGE_MATCH", "CHARACTER_CONSISTENCY", "SAMPLED_ACTION", "SAMPLED_ARTIFACTS"),
+                List.of("CONTINUOUS_MOTION", "AUDIO", "UNSAMPLED_FRAMES"), Map.of(), attachments,
+                ExpertPrompts.current());
+        String sha = com.aistudio.production.contract.PlanningJson.encode(input).hash();
+        var job = new java.util.LinkedHashMap<String, Object>(Map.of("kind", "VISION",
+                "request", json.writeValueAsString(input), "inputSha256", sha, "imageDirectory", directory,
+                "engineModel", "claude-sonnet-5-5"));
+        var claude = pin("claude.exe");
+        var seen = new java.util.ArrayList<Map<String, byte[]>>();
+        var prompts = new java.util.ArrayList<String>();
+        SubscriptionCli.Child child = new SubscriptionCli.Child() {
+            @Override
+            public CliRunner.Result run(List<String> arguments, byte[] prompt, java.util.function.BooleanSupplier c) {
+                throw new AssertionError("Claude Vision must place its attachments");
+            }
+
+            @Override
+            public CliRunner.Result run(List<String> arguments, byte[] prompt, Map<String, byte[]> files,
+                    java.util.function.BooleanSupplier c) {
+                assertThat(arguments).containsExactly(claude.file().toString(), "-p", "--restricted", "--tools", "Read",
+                        "--permission-prompts", "none", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}",
+                        "--no-session-persistence", "--model", "claude-sonnet-5-5", "--output-format", "json");
+                seen.add(files);
+                prompts.add(new String(prompt, StandardCharsets.UTF_8));
+                return new CliRunner.Result(CliRunner.Exit.OK, "{\"type\":\"result\",\"subtype\":\"success\","
+                        + "\"is_error\":false,\"result\":\"{\\\"schema\\\":\\\"media-vision-review-1\\\"}\"}", 9);
+            }
+        };
+        var cli = new SubscriptionCli(json, claude, pin("codex.exe"), pin("node.exe"), child);
+        var ok = cli.run("CODEX", "CLAUDE", job, () -> false);
+        assertThat(ok.exit()).isEqualTo(CliRunner.Exit.OK);
+        assertThat(ok.output()).isEqualTo("{\"schema\":\"media-vision-review-1\"}");
+        assertThat(seen.getFirst().keySet()).containsExactly("image-00.png", "image-01.jpg");
+        assertThat(seen.getFirst().get("image-00.png")).isEqualTo(png);
+        assertThat(seen.getFirst().get("image-01.jpg")).isEqualTo(jpg);
+        // the same expert, Skill and Vision bytes as Codex; Claude only adds the line telling it to open the files
+        var promptJob = Map.of("request", input, "inputSha256", sha);
+        String codexPrompt = new String(cli.prompt(false, false, true, promptJob, "CODEX"), StandardCharsets.UTF_8);
+        int split = codexPrompt.lastIndexOf("\n{") + 1;
+        assertThat(prompts.getFirst()).isEqualTo(codexPrompt.substring(0, split) + SubscriptionCli.CLAUDE_VISION_READER
+                + codexPrompt.substring(split)).doesNotContain(directory.toString());
+        assertThat(codexPrompt).doesNotContain(SubscriptionCli.CLAUDE_VISION_READER)
+                .contains(ExpertPrompts.text(ExpertPrompts.current(), "video-vision"));
+
+        // never as the author slot, never without the approved model, never with a file it may not send
+        assertThat(cli.run("CLAUDE", "CLAUDE", job, () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
+        var noModel = new java.util.LinkedHashMap<>(job);
+        noModel.remove("engineModel");
+        assertThat(cli.run("CODEX", "CLAUDE", noModel, () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
+        noModel.put("engineModel", "claude sonnet");
+        assertThat(cli.run("CODEX", "CLAUDE", noModel, () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
+        assertThat(new SubscriptionCli(json, claude, pin("codex.exe"), pin("node.exe"),
+                (arguments, prompt, c) -> new CliRunner.Result(CliRunner.Exit.OK, "{}", 1))
+                .run("CODEX", "CLAUDE", job, () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
+        byte[] large = new byte[SubscriptionCli.CLAUDE_MAX_IMAGE + 1];
+        large[0] = (byte) 0x89;
+        Files.write(directory.resolve("image-00.png"), large);
+        var oversized = new com.aistudio.production.localworker.VisionTasks.Input(input.schema(), input.model(),
+                input.stage(), input.kind(), input.mediaSha256(), input.checks(), input.notEvaluated(), input.evidence(),
+                List.of(new com.aistudio.production.localworker.VisionTasks.Attachment("image-00.png",
+                        LocalWorkerProtocol.sha256(large), null)), ExpertPrompts.current());
+        var big = new java.util.LinkedHashMap<>(job);
+        big.put("request", json.writeValueAsString(oversized));
+        assertThat(cli.run("CODEX", "CLAUDE", big, () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
+        Files.write(directory.resolve("image-00.png"), new byte[] {1, 2, 3, 4, 5, 6, 7, 9});
+        assertThat(cli.run("CODEX", "CLAUDE", job, () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
+        assertThat(seen).hasSize(1);
+    }
+
     @Test
     void routesAuthorAndReviewerThroughPinnedCommands() throws Exception {
         var claude = pin("claude.exe");
@@ -363,7 +452,7 @@ class SubscriptionCliTest {
         assertThat(cli.run("CODEX", "OTHER", Map.of("draft", "d"), () -> false).exit())
                 .isEqualTo(CliRunner.Exit.START_FAILED);
         assertThat(cli.run("OTHER", "CLAUDE", Map.of(), () -> false).exit()).isEqualTo(CliRunner.Exit.START_FAILED);
-        // Vision runs only on Codex: Claude image input through this path is not verified
+        // Claude Vision needs a valid request and the approved Claude model; none here, so no child starts
         assertThat(cli.run("CODEX", "CLAUDE", Map.of("kind", "VISION", "request", "{}"), () -> false).exit())
                 .isEqualTo(CliRunner.Exit.START_FAILED);
         assertThat(calls).hasSize(4);

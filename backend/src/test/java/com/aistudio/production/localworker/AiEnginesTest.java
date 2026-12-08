@@ -54,5 +54,18 @@ class AiEnginesTest {
         assertThat(choose(Mode.AUTO, AUTHOR, LocalWorkerHub.EDIT, "CODEX")).isEqualTo("CODEX");
         assertThat(AiEngines.capable("CLAUDE", VisionTasks.KIND)).isFalse();
         assertThat(AiEngines.capable("CLAUDE", LocalWorkerHub.EDIT)).isTrue();
+
+        // once Claude Vision is approved (its own model and trial evidence), Vision follows the mode like any review
+        java.util.function.Predicate<String> both = engine -> true;
+        java.util.function.Predicate<String> claudeOnly = "CLAUDE"::equals;
+        java.util.function.Predicate<String> any = engine -> true;
+        assertThat(AiEngines.choose(Mode.AUTO, REVIEW, VisionTasks.KIND, any, both)).isEqualTo("CODEX");
+        assertThat(AiEngines.choose(Mode.AUTO, REVIEW, VisionTasks.KIND, "CLAUDE"::equals, both)).isEqualTo("CLAUDE");
+        assertThat(AiEngines.choose(Mode.CLAUDE_ONLY, REVIEW, VisionTasks.KIND, any, both)).isEqualTo("CLAUDE");
+        // Codex without its own approved Vision model is not used even when available
+        assertThat(AiEngines.choose(Mode.AUTO, REVIEW, VisionTasks.KIND, any, claudeOnly)).isEqualTo("CLAUDE");
+        assertThat(AiEngines.choose(Mode.CODEX_ONLY, REVIEW, VisionTasks.KIND, any, claudeOnly)).isNull();
+        assertThat(AiEngines.choose(Mode.AUTO, REVIEW, VisionTasks.KIND, "CODEX"::equals, claudeOnly)).isNull();
+        assertThat(AiEngines.capable("CLAUDE", VisionTasks.KIND, claudeOnly)).isTrue();
     }
 }

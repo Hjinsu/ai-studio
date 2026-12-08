@@ -119,7 +119,7 @@ public final class LocalWorkerMain {
         var codec = JsonMapper.builder().build();
         if ("REAL".equals(requestedMode) && CliRunner.WINDOWS) {
             return new SubscriptionCli(codec, cliPin(options, "claude"), cliPin(options, "codex"),
-                    cliPin(options, "codex-node"), runner::run);
+                    cliPin(options, "codex-node"), SubscriptionCli.Child.of(runner));
         }
         if (!"FAKE".equals(requestedMode)) {
             throw new IllegalStateException("Unsupported Worker role mode");
@@ -367,7 +367,13 @@ public final class LocalWorkerMain {
         if (!begun.path("allowed").asBoolean(false)) {
             return null;
         }
-        CliRunner.Result result = runApproved(token, role, begun.path("engine").asString(role), job, cancelled);
+        Map<String, Object> run = job;
+        if (begun.hasNonNull("model")) {
+            // the approved Vision model of the AI the backend chose; Claude has no other source for it
+            run = new java.util.LinkedHashMap<>(job);
+            run.put("engineModel", begun.path("model").asString());
+        }
+        CliRunner.Result result = runApproved(token, role, begun.path("engine").asString(role), run, cancelled);
         client.call("ended", Map.of("token", token, "role", role, "exit", result.exit().name(), "pid", result.pid()));
         return result.exit() == CliRunner.Exit.OK ? result.output() : null;
     }

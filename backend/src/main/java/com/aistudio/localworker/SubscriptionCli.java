@@ -44,7 +44,38 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
     interface Child {
         CliRunner.Result run(List<String> arguments, byte[] prompt, BooleanSupplier cancelled)
                 throws InterruptedException;
+
+        /** A child that cannot place files in its working folder refuses to start with any. */
+        default CliRunner.Result run(List<String> arguments, byte[] prompt, Map<String, byte[]> files,
+                BooleanSupplier cancelled) throws InterruptedException {
+            return files.isEmpty() ? run(arguments, prompt, cancelled)
+                    : new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1);
+        }
+
+        static Child of(CliRunner runner) {
+            return new Child() {
+                @Override
+                public CliRunner.Result run(List<String> arguments, byte[] prompt, BooleanSupplier cancelled)
+                        throws InterruptedException {
+                    return runner.run(arguments, prompt, cancelled);
+                }
+
+                @Override
+                public CliRunner.Result run(List<String> arguments, byte[] prompt, Map<String, byte[]> files,
+                        BooleanSupplier cancelled) throws InterruptedException {
+                    return runner.run(arguments, prompt, files, cancelled);
+                }
+            };
+        }
     }
+
+    /**
+     * Claude reads each attachment with its Read tool. The 2026-12-08 trial with the pinned CLI showed: no approval
+     * prompt for files in the working folder, manifest order and atMs kept for 6 and 21 images, and reads outside the
+     * working folder refused by {@code --restricted}. Claude Code may resize an image before the model sees it.
+     */
+    static final int CLAUDE_MAX_IMAGE = 7 * 1024 * 1024;
+    private static final String MODEL = "[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}";
 
     private final JsonMapper json;
     private final Pin claude;
@@ -75,9 +106,8 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         }
         boolean edit = "EDIT".equals(job.get("kind"));
         boolean vision = "VISION".equals(job.get("kind"));
-        if (vision && (author || onClaude)) {
-            // Vision is a review, and only Codex image input through this CLI path was verified.
-            return new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1);
+        if (vision && author) {
+            return new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1); // Vision is a review
         }
         if (!author && edit && !(job.get("plan") instanceof String)) {
             return new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1); // nothing to review
@@ -96,24 +126,48 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
                         "--sandbox", "read-only", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
                         "--json", "-");
         Map<String, ?> promptJob = job;
+        Map<String, byte[]> files = Map.of();
         if (vision) {
             try {
                 String raw = (String) job.get("request");
                 ExpertPrompts.fromEnvelope(json.readTree(raw));
                 var input = json.readValue(raw, com.aistudio.production.localworker.VisionTasks.Input.class);
-                if (!input.model().matches("[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}")) {
+                if (!input.model().matches(MODEL)) {
                     throw new IOException("Invalid Vision model");
                 }
                 var attachments = com.aistudio.production.localworker.VisionTasks.attachments(
                         (Path) job.get("imageDirectory"), input.attachments());
-                var args = new java.util.ArrayList<>(arguments);
-                args.removeLast();
-                args.addAll(List.of("--model", input.model()));
-                for (Path file : attachments) {
-                    args.addAll(List.of("--image", file.toString()));
+                if (onClaude) {
+                    // the model the backend approved for Claude Vision; the input's model is Codex's when it has one
+                    if (!(job.get("engineModel") instanceof String model) || !model.matches(MODEL)) {
+                        throw new IOException("Missing Claude Vision model");
+                    }
+                    var verified = new java.util.LinkedHashMap<String, byte[]>();
+                    for (int i = 0; i < attachments.size(); i++) {
+                        var entry = input.attachments().get(i);
+                        byte[] bytes = java.nio.file.Files.readAllBytes(attachments.get(i));
+                        // hashed again as read: the folder Claude sees holds exactly these bytes, nothing else
+                        if (bytes.length > CLAUDE_MAX_IMAGE
+                                || !entry.sha256().equals(LocalWorkerProtocol.sha256(bytes))) {
+                            throw new IOException("Vision attachment is not usable by Claude");
+                        }
+                        verified.put(entry.file(), bytes);
+                    }
+                    files = java.util.Collections.unmodifiableMap(verified);
+                    arguments = List.of(claude.file().toString(), "-p", "--restricted", "--tools", "Read",
+                            "--permission-prompts", "none", "--strict-mcp-config", "--mcp-config",
+                            "{\"mcpServers\":{}}", "--no-session-persistence", "--model", model,
+                            "--output-format", "json");
+                } else {
+                    var args = new java.util.ArrayList<>(arguments);
+                    args.removeLast();
+                    args.addAll(List.of("--model", input.model()));
+                    for (Path file : attachments) {
+                        args.addAll(List.of("--image", file.toString()));
+                    }
+                    args.add("-");
+                    arguments = args;
                 }
-                args.add("-");
-                arguments = args;
                 promptJob = Map.of("request", input, "inputSha256", job.get("inputSha256"));
             } catch (IOException | RuntimeException invalid) {
                 return new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1);
@@ -128,7 +182,8 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         if (prompt.length > CliRunner.MAX_OUTPUT) {
             return new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1);
         }
-        CliRunner.Result result = child.run(arguments, prompt, cancelled);
+        CliRunner.Result result = files.isEmpty() ? child.run(arguments, prompt, cancelled)
+                : child.run(arguments, prompt, files, cancelled);
         if (result.exit() != CliRunner.Exit.OK) {
             return result;
         }
@@ -190,6 +245,9 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
                 && "SCRIPT".equals(request.path("identity").path("stage").asString(""))) {
             header += CLAUDE_SCRIPT_REVIEWER;
         }
+        if (vision && "CLAUDE".equals(engine)) {
+            header += CLAUDE_VISION_READER;
+        }
         return (header + json.writeValueAsString(job)).getBytes(StandardCharsets.UTF_8);
     }
 
@@ -199,6 +257,14 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
      */
     static final String CLAUDE_SCRIPT_REVIEWER = "\nThis review is run by Claude in a separate session: set `reviewer` "
             + "to `claude` instead of `codex`. Every other rule above is unchanged.\n";
+
+    /**
+     * Claude has no image flag: it opens the attachments itself. The same expert, Skill and Vision text precede this
+     * line on either AI; these bytes are the ones used in the 2026-12-08 trial.
+     */
+    static final String CLAUDE_VISION_READER = "The attachments are image files in the current working directory, "
+            + "named by attachments[].file in the request. Use the Read tool to open every listed file in manifest "
+            + "order before answering. Do not open any other path.\n";
 
     /**
      * Claude's documented usage-limit message ("You've hit your ... limit"), returned as the result of a run that

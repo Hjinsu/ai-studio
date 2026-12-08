@@ -62,17 +62,27 @@ public class AiEngines {
     }
 
     /**
-     * Whether an AI can do a task. Only Codex image input was verified (2026-12-07, {@code --image}); Claude reading
-     * attached images through this Worker's CLI path is not verified, so Vision runs only on Codex.
+     * Whether an AI can do a task. Vision needs an AI whose image input was verified and approved: Codex with
+     * {@code --image} (2026-12-07), Claude with the Read tool in an attachment-only directory (2026-12-08 trial), each
+     * only with its own approved Vision model ({@code vision}).
      */
+    static boolean capable(String engine, String kind, Predicate<String> vision) {
+        return !VisionTasks.KIND.equals(kind) || vision.test(engine);
+    }
+
+    /** Before Claude Vision is approved: only Codex reviews Vision. */
     static boolean capable(String engine, String kind) {
-        return !VisionTasks.KIND.equals(kind) || CODEX.equals(engine);
+        return capable(engine, kind, CODEX::equals);
     }
 
     /** The AI to run a slot now, or null when none may: the request then waits until one is restored. */
     static String choose(Mode mode, String slot, String kind, Predicate<String> usable) {
+        return choose(mode, slot, kind, usable, CODEX::equals);
+    }
+
+    static String choose(Mode mode, String slot, String kind, Predicate<String> usable, Predicate<String> vision) {
         for (String engine : preference(mode, slot)) {
-            if (capable(engine, kind) && usable.test(engine)) {
+            if (capable(engine, kind, vision) && usable.test(engine)) {
                 return engine;
             }
         }

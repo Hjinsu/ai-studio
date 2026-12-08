@@ -162,6 +162,10 @@ public class LocalWorkerServer implements AutoCloseable {
                 out.put("allowed", engine != null);
                 if (engine != null) {
                     out.put("engine", engine);
+                    String model = hub.visionModel(caller, text(in, "token"), engine);
+                    if (model != null) {
+                        out.put("model", model); // the approved Vision model of the AI that runs this review
+                    }
                 }
             }
             case "ended" -> {
