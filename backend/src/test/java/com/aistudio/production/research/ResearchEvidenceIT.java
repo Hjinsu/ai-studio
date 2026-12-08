@@ -95,8 +95,8 @@ class ResearchEvidenceIT {
         jdbc.update("""
                 INSERT INTO production_discovery (production_request_id, selection_mode, candidate_count, language,
                     evaluation_json, evaluated_at)
-                VALUES (?, 'AUTO', ?, 'en', ?, UTC_TIMESTAMP(6))
-                """, request, candidates.length, json.writeValueAsString(List.of(candidates)));
+                VALUES (?, 'AUTO', 5, 'en', ?, UTC_TIMESTAMP(6))
+                """, request, json.writeValueAsString(List.of(candidates))); // ck_pd_count: 5..10 requested
         return request;
     }
 
