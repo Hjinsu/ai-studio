@@ -10,6 +10,20 @@ Windows 설치 스크립트 수정본은 `tools/windows`에서 관리한다. 기
 
 Worker를 등록하기 전 두 PC 모두 `config/secrets/application-source.properties`에 `ai-studio.production.media.enabled=true`와 FFmpeg, ffprobe, 글꼴 각각의 절대 경로 및 SHA-256을 설정한다. 글꼴 속성은 `ai-studio.production.media.font-path`, `font-sha256`, `font-family`다. 기존 승인 글꼴은 Noto Sans KR Bold OTF 및 SIL OFL 라이선스이며 해시는 [V2-04 검증 기록](../reports/V2-04_PRODUCT_REPORT.md)에 있다. 등록과 표준 기동 모두 같은 설정 파일 및 `config/installation.json`의 scratch 경로를 사용한다. 보호 실행기는 전용 볼륨과 Windows Job Object에서 도구 기능, 자막 렌더링, H.264 인코딩·디코딩을 검증한다. 이 단계에서 Worker 자동 실행, REAL 발송, 제작 자동 시작 및 지출은 OFF로 둔다.
 
+## 집 PC 최초 제작 준비 · 2026-12-08
+
+`C:\AI-Studio\app`은 `e89b863`(PR #25)의 로컬 브랜치 `ops/home-first-real-20261208`이다. DB 3320은 V28이다(적용 전 백업 `backup\db-20261208-224221-bb7e726b`). 3306은 쓰지 않는다. 아래 설치 폴더 스크립트는 Git 밖에 있다.
+
+| 스크립트 | 용도 |
+|---|---|
+| `scripts\start-production.ps1` | `start.ps1`에서 Worker·실행기·발송을 강제로 끄는 인자만 뺐다. 시작 전에 API 키 계열 환경변수(`ANTHROPIC_`·`OPENAI_`·`CODEX_API` 등)를 지운다. 실제 실행 여부는 설정과 서버 게이트가 정한다. |
+| `scripts\register-readiness.ps1` | 사용자가 항목마다 y로 답할 때만 마이그레이션 계정으로 쓴다. 인자 없이 실행하면 CLAUDE `subscription_check` 1건(7일)을 등록한다. `-Readiness`는 `config\readiness-evidence.md`의 SHA-256을 등록한다. 고정 CLI SHA가 실제 파일과 다르면 중단한다. |
+
+설정(백업 `application-source.properties.pre-home-l1-20261208`):
+- 추가한 값: `executor.enabled=true`, `local-worker.enabled=true`, `mode=REAL`, `readiness-evidence-path`, `daily-request-limit=2`(오늘 한정, 첫 제작 후 1로 복구).
+- `real-cli-approved`는 사용자가 직접 추가한다.
+- `real-dispatch-enabled`, SKU, Claude Vision은 설정하지 않았다. 회사 Vision 증거는 Claude Code 2.1.337 기준이고 집 PC는 2.1.332이므로 재사용하지 않는다.
+
 ## 집 PC 설치 및 MYBOX · 2026-12-07
 
 표준 앱은 `C:/AI-Studio/app`, 운영 설정은 `config`, 승인 자산은 `assets`, 결과는 `data`에 둔다. `scripts/start.ps1`은 MariaDB 3320, 백엔드 18090, 화면 5180을 loopback에서 시작한다. 집 PC DB는 V26이고 원본 3306과 분리돼 있다. 논리 백업은 `backup/home-db-v18`, Git 미러와 worktree 백업은 `backup/home-git`에 있다. Foley 청취 자료는 `data/output/foley-review-20261207/listen-ko.html`에서 열 수 있다. 15개 후보의 행동·재질·표면, 48kHz 임팩트 샘플과 확인자를 기록한 뒤 승인 스키마에 옮긴다.
