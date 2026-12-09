@@ -72,9 +72,12 @@ public final class NanoBananaSceneImages {
                 approved.stream().map(ref -> ref.characterId() + "@" + ref.version() + "/" + ref.view()).toList()));
     }
 
-    /** Whether the text-to-image route of the same model is an approved SKU. */
+    /**
+     * Whether the text-to-image route of the same model may be paid for now: approved and past every dispatch gate,
+     * billing reconciliation included. Until then a shot without a character holds before any spend.
+     */
     boolean textApproved() {
-        return suppliers.sku("fal", ProviderInputs.NANO_BANANA_TEXT).isPresent();
+        return suppliers.dispatchable("fal", ProviderInputs.NANO_BANANA_TEXT);
     }
 
     /** A shot without a character has no reference image: it is generated from text on the same model. */
