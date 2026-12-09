@@ -69,6 +69,21 @@ public final class ProviderInputs {
     }
 
     public static final String NANO_BANANA_EDIT = "fal-ai/nano-banana-2/edit";
+    /** The text-to-image endpoint of the same model, for shots without a character (no reference image). */
+    public static final String NANO_BANANA_TEXT = "fal-ai/nano-banana-2";
+
+    public static boolean nanoBanana(String endpoint) {
+        return NANO_BANANA_EDIT.equals(endpoint) || NANO_BANANA_TEXT.equals(endpoint);
+    }
+
+    public record ImageText(int schemaVersion, String providerNamespace, String sku, String priceVersion,
+            String sceneId, String prompt) {
+        public ImageText {
+            identity(schemaVersion, providerNamespace, sku, priceVersion);
+            requireText(sceneId, 64);
+            requireText(prompt, 4000);
+        }
+    }
 
     public record ImageEdit(int schemaVersion, String providerNamespace, String sku, String priceVersion,
             String sceneId, String prompt, List<String> referenceSha256, List<String> referenceIdentity) {
@@ -124,6 +139,10 @@ public final class ProviderInputs {
                 yield sku.price(Unit.MEGAPIXEL).multiply(BigDecimal.valueOf(i.billedMegapixels()));
             }
             case ImageEdit i -> {
+                require(sku, Output.IMAGE, i.providerNamespace(), i.sku(), i.priceVersion());
+                yield sku.price(Unit.IMAGE);
+            }
+            case ImageText i -> {
                 require(sku, Output.IMAGE, i.providerNamespace(), i.sku(), i.priceVersion());
                 yield sku.price(Unit.IMAGE);
             }

@@ -1,5 +1,15 @@
 # 작업 상태
 
+## 2026-12-10 · NOVA 미등장 샷 Nano Banana 2 Text-to-Image (집 PC, 브랜치 `fix/v2-05c-nano-text-image`)
+
+- 원인: 요청 #5(L2) TTS 단계가 `MEDIA_REFERENCE_REQUIRED`로 정지. 스펙 샷 `s1-a`는 등장인물이 없어 참조 이미지가 없는데, REAL 경로는 모든 샷에 참조를 요구하고 Nano Edit만 지원했다. 비용 0(provider_operation 0).
+- 사용자 승인 범위: NOVA 등장 샷은 기존 Edit(`fal-ai/nano-banana-2/edit`)·참조 방식 유지, 미등장 샷은 `fal-ai/nano-banana-2` Text-to-Image. SKU·요청 형식·비용 예약·청구 대조 최소 변경만. 참조 사전 검증은 캐릭터 샷에만 적용. 프롬프트 v5 불변, Flux·신규 공급자 없음, 비용 상한 불변. #5 취소·신규 요청·유료 시험·DB 강제 변경은 미승인.
+- 변경: `ProviderInputs`(`NANO_BANANA_TEXT`, `ImageText`, 견적 IMAGE 단가), `FalQueueSupplier`(두 Nano 엔드포인트 공통 큐 경로 `fal-ai/nano-banana-2`, text 요청 본문 = Edit 필드에서 `image_urls`만 제외: 9:16·1K·png·웹/이미지 검색 off, Billing Events `endpoint_id`=SKU 엔드포인트), `MediaSuppliers`(`nanoImage`/`nanoImageEstimate` 엔드포인트별), `NanoBananaSceneImages`(캐릭터 없는 샷은 text SKU·라우트 `fal:fal-ai/nano-banana-2`, 참조 보존 문장 없는 프롬프트; 청구·파일·소유 증거는 dispatch 라우트로 SKU 결정; 보관 최대액 = 두 SKU 중 큰 값), `AttemptMediaWork`(REAL 사전 검사 `referencesMissing`: 캐릭터 샷은 참조 필수, 미등장 샷은 text SKU 승인 시에만 통과; FAKE 경로 불변).
+- 테스트: `NanoBananaSceneImagesTest` 19/19(신규 4: text 발송 본문·URI·라우트, SKU 없음/캐릭터 샷 참조 없음 차단, text Billing Events 대조, 최대액), `AttemptMediaWorkReferenceCheckTest` 2/2(신규), `com.aistudio.production.media.provider.*` 통과. 통합 테스트는 CI에서 확인.
+- 운영 설정: 집 PC에 `skus[3]` text SKU(USD 0.08/IMAGE, 공식 가격 페이지 1K 기준, 권리 = 같은 fal 상업 이용 조건) 추가 필요(배포 시 백업 후).
+- #5 재개: 정상 경로 없음. `MEDIA_REFERENCE_REQUIRED` 보류는 `ProductionHolds`의 승인 가능 코드(SUBJECT/RETRY)가 아니어서 화면에서는 "종료"만 가능하고, 실행기는 보류 단계가 있는 요청을 가져가지 않는다. 대본·장면(SCRIPT/SCENES SUCCEEDED)은 보존. 재개하려면 이 코드를 "다시 확인" 보류(RETRY)로 허용하는 변경이 필요 → 사용자 승인 대기.
+- 미결: Codex 독립 리뷰 미실시. 첫 영상 후 일일 한도 1 복구.
+
 ## 2026-12-09 저녁 · 프롬프트 v5 병합·회사 PC 배포와 종료 (인수인계)
 
 - 사용자 승인: 대체 표현 추가 3개·희극 Skill 변경·v5 적용 범위 유지, CI 확인 후 PR 병합(`fix/worker-failure-diagnostics` → `feat/v2-05c-local-worker`), 회사 PC 배포.

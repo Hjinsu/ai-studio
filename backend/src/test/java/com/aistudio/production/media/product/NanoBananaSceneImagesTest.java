@@ -374,6 +374,89 @@ class NanoBananaSceneImagesTest {
         assertThat(http.calls).isEmpty();
     }
 
+    // ---------------------------------------------------------------- text-to-image route (shots without a character)
+    private static final Shot TEXT_SHOT = new Shot("B", List.of("S2"), "An empty rooftop at dusk, wide shot",
+            "The camera drifts", List.of(), List.of("text"), 0);
+
+    static ApprovedSku nanoText() {
+        return new ApprovedSku(true, "fal", ProviderInputs.NANO_BANANA_TEXT, Output.IMAGE, ProviderInputs.NANO_BANANA_TEXT,
+                "fal-2026-12", "USD", Map.of(Unit.IMAGE, new BigDecimal("0.08")), Instant.parse("2026-12-30T00:00:00Z"),
+                true, true, RIGHTS, "fal-ai/nano-banana-2");
+    }
+
+    @Test
+    void aShotWithoutACharacterIsSentToTheTextEndpointWithoutReferences() {
+        approved = List.of(nano(), nanoText());
+        var images = images();
+        assertThat(images.textApproved()).isTrue();
+        var prepared = images.prepare(TEXT_SHOT, List.of());
+        assertThat(http.calls).isEmpty();
+        assertThat(prepared.quote().maximumAmount()).isEqualByComparingTo("0.08");
+        assertThat(prepared.price().route()).isEqualTo("fal:" + ProviderInputs.NANO_BANANA_TEXT);
+        assertThat(JSON.readTree(prepared.input().json()).path("sku").asString()).isEqualTo(ProviderInputs.NANO_BANANA_TEXT);
+        assertThat(images.identity(TEXT_SHOT, List.of()).hash()).isNotEqualTo(images.identity(SHOT, REFERENCES).hash());
+
+        http.json(200, accepted());
+        assertThat(prepared.send(OP)).isEqualTo(new Observation.Accepted(JOB, "QUEUED"));
+        assertThat(http.calls).singleElement().satisfies(call ->
+                assertThat(call.uri().toString()).isEqualTo("https://queue.fal.run/fal-ai/nano-banana-2"));
+        JsonNode body = JSON.readTree(http.calls.getFirst().body());
+        assertThat(body.has("image_urls")).isFalse();
+        assertThat(body.path("prompt").asString()).startsWith(TEXT_SHOT.imagePrompt())
+                .doesNotContain("Preserve the character's appearance").contains("Shot constraints: text");
+        assertThat(body.path("num_images").asInt()).isEqualTo(1);
+        assertThat(body.path("aspect_ratio").asString()).isEqualTo("9:16");
+        assertThat(body.path("resolution").asString()).isEqualTo("1K");
+        assertThat(body.path("output_format").asString()).isEqualTo("png");
+        assertThat(body.path("enable_web_search").asBoolean(true)).isFalse();
+        assertThat(body.path("enable_image_search").asBoolean(true)).isFalse();
+
+        // a character shot keeps the edit route and its references
+        var character = images.prepare(SHOT, REFERENCES);
+        assertThat(character.price().route()).isEqualTo("fal:" + ProviderInputs.NANO_BANANA_EDIT);
+    }
+
+    @Test
+    void withoutTheTextSkuOrWithACharacterAShotWithoutReferencesIsNeverSent() {
+        assertThat(images().textApproved()).isFalse();
+        assertThatThrownBy(() -> images().prepare(TEXT_SHOT, List.of())).isInstanceOf(MediaFailure.class)
+                .extracting(e -> ((MediaFailure) e).code()).isEqualTo("MEDIA_PROVIDER_UNAPPROVED");
+        approved = List.of(nano(), nanoText());
+        assertThatThrownBy(() -> images().prepare(SHOT, List.of())).isInstanceOf(MediaFailure.class)
+                .extracting(e -> ((MediaFailure) e).code()).isEqualTo("MEDIA_REFERENCE_REQUIRED");
+        assertThat(http.calls).isEmpty();
+    }
+
+    @Test
+    void aTextJobIsSettledFromTheBillingEventOfTheTextEndpoint() {
+        approved = List.of(nano(), nanoText());
+        when(attempts.dispatchPrice(any(), eq(OP))).thenReturn(new EffectAttemptService.DispatchPrice("REAL",
+                "fal:" + ProviderInputs.NANO_BANANA_TEXT, "fal-2026-12"));
+        String textBilled = billed(80_000_000L).replace(ProviderInputs.NANO_BANANA_EDIT, ProviderInputs.NANO_BANANA_TEXT);
+        http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}")
+                .json(200, textBilled).json(200, result("image/png")).bytes(200, png(768, 1376, 0xddeeff));
+        var produced = (Observation.Produced) poll();
+        assertThat(produced.amount()).isEqualByComparingTo("0.08");
+        assertThat(produced.payloads()).hasSize(2);
+        assertThat(produced.payloads().get(0).lineageJson()).contains("\"endpoint\":\"" + ProviderInputs.NANO_BANANA_TEXT + "\"");
+        assertThat(http.calls.get(2).uri().toString()).isEqualTo("https://api.fal.ai/v1/models/billing-events?endpoint_id="
+                + "fal-ai%2Fnano-banana-2&request_id=" + JOB + "&limit=2");
+        assertThat(http.calls).noneMatch(call -> call.method().equals("POST"));
+
+        // the edit endpoint's billing event is not this text job's charge
+        http.calls.clear();
+        http.json(200, "{\"status\":\"COMPLETED\"}").json(200, "{\"status\":\"COMPLETED\"}").json(200, billed(1L));
+        assertThatThrownBy(() -> poll()).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void theKeptImageMaximumCoversBothNanoRoutes() {
+        approved = List.of(nano("fal-2026-12", "0.08", Instant.parse("2026-12-30T00:00:00Z")), nanoText());
+        assertThat(images().maximumKrw()).isEqualByComparingTo("120");
+        approved = List.of(nanoText());
+        assertThat(images().maximumKrw()).isEqualByComparingTo("120");
+    }
+
     /** The caller's order: the charge (no file read), its commit, then the files under the committed proof. */
     private Observation poll() {
         int before = http.calls.size();

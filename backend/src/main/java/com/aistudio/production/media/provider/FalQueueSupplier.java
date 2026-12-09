@@ -68,14 +68,17 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         if (sku.queueAppPath() == null || !sku.endpoint().startsWith(sku.queueAppPath())) {
             throw new IllegalArgumentException("fal SKU requires its approved queue application path");
         }
-        boolean referenceEdit = ProviderInputs.NANO_BANANA_EDIT.equals(sku.endpoint());
-        if (referenceEdit && (!"fal-ai/nano-banana-2".equals(sku.queueAppPath()) || sku.output() != Output.IMAGE)) {
+        boolean nano = ProviderInputs.nanoBanana(sku.endpoint());
+        if (nano && (!"fal-ai/nano-banana-2".equals(sku.queueAppPath()) || sku.output() != Output.IMAGE)) {
             throw new IllegalArgumentException("Unapproved Nano Banana queue route");
         }
-        // A previously dispatched edit is recoverable without re-reading its original reference files.
-        this.input = referenceEdit && canonicalInput == null ? null : switch (sku.output()) {
-            case IMAGE -> referenceEdit ? json.readValue(canonicalInput, ProviderInputs.ImageEdit.class)
-                    : json.readValue(canonicalInput, ProviderInputs.Image.class);
+        // A previously dispatched Nano image is recoverable without re-reading its original reference files.
+        this.input = nano && canonicalInput == null ? null : switch (sku.output()) {
+            case IMAGE -> ProviderInputs.NANO_BANANA_EDIT.equals(sku.endpoint())
+                    ? json.readValue(canonicalInput, ProviderInputs.ImageEdit.class)
+                    : ProviderInputs.NANO_BANANA_TEXT.equals(sku.endpoint())
+                            ? json.readValue(canonicalInput, ProviderInputs.ImageText.class)
+                            : json.readValue(canonicalInput, ProviderInputs.Image.class);
             case IMAGE_TO_VIDEO -> json.readValue(canonicalInput, ProviderInputs.Video.class);
             default -> throw new IllegalArgumentException("Unsupported fal output " + sku.output());
         };
@@ -112,7 +115,7 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
     }
 
     public void verifyReferenceDispatch() {
-        if (!(input instanceof ProviderInputs.ImageEdit)) {
+        if (!(input instanceof ProviderInputs.ImageEdit || input instanceof ProviderInputs.ImageText)) {
             throw new IllegalStateException("Expected a reference image input");
         }
         quote(); // also refuses an SKU without verified usage rights
@@ -194,6 +197,17 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
                 body.put("enable_web_search", false);
                 body.put("enable_image_search", false);
             }
+            case ProviderInputs.ImageText image -> {
+                body.put("prompt", image.prompt());
+                body.put("num_images", 1);
+                body.put("aspect_ratio", "9:16");
+                body.put("resolution", "1K");
+                body.put("output_format", "png");
+                body.put("sync_mode", false);
+                body.put("limit_generations", true);
+                body.put("enable_web_search", false);
+                body.put("enable_image_search", false);
+            }
             case ProviderInputs.Video video -> {
                 byte[] frame = startFrame(video.startFrameSha256());
                 body.put("prompt", video.prompt());
@@ -223,7 +237,7 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
     }
 
     public void validateReferenceFiles() {
-        if (!(input instanceof ProviderInputs.ImageEdit)) {
+        if (!(input instanceof ProviderInputs.ImageEdit || input instanceof ProviderInputs.ImageText)) {
             throw new IllegalStateException("Expected a reference image input");
         }
         requestBody();
@@ -262,7 +276,7 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         if (!sku.sku().equals(charge.sku())) {
             throw new IllegalArgumentException("Recovery quote SKU differs from the job");
         }
-        if (ProviderInputs.NANO_BANANA_EDIT.equals(sku.endpoint())) {
+        if (ProviderInputs.nanoBanana(sku.endpoint())) {
             return retrieveReferenceEdit(job, charge.priceVersion(), evidenceOnly);
         }
         String currency = charge.currency();
@@ -342,7 +356,7 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
     }
 
     public ProviderResult retrieveReferenceEdit(JobId job, String priceVersion, boolean evidenceOnly) {
-        if (!ProviderInputs.NANO_BANANA_EDIT.equals(sku.endpoint()) || !"USD".equals(sku.currency())) {
+        if (!ProviderInputs.nanoBanana(sku.endpoint()) || !"USD".equals(sku.currency())) {
             throw new IllegalArgumentException("Expected the approved USD image edit route");
         }
         String id = own(job);
@@ -362,7 +376,7 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
 
     /** An already-dispatched edit can be billed even after its queue result has expired. */
     public ExecutionProof referenceBilling(JobId job, java.time.Instant dispatchedAt) {
-        if (!ProviderInputs.NANO_BANANA_EDIT.equals(sku.endpoint()) || !"USD".equals(sku.currency())) {
+        if (!ProviderInputs.nanoBanana(sku.endpoint()) || !"USD".equals(sku.currency())) {
             throw new IllegalArgumentException("Expected the approved USD image edit route");
         }
         String id = own(job);
