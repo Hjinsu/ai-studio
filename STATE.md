@@ -1,6 +1,16 @@
 # 작업 상태
 
-## 2026-12-09 오후 · Worker 실패 진단 기록 (회사 PC, 브랜치 `fix/worker-failure-diagnostics`, 미커밋)
+## 2026-12-09 저녁 · 프롬프트 v5 병합·회사 PC 배포와 종료 (인수인계)
+
+- 사용자 승인: 대체 표현 추가 3개·희극 Skill 변경·v5 적용 범위 유지, CI 확인 후 PR 병합(`fix/worker-failure-diagnostics` → `feat/v2-05c-local-worker`), 회사 PC 배포.
+- 배포 전 확인: 진행 중 worker_run 0, provider_operation 0, budget_reservation 0, production_provider_job 0, production_spending_hold 0.
+- 설정: `daily-request-limit=1`로 복구(백업 `.pre-limit1-20261209`). CLI 타임아웃 PT7M·L2 정책·비용 상한 3,000/10,000/100,000원 불변.
+- 지출 스위치: 배포 시점 ON(12-09 01:47 "영상제작 시작"). 관리자 화면에서만 바꿀 수 있어(감사 기록, DB 직접 수정 금지) **사용자가 웹에서 OFF** 하도록 남김.
+- 배포 절차: 서버 정지 → 작업 트리를 `feat/v2-05c-local-worker` 최신으로 → bootJar → `start-production.ps1`. 기동 후 화면의 기동 확인은 사용자 몫.
+- 요청 상태: #8은 SCENES 시도 소진으로 복구 불가(RUNNING·권한 PAUSED, 취소 여부 미결정). #4·#6·#7은 취소 후 RECOVERY_REQUIRED(비용 0). 첫 영상은 아직 완성되지 않았다.
+- 집 PC 다음 작업: `git fetch` 후 `feat/v2-05c-local-worker` 최신 커밋으로 이어가기. 미결: Codex 독립 리뷰(#20~#27과 이번 PR, V2-03 숫자 규칙 재개방 포함), USAGE_LIMIT 오분류, V30 HOLD_HUMAN 빈틈, 실패 화면·재시도 버튼, #8 취소 여부, 통합 테스트(Docker) 미실행분 확인.
+
+## 2026-12-09 오후 · Worker 실패 진단 기록 (회사 PC, 브랜치 `fix/worker-failure-diagnostics`)
 
 - 경과: 요청 #4 SCRIPT/SCENES TIMEOUT(2분 기본값) → `cli-timeout=PT7M`. 사용자가 정책을 L1으로 바꿔 #4 권한 REVOKED(정책 변경은 ACTIVE/PAUSED 권한 일괄 철회). 정식 절차: 한도 4(오늘만, 백업 `.pre-limit4-20261209`) → #5 L1 시험 성공·검증 → L2 v6 → #6 제작. #4·#5는 취소되지 않고 RUNNING으로 남음.
 - #6 RESEARCH: 시도 1 작성 FAILED, 2 검수 FAILED, 3 작성 FAILED(82~184초, 타임아웃 아님). 사용자 재개 3회로 단계 시도 3/`MAX_ATTEMPTS`=3 소진 → `ATTEMPTS_EXHAUSTED`, 더 이상 교환 발행 없음(화면 복구 불가). 오늘 한도 4건 소진.
