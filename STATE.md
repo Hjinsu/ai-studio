@@ -9,6 +9,7 @@
 - 이후(사용자 승인): 일일 한도 5(오늘만, 백업 `.pre-limit5-20261209`), 재시작. #4·#5·#6은 실행 중 Worker 작업·provider_operation·provider_job·예산 예약 0건 확인 후 사용자가 화면에서 정상 취소. L2 정책(v6)·타임아웃 7분·비용 상한 유지.
 - 진단 결과(요청 #7 SCRIPT): 13:58 작성 FAILED = Claude 구독 5시간 사용 한도(exit 1, "You've hit your 5-hour limit", USAGE_LIMIT로 분류되지 않음 → 첫 영상 후 제안). 14:28 검수 FAILED = Claude 검수가 JSON을 ```json 블록으로 감쌈. 승인된 최소 수정 `5962789`: `SubscriptionCli.unfence`가 응답 전체를 감싼 단일 코드 블록만 제거(내용·서버 검증 불변). 테스트 `com.aistudio.localworker.*` 27/27. bootJar·재시작, #7 SCRIPT 시도 2/3·PAUSED·L2 v6·비용 0건 유지 확인.
 - #7 재개 후 대본 작성·검수 OK, 판정 REVISE(78) → REVISION_REQUIRED인데 단계 시도 3/3 소진으로 정지(수정 횟수 2회와 단계 시도 3회가 따로 계산되는 빈틈). HOLD_HUMAN 전환은 V21 트리거가 REVISION_REQUIRED→HOLD_HUMAN을 막아 V30 필요 → 사용자 보류. 사용자 승인: #7 취소(화면), 한도 6(오늘만, 백업 `.pre-limit6-20261209`), 재시작. 타임아웃은 PT7M 그대로(사용자 메시지의 "10분"은 확인 필요).
+- #8: 대본 수정 2회 후 HOLD_HUMAN(87점). 사람 승인 시 "The script fails a required server check" — `SpeechTiming`이 지침의 `<short pause>`/`<long pause>`를 단어로 세어 66.9초로 추정(선언 57초, 오차 10% 초과). 승인된 수정: 태그를 단어에서 제외하고 short 150ms·long 350ms를 태그마다 1회 더함(기존 기준 불변). `SpeechTimingTest` 2개 추가, `com.aistudio.production.stage.*` 통과. #8 실제 입력·대본으로 서버 검사 1회 확인: 추정 63,040ms, blocked=false(권고 HOOK_TOO_LONG만). bootJar·재시작.
 - 다음: 사용자 기동 확인. 다음 FAILED 발생 시 로그 `LOCAL_WORKER_CLI_FAILED` 줄로 원인 확정 후 그 원인만 최소 수정. #6 재진행·신규 요청·한도 변경·화면 개선·단계 재실행은 미승인. 첫 영상 후 한도 1 복구. 커밋·PR·Codex 리뷰 미실시.
 
 ## 2026-12-09 · PR #27 병합과 회사 PC 반영 (RESEARCH 자동 수집)
