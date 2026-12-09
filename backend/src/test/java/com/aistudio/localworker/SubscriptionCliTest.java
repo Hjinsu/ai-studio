@@ -519,6 +519,34 @@ class SubscriptionCliTest {
     }
 
     @Test
+    void aClaudeAnswerWrappedInOneJsonCodeBlockIsReadWithoutTheWrapper() throws Exception {
+        String inner = "{\"reviewer\":\"claude\",\"score\":78,\"note\":\"keep `ticks` and ```fences``` text? no\"}";
+        String fenced = "```json\n{\"reviewer\":\"claude\",\"score\":78,\"verdict\":\"REVISE\"}\n```";
+        var mapper = JsonMapper.builder().build();
+        java.util.function.Function<String, CliRunner.Result> run = answer -> {
+            try {
+                var cli = new SubscriptionCli(mapper, pin("claude.exe"), pin("codex.exe"), pin("node.exe"),
+                        (arguments, prompt, cancelled) -> new CliRunner.Result(CliRunner.Exit.OK,
+                                mapper.writeValueAsString(Map.of("type", "result", "subtype", "success",
+                                        "is_error", false, "result", answer)), 5));
+                return cli.run("CLAUDE", Map.of("request", "x"), () -> false);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+
+        assertThat(run.apply(fenced)).isEqualTo(new CliRunner.Result(CliRunner.Exit.OK,
+                "{\"reviewer\":\"claude\",\"score\":78,\"verdict\":\"REVISE\"}", 5));
+        assertThat(run.apply("```\n{\"a\":1}\n```\n").output()).isEqualTo("{\"a\":1}");
+        assertThat(run.apply("{\"a\":1}").output()).isEqualTo("{\"a\":1}");
+        // anything but one outer block keeps failing as before
+        assertThat(run.apply("Here it is:\n```json\n{\"a\":1}\n```").exit()).isEqualTo(CliRunner.Exit.FAILED);
+        assertThat(run.apply("```json\n{\"a\":1}\n```\n```json\n{\"b\":2}\n```").exit())
+                .isEqualTo(CliRunner.Exit.FAILED);
+        assertThat(SubscriptionCli.unfence(inner)).isEqualTo(inner);
+    }
+
+    @Test
     void theWorkerGivesNoCliARequestWhoseGuidanceOrInstructionsDifferFromTheirHash() {
         String guidance = com.aistudio.production.content.GuidancePacks
                 .editGuidance("edit-director-guidance-2").text();
