@@ -1,5 +1,14 @@
 # 작업 상태
 
+## 2026-12-10 새벽 · Nano Banana 2 Text-to-Image 청구 검증 (집 PC)
+
+- 사용자 승인: 실제 유료 검증 호출 1건(1K·1장·$0.08), 청구 대조 성공 시 `billing-reconciled=true`. 추가 호출·자동 재시도·코드 수정·신규 요청 금지. 1차 승인 호출은 기존 fal 키가 모델 권한 없음(HTTP 403 `resource_restricted`, 청구 0건 확인)으로 거부 → 사용자가 새 fal 미디어 키 발급·교체(`fal.key`, 청구 조회 키 유지) 후 1건 재승인.
+- 절차: 12-08 Edit 검증과 같은 앱 외부 1회 호출. 요청 형식은 앱(`FalQueueSupplier` ImageText, `NanoBananaSceneImages.prompt`)과 같고 #5 s1-a 프롬프트 사용. POST 1회, 재시도 없음.
+- 결과: 요청 `01a25baf-e8d5-7882-8aab-512f1c724590`, 엔드포인트 `fal-ai/nano-banana-2`, Billing Events 1행 1 images·단가 $0.08·할인 0·합계 $0.08(nanoUSD 80,000,000) → 요청 ID·엔드포인트·금액 일치. 출력 PNG 768x1376. 증거 `%USERPROFILE%\AI-Studio-RealTest\evidence
+ano-banana-text-billing-20261210\`(SHA256SUMS, 1차 거부분 포함).
+- 지출: **앱 원장 밖 $0.08(예약 환율 1,851.3원 기준 약 148원)** — 오늘 실제 지출에 포함해 계산한다. 결과 이미지는 앱 발송 기록이 없어 정책상 #5에 재사용하지 않는다.
+- 설정: 백업 `application-source.properties.pre-reconciled-20261210` 후 `skus[3].billing-reconciled=true`. 정지 → `start-production.ps1`(health UP, 01:44 KST). 사용자 기동 확인 필요. #5는 TTS `MEDIA_REFERENCE_REQUIRED`·비용 0 그대로이며 화면 "계속"으로 재개한다.
+
 ## 2026-12-10 새벽 · MEDIA_REFERENCE_REQUIRED 계속 허용 (집 PC, 브랜치 `fix/v2-05c-reference-hold-resume`)
 
 - PR #29(text-to-image) 배포 기록: CI 7/7 통과 후 병합 `e06563c`. 집 PC 진행 중 작업 0건(RUNNING 단계·열린 예약 0) 확인 → 정지 → 작업 트리 ff → `bootJar` → `start-production.ps1`(health UP, 00:59 KST 기동). 설정 백업 `application-source.properties.pre-nano-text-20261210`, `skus[3]`(`fal-ai/nano-banana-2`, USD 0.08/IMAGE) 추가. 주의: `start-production.ps1`은 `-Build` 없이는 빌드하지 않으므로 `bootJar`를 먼저 실행한다. 첫 시도에서 서버가 정지되지 않은 채 옛 jar로 재기동되어 다시 정지 후 기동했다.
