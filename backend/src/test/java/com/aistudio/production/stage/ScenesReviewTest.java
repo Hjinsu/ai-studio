@@ -214,56 +214,13 @@ class ScenesReviewTest {
 
     @Test
     void numericFramingInstructionsStillRequireNarration() {
-        // 2026-12-09 (user-approved): a sentence made only of format and style words is a format instruction
-        for (String format : List.of("Vertical 9:16", "Aspect ratio 9:16", "9:16 composition",
+        for (String framing : List.of("Vertical 9:16", "Aspect ratio 9:16", "9:16 composition",
                 "Portrait framing 9:16", "Vertical 9:16 frame", "9:16 vertical composition",
-                "A cinematic view of Venus. Aspect ratio 9:16.", "Aspect ratio: 9:16")) {
-            assertThat(newFacts(prompt(0, format))).as(format).isEmpty();
-        }
-        // any subject or other word in the same sentence keeps the ratio under review, as in V2-03
-        for (String framing : List.of("Venus (vertical 9:16)",
+                "A cinematic view of Venus. Aspect ratio 9:16.", "Aspect ratio: 9:16", "Venus (vertical 9:16)",
                 "Flat infographic of Venus, in a 9:16 aspect ratio", "Flat infographic of Venus, vertical format 9:16",
                 "Venus; portrait 9 : 16; soft light", "Venus horizon\nvertical 9:16 composition")) {
             assertThat(newFacts(prompt(0, framing))).as(framing).containsExactly("9", "16");
         }
-    }
-
-    /** The image prompts and direction of request #8's two rejected SCENES results (2026-12-09). */
-    @Test
-    void videoFormatAndShotLabelsInAFormatOnlySentenceAreNotFacts() {
-        // a format phrase joined to scene content by ; or , is not separated from it (the V2-03 bypass class)
-        assertThat(newFacts(prompt(0, "NOVA tips a cup over bread dough; medium close, warm window light from frame "
-                + "left; stylized 3D animated cinematic comedy look, vertical 9:16."))).containsExactly("3", "9", "16");
-        for (String format : List.of(
-                "Stylized 3D animated cinematic comedy, vertical 9:16. Close insert: a clear unmarked glass cup.",
-                "2D illustration, 1080 x 1920, 30 FPS. NOVA at the sink.", "3-D render, widescreen 16:9.")) {
-            assertThat(prompt(0, format).findings()).as(format).isEmpty();
-        }
-        assertThat(newFacts(review(with(list -> {
-            Scene s = list.get(0);
-            list.set(0, new Scene(s.id(), s.order(), s.segmentIds(), s.estimatedDurationMs(), s.narration(),
-                    s.visualDescription(), s.imagePrompt(), "[CAUSE FIRST] Shot 1: NOVA nudges the ball. Short "
-                            + "time-jump cut to shot 2: NOVA already holding the soap bottle.",
-                    s.transition(), s.subtitleText()));
-            return list;
-        })))).isEmpty();
-    }
-
-    @Test
-    void formatTermsNeverCoverAFactInTheSameSentence() {
-        assertThat(newFacts(prompt(0, "Stylized 3D model of Venus with 470 degree clouds, vertical 9:16")))
-                .containsExactly("3", "470", "9", "16");
-        assertThat(newFacts(prompt(0, "The tower is 1080 x 1920 metres"))).containsExactly("1080", "1920");
-        assertThat(newFacts(prompt(0, "Venus spins at 30 fps"))).containsExactly("30");
-        assertThat(newFacts(prompt(0, "Vertical 9:16. Venus has 16 moons."))).containsExactly("16");
-        assertThat(newFacts(prompt(0, "Shot 1 shows 16 moons"))).containsExactly("1", "16");
-        assertThat(newFacts(prompt(0, "Shot 47: Venus"))).containsExactly("47");
-        assertThat(newFacts(prompt(0, "3D"))).isEmpty();
-        // only the fixed acting term "double-take" is exempt; any other "double" is still the number two
-        assertThat(newFacts(prompt(0, "NOVA leans back, then in again, double-take."))).isEmpty();
-        assertThat(newFacts(prompt(0, "NOVA does a double take"))).containsExactly("2");
-        assertThat(newFacts(prompt(0, "Venus doubles in size, a double-sized planet"))).containsExactly("2");
-        assertThat(newFacts(prompt(0, "Cinematic 3D, aspect 9:16.5"))).containsExactly("3", "9", "16.5");
     }
 
     @Test

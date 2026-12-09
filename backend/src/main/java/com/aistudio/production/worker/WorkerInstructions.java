@@ -62,7 +62,7 @@ public final class WorkerInstructions {
 
     /**
      * @param researchEvidence the server collects RESEARCH evidence for the request: an expert request freezes
-     *        {@code ifnova-expert-prompts-4} instead of the default version
+     *        {@code ifnova-expert-prompts-5} instead of the default version
      */
     public static com.aistudio.production.contract.FrozenPrompts freezeAttempts(RealMediaProfile profile,
             boolean researchEvidence) {

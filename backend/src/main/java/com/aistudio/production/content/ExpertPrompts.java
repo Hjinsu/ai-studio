@@ -30,21 +30,30 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>{@code ifnova-expert-prompts-4} (V2-05C-RESEARCH-EVIDENCE) is version 3 with only the RESEARCH author, review
  * and contract changed: RESEARCH cites only the evidence the server collected for the request. Only requests created
  * while automatic research collection is enabled freeze it; the others keep version 3.
+ *
+ * <p>{@code ifnova-expert-prompts-5} (2026-12-09, user-approved) is version 4 with only the common Shorts contract
+ * and the SCENES author, review and contract changed, plus the Skill pack {@code ifnova-expert-skills-3}: the video
+ * format is left to the programme settings and scene and shot text carries no number the narration lacks, with the
+ * forbidden expressions and their replacements listed. It replaces version 4 for requests created while research
+ * collection is enabled; requests that froze version 4 keep it.
  */
 public final class ExpertPrompts {
     public static final String VERSION_1 = "ifnova-expert-prompts-1";
     public static final String VERSION_2 = "ifnova-expert-prompts-2";
     public static final String VERSION_3 = "ifnova-expert-prompts-3";
     public static final String VERSION_4 = "ifnova-expert-prompts-4";
+    public static final String VERSION_5 = "ifnova-expert-prompts-5";
     /** The version new requests freeze when the server does not collect research evidence. */
     public static final String VERSION = VERSION_3;
     public static final String FIELD = "expertPrompts";
     private static final String ROOT = "/worker/instructions/" + VERSION_1 + "/";
     private static final String ROOT_3 = "/worker/instructions/" + VERSION_3 + "/";
     private static final String ROOT_4 = "/worker/instructions/" + VERSION_4 + "/";
+    private static final String ROOT_5 = "/worker/instructions/" + VERSION_5 + "/";
     private static final String MANIFEST_SHA = "7af1277d0ca21db0308a4a84eae0a6843b770fc04f0a86ca20ab725598339397";
     static final String MANIFEST_3_SHA = "733aedaa80315beba83ad8f2e14c38d355d735033bd85a7b171647952b5c98cc";
     static final String MANIFEST_4_SHA = "428889ba8d8f812237711adbb10ed02714fa3336e1b29a6897ee3600c3476c98";
+    static final String MANIFEST_5_SHA = "3488065a9a29c4394fc3ed08bba6b37fe3454238ebd2095829f7a05a17a820f2";
     private static final String YOUTUBE_SHA = "1dfc3dcbfebd0a574947049a2e1f1383a703c231571305cde5e1651e5a1cd51a";
     public static final String SKILLS = "/content-intelligence/expert-skills/";
     static final String SKILLS_VERSION = "ifnova-expert-skills-1";
@@ -52,6 +61,9 @@ public final class ExpertPrompts {
     public static final String SKILLS_2 = "/content-intelligence/expert-skills-2/";
     static final String SKILLS_2_VERSION = "ifnova-expert-skills-2";
     static final String SKILLS_2_SHA = "e3c44dfe3ad1b68372118222d9cd200703aec79f0ec73a6cf8e9d3c6b81733f5";
+    public static final String SKILLS_3 = "/content-intelligence/expert-skills-3/";
+    static final String SKILLS_3_VERSION = "ifnova-expert-skills-3";
+    static final String SKILLS_3_SHA = "75d0766e7a48ab359f7ecab2732ee3d2fff404423cd2fe7550234a1e4c26f359";
     /** Version 2 binds the role manifest and the Skill pack digest. */
     static final String VERSION_2_SHA = GuidancePacks.sha256(VERSION_2 + "\n" + MANIFEST_SHA + "\n" + SKILLS_SHA + "\n");
     /** Version 3 binds its own role manifest and the second Skill pack digest. */
@@ -59,6 +71,9 @@ public final class ExpertPrompts {
             + "\n");
     /** Version 4 binds its own role manifest and the second Skill pack digest. */
     static final String VERSION_4_SHA = GuidancePacks.sha256(VERSION_4 + "\n" + MANIFEST_4_SHA + "\n" + SKILLS_2_SHA
+            + "\n");
+    /** Version 5 binds its own role manifest and the third Skill pack digest. */
+    static final String VERSION_5_SHA = GuidancePacks.sha256(VERSION_5 + "\n" + MANIFEST_5_SHA + "\n" + SKILLS_3_SHA
             + "\n");
 
     /** Where Skill text is used: a planning stage, EDIT, or one Vision kind. */
@@ -92,15 +107,20 @@ public final class ExpertPrompts {
         return forVersion(VERSION);
     }
 
-    /** The selection a new request freezes: version 4 when the server collects research evidence for it. */
+    /** The selection a new request freezes: version 5 when the server collects research evidence for it. */
     public static Selection current(boolean researchEvidence) {
-        return forVersion(researchEvidence ? VERSION_4 : VERSION);
+        return forVersion(researchEvidence ? VERSION_5 : VERSION);
+    }
+
+    /** Whether a request that froze {@code version} receives server-collected RESEARCH evidence. */
+    public static boolean collectsResearch(String version) {
+        return VERSION_4.equals(version) || VERSION_5.equals(version);
     }
 
     /** Whether {@code version} names a bundled expert prompt set. */
     public static boolean isVersion(String version) {
         return VERSION_1.equals(version) || VERSION_2.equals(version) || VERSION_3.equals(version)
-                || VERSION_4.equals(version);
+                || VERSION_4.equals(version) || VERSION_5.equals(version);
     }
 
     /** The bundled selection of a version; EDIT requests carry only the version and resolve it here. */
@@ -116,6 +136,9 @@ public final class ExpertPrompts {
         }
         if (VERSION_4.equals(version)) {
             return new Selection(VERSION_4, VERSION_4_SHA);
+        }
+        if (VERSION_5.equals(version)) {
+            return new Selection(VERSION_5, VERSION_5_SHA);
         }
         throw new IllegalArgumentException("Unsupported expert prompt set");
     }
@@ -134,6 +157,7 @@ public final class ExpertPrompts {
         return switch (version) {
             case VERSION_2 -> Skills.PACK;
             case VERSION_3, VERSION_4 -> Skills2.PACK;
+            case VERSION_5 -> Skills3.PACK;
             default -> null;
         };
     }
@@ -143,6 +167,7 @@ public final class ExpertPrompts {
         return switch (version) {
             case VERSION_3 -> Pack3.TEXT;
             case VERSION_4 -> Pack4.TEXT;
+            case VERSION_5 -> Pack5.TEXT;
             default -> Pack.TEXT;
         };
     }
@@ -239,6 +264,10 @@ public final class ExpertPrompts {
         private static final GuidancePacks.Pack PACK = loadSkills(SKILLS_2, SKILLS_2_VERSION, SKILLS_2_SHA);
     }
 
+    private static final class Skills3 {
+        private static final GuidancePacks.Pack PACK = loadSkills(SKILLS_3, SKILLS_3_VERSION, SKILLS_3_SHA);
+    }
+
     private static GuidancePacks.Pack loadSkills(String root, String version, String sha) {
         var pack = GuidancePacks.load(root);
         if (!version.equals(pack.version()) || !sha.equals(pack.sha256())) {
@@ -257,6 +286,10 @@ public final class ExpertPrompts {
 
     private static final class Pack4 {
         private static final Map<String, String> TEXT = loadRoles(ROOT_4, MANIFEST_4_SHA);
+    }
+
+    private static final class Pack5 {
+        private static final Map<String, String> TEXT = loadRoles(ROOT_5, MANIFEST_5_SHA);
     }
 
     private static Map<String, String> loadRoles(String root, String manifestSha) {
