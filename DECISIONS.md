@@ -1,5 +1,28 @@
 # 결정 기록
 
+## V2-05C RESEARCH 자동 과학 자료 조사 · 승인·구현 (2026-12-08, Claude Code, Codex 검수 필요)
+
+- 사용자 승인(2026-12-08, 구현 승인): 아래 제안을 구현한다. Claude WebSearch·Codex web_search는 구현하지 않는다. 유료 검색 API, 유료 계정 전환, 선불 크레딧, 자동 결제는 금지한다.
+- 구현에서 정한 규칙(IMPLEMENTED, [구현 결과](docs/v2/V2-05C_RESEARCH_EVIDENCE_DESIGN.md#8-구현-결과-2026-12-08)):
+  - 수집 시점: SELECT 직전, 로컬 Worker 허브가 근거 상태를 확인하고 백그라운드 스레드 1개에서 수집한다. DB 트랜잭션·요청 lease·Worker 클레임 밖이다.
+  - 후보 전환: AUTO는 READY 근거가 있는 최상위 적격 후보를 고른다. 최대 2개 후보(전환 1회)까지 시도하고 둘 다 실패하면 `EVIDENCE_UNAVAILABLE`로 보류한다. MANUAL은 사용자가 고른 후보만 수집하고 실패하면 보류한다(대체하지 않음). 시도한 후보와 사유는 `request_evidence_pack`과 로그에 남는다.
+  - 상한: 요청당 외부 호출 30회(후보 전환·재시작에도 초기화하지 않음), 후보당 15회, 질문 4개, 질문당 문서 3건, 묶음당 문서 12건, 문서 본문 64K자, 발췌 문서당 2개·각 1,500자, 1회 수집 150초, 호출당 10초, 응답 512KB, 해제 후 2MB.
+  - 무료 사용량 보호: 자료원별 일일 상한(OpenAlex·Crossref 300, arXiv·Wikipedia 100). 429·402·403이면 그 UTC 날짜에 다시 호출하지 않는다(429는 5초 이내 Retry-After일 때만 1회 재시도). 자료원 간격 OpenAlex 0.2초, Crossref 1.1초, arXiv 3.1초, Wikipedia 1초.
+  - 연락처: User-Agent는 프로젝트 식별 문자열이다. 선택 설정 `contact-url`은 https 프로젝트 페이지만 허용하고 `@`를 거부한다(개인 이메일 금지). Crossref는 mailto 없이 공개 풀을 쓴다. Wikipedia는 `contact-url`이 없으면 켤 수 없다.
+  - 근거 등급: OpenAlex 학술지 논문·Crossref journal-article은 PEER_REVIEWED, arXiv·저장소는 PREPRINT, Wikipedia는 REFERENCE다. 대본 핵심 FACT는 PEER_REVIEWED 문서의 발췌로 뒷받침되어야 한다(`CORE_EVIDENCE_TIER`). 초록·발췌 없는 메타데이터만 있는 항목은 문서가 되지 않는다.
+  - 계약: 지시문 4(`ifnova-expert-prompts-4`)는 수집이 켜진 상태에서 만든 요청에만 동결된다. 그 요청의 `ResearchInput`에 `evidence`(묶음 해시·문서·발췌)를 싣고 입력 버전 `research-evidence-1`을 쓴다. 기존 요청의 입력·지시문·SHA·결과는 바뀌지 않는다. 검수는 그 묶음 문서와 실제 전달된 발췌만 인정한다.
+  - CLI: `.cmd`·`.bat`·`.ps1` 고정은 해시가 맞아도 거부한다(Worker 실행과 서버 게이트 모두). 실행 파일을 바꾸면 고정 SHA를 다시 등록하고 구독 확인을 새로 등록해야 한다.
+- 이전 제안 「RESEARCH 검증 원문 전달」은 이 결정으로 대체한다. `research-verified` 수동 가져오기는 기존 요청용으로 그대로 둔다.
+- 사용자 승인(2026-12-08, 설계 단계): What If 방향과 DISCOVER A안, RESEARCH 문서 재로딩·Worker 자료 전달 방향. 단, 사람이 소재마다 자료를 찾거나 등록하지 않는 자동 조사를 목표로 한다. 유료 검색 API는 승인하지 않는다.
+- 제안: [설계](docs/v2/V2-05C_RESEARCH_EVIDENCE_DESIGN.md).
+  - 서버가 무료 구조화 API(OpenAlex, Crossref, arXiv, Wikipedia)에서 `evidencePlan` 질문으로 자료를 검색한다.
+  - 원문은 서버가 허용 도메인에서 직접 가져와 해시와 함께 DB(V29)에 저장한다.
+  - 요청별 근거 묶음으로 고정한 뒤 RESEARCH Worker 입력(신규 버전)에 싣는다.
+  - AI 웹 도구는 원문 근거로 쓰지 않는다. 출처 후보 제안은 선택 기능이며 기본 OFF다.
+  - 기존 검수 규칙, 예산, 12개 역할·9개 Skill, What If 방향은 유지한다.
+- 함께 제안: Claude CLI 고정 대상을 `claude.cmd`에서 `claude.exe`로 바꾸고, 배치·스크립트 파일 고정을 거부한다. 집 PC Vision은 신규 시험으로 준비한다.
+- Codex 검수 범위: V29와 권한, `ResearchInput` 신규 버전, 채택 비교, 네트워크 경계(SSRF·redirect·상한), 실행기 발행 전 준비와 재시작 복구, 지시문 4, CLI 고정 보호.
+
 ## V2-05C RESEARCH 검증 원문 전달 · 제안 (2026-12-08, Claude Code, 사용자 결정 필요)
 
 **문제.** 운영 Worker의 RESEARCH는 현재 구조로는 통과할 수 없다.

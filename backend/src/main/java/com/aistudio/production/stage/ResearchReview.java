@@ -51,7 +51,9 @@ public final class ResearchReview {
             findings.block("RESEARCH_STRUCTURE", "research", List.of(), "Return a research result.");
             return findings.validation();
         }
-        boolean fixtureEvidence = PlanningReview.fakeRun(input);
+        boolean fixtureEvidence = PlanningReview.fakeRun(input) && input.evidence() == null;
+        TrustedDocuments documents = documents(input);
+        Map<String, String> tiers = tiers(input);
         if (!TextSimilarity.normalized(input.question()).equals(TextSimilarity.normalized(research.question()))
                 || !TextSimilarity.normalized(input.angle()).equals(TextSimilarity.normalized(research.angle()))) {
             findings.block("RESEARCH_INPUT_MISMATCH", "research.question", List.of(),
@@ -59,7 +61,7 @@ public final class ResearchReview {
         }
         Map<String, Source> sources = sources(research, findings);
         Map<String, Optional<TrustedDocuments.Document>> held = new HashMap<>();
-        sources.forEach((id, source) -> held.put(id, held(source)));
+        sources.forEach((id, source) -> held.put(id, held(documents, source)));
         sources.forEach((id, source) -> checkSource(source, held.get(id), findings));
 
         Set<String> core = new HashSet<>(list(research.scriptClaimIds()));
@@ -74,7 +76,7 @@ public final class ResearchReview {
                         "Give every claim a unique id, a kind and its text.");
                 continue;
             }
-            Support support = support(claim, sources, held, fixtureEvidence, findings);
+            Support support = support(claim, sources, held, fixtureEvidence, tiers, findings);
             boolean isCore = core.contains(claim.id());
             switch (claim.kind()) {
                 case FACT -> {
@@ -84,6 +86,10 @@ public final class ResearchReview {
                     } else if (isCore && !support.supported()) {
                         findings.block("CORE_EVIDENCE_INSUFFICIENT", location, support.references(),
                                 "Find a held source whose excerpt supports this fact, or drop it from the script.");
+                    } else if (isCore && !support.peerReviewed()) {
+                        findings.block("CORE_EVIDENCE_TIER", location, support.references(),
+                                "A core fact needs a peer-reviewed source; preprints and reference works alone "
+                                        + "cannot carry it.");
                     } else if (isCore) {
                         supportedCoreFact = true;
                     } else if (!support.supported() || support.contradicted()) {
@@ -115,7 +121,8 @@ public final class ResearchReview {
                         "Only list claims that exist in the research.");
             }
         }
-        if (!supportedCoreFact && !findings.hasBlock("CORE_EVIDENCE_INSUFFICIENT")) {
+        if (!supportedCoreFact && !findings.hasBlock("CORE_EVIDENCE_INSUFFICIENT")
+                && !findings.hasBlock("CORE_EVIDENCE_TIER")) {
             findings.block("CORE_EVIDENCE_INSUFFICIENT", "research.scriptClaimIds", List.copyOf(core),
                     "The explanation needs at least one supported fact before a script is written.");
         }
@@ -127,12 +134,14 @@ public final class ResearchReview {
         return findings.validation();
     }
 
-    record Support(boolean supported, boolean contradicted, List<String> references) {}
+    record Support(boolean supported, boolean contradicted, boolean peerReviewed, List<String> references) {}
 
     private Support support(Claim claim, Map<String, Source> sources,
-            Map<String, Optional<TrustedDocuments.Document>> held, boolean fixtureEvidence, Findings findings) {
+            Map<String, Optional<TrustedDocuments.Document>> held, boolean fixtureEvidence, Map<String, String> tiers,
+            Findings findings) {
         boolean supported = false;
         boolean contradicted = false;
+        boolean peerReviewed = false;
         List<String> references = list(claim.evidenceRefs()).stream().map(EvidenceRef::sourceId)
                 .filter(java.util.Objects::nonNull).toList();
         for (EvidenceRef ref : list(claim.evidenceRefs())) {
@@ -157,8 +166,11 @@ public final class ResearchReview {
             }
             supported |= ref.relation() == Relation.SUPPORTS;
             contradicted |= ref.relation() == Relation.CONTRADICTS;
+            // without a pack (before expert prompts 4) there is no tier rule
+            peerReviewed |= ref.relation() == Relation.SUPPORTS && (tiers.isEmpty()
+                    || "PEER_REVIEWED".equals(tiers.get(document.get().documentHash())));
         }
-        return new Support(supported, contradicted, references);
+        return new Support(supported, contradicted, peerReviewed, references);
     }
 
     private static boolean usable(Source source, TrustedDocuments.Document document, boolean fixtureEvidence) {
@@ -181,7 +193,35 @@ public final class ResearchReview {
         return sources;
     }
 
-    private Optional<TrustedDocuments.Document> held(Source source) {
+    /**
+     * With an evidence pack only that pack counts: its documents are the ones the server froze for this request,
+     * and their text is just the excerpts RESEARCH was given, so a quote must come from what it actually read.
+     */
+    private TrustedDocuments documents(ResearchInput input) {
+        if (input.evidence() == null) {
+            return documents;
+        }
+        Map<String, TrustedDocuments.Document> pack = new HashMap<>();
+        for (var document : list(input.evidence().documents())) {
+            String text = String.join("\u0000", list(document.excerpts()).stream()
+                    .map(excerpt -> excerpt.text()).toList());
+            pack.put(document.documentHash(), new TrustedDocuments.Document(document.documentHash(),
+                    document.url(), document.title(), document.publisher(), text, false));
+        }
+        return hash -> Optional.ofNullable(pack.get(hash));
+    }
+
+    private static Map<String, String> tiers(ResearchInput input) {
+        Map<String, String> tiers = new HashMap<>();
+        if (input.evidence() != null) {
+            for (var document : list(input.evidence().documents())) {
+                tiers.put(document.documentHash(), String.valueOf(document.tier()));
+            }
+        }
+        return tiers;
+    }
+
+    private static Optional<TrustedDocuments.Document> held(TrustedDocuments documents, Source source) {
         if (source.origin() != SourceOrigin.RETRIEVED && source.origin() != SourceOrigin.FIXTURE
                 || blank(source.documentHash())) {
             return Optional.empty();

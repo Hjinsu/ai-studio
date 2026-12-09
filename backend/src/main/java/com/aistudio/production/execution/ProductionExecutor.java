@@ -892,6 +892,39 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
     }
 
     public boolean selectWorker(ProductionCostPort.StepOwner owner, java.util.function.BooleanSupplier permitted) {
+        return selectWorker(owner, permitted, evidenceFilter(owner.requestId())) == WorkerSelect.SELECTED;
+    }
+
+    private com.aistudio.production.research.ResearchEvidence evidence;
+
+    /** V2-05C: with it, no SELECT path can link a version 4 request's candidate that lacks READY evidence. */
+    public ProductionExecutor withEvidence(com.aistudio.production.research.ResearchEvidence evidence) {
+        this.evidence = evidence;
+        return this;
+    }
+
+    private java.util.function.IntPredicate evidenceFilter(long requestId) {
+        if (evidence == null) {
+            return null;
+        }
+        var status = evidence.status(requestId);
+        return status.state() == com.aistudio.production.research.ResearchEvidence.State.NOT_REQUIRED ? null
+                : status.ready()::contains;
+    }
+
+    public WorkerSelect selectWorker(ProductionCostPort.StepOwner owner, java.util.function.IntPredicate evidenceReady) {
+        return selectWorker(owner, () -> !mapper.realAutomationManaged(owner.requestId()), evidenceReady);
+    }
+
+    /** Result of a Worker SELECT that may only choose candidates with a READY evidence pack (V2-05C). */
+    public enum WorkerSelect { SELECTED, NOT_SELECTED, EVIDENCE_MISSING }
+
+    /**
+     * @param evidenceReady when not null, only candidates it accepts may be linked: AUTO takes the best ranked
+     *     candidate with READY evidence, MANUAL keeps the requester's choice and never substitutes another
+     */
+    public WorkerSelect selectWorker(ProductionCostPort.StepOwner owner, java.util.function.BooleanSupplier permitted,
+            java.util.function.IntPredicate evidenceReady) {
         var lease = new Lease(owner.requestId(), owner.leaseOwner(), owner.leaseEpoch());
         var request = transactions.execute(() -> mapper.lock(owner.requestId()));
         if (request == null || !RealMediaProfile.workerPipeline(request.pipelineVersion())) {
@@ -900,12 +933,16 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
         var step = mapper.steps(owner.requestId()).stream()
                 .filter(row -> row.id() == owner.stepId() && row.stage() == ProductionStage.SELECT)
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("Expected owned SELECT step"));
-        runDiscoverySelect(lease, request, step, permitted);
+        SelectOutcome outcome = discoverySelect(lease, request, step, permitted, evidenceReady).outcome();
+        if (outcome == SelectOutcome.EVIDENCE_MISSING) {
+            return WorkerSelect.EVIDENCE_MISSING;
+        }
         return mapper.steps(owner.requestId()).stream()
-                .anyMatch(row -> row.id() == owner.stepId() && row.status() == StepStatus.SUCCEEDED);
+                .anyMatch(row -> row.id() == owner.stepId() && row.status() == StepStatus.SUCCEEDED)
+                ? WorkerSelect.SELECTED : WorkerSelect.NOT_SELECTED;
     }
 
-    enum SelectOutcome { LINKED, WAITING, FAILED, CANCELLED }
+    enum SelectOutcome { LINKED, WAITING, FAILED, CANCELLED, EVIDENCE_MISSING }
 
     /**
      * SELECT of a discovery request (R04, R07), in one fenced transaction: request lock, then the discovery port's
@@ -920,24 +957,34 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
 
     private boolean runDiscoverySelect(Lease lease, RequestRow request, StepRow step,
             java.util.function.BooleanSupplier permitted) {
+        // the planner decides next from the committed state (finish, wait or cancel)
+        return discoverySelect(lease, request, step, permitted, null).drive();
+    }
+
+    /** {@code outcome} is null after a local failure; {@code drive} is what the claim loop continues with. */
+    private record SelectRun(SelectOutcome outcome, boolean drive) {}
+
+    private SelectRun discoverySelect(Lease lease, RequestRow request, StepRow step,
+            java.util.function.BooleanSupplier permitted, java.util.function.IntPredicate evidenceReady) {
         StepOwner owner = lease.stepOwner(step.id());
         SelectOutcome outcome;
         try {
             Input input = discovery.port().input(request.id());
             DiscoveryInputs.validate(input);
             outcome = fenced(lease, true, locked -> permitted.getAsBoolean()
-                    ? selectInTransaction(owner, locked, step, input) : SelectOutcome.WAITING);
+                    ? selectInTransaction(owner, locked, step, input, evidenceReady) : SelectOutcome.WAITING);
         } catch (LeaseLostException lost) {
             throw lost;
         } catch (RuntimeException e) {
             int attempt = start(lease, step, 1);
-            return localFailure(lease, step, attempt, e);
+            return new SelectRun(null, localFailure(lease, step, attempt, e));
         }
         log.info("Production request {} discovery SELECT: {}", request.id(), outcome);
-        return true; // the planner decides next from the committed state (finish, wait or cancel)
+        return new SelectRun(outcome, true);
     }
 
-    private SelectOutcome selectInTransaction(StepOwner owner, RequestRow locked, StepRow step, Input input) {
+    private SelectOutcome selectInTransaction(StepOwner owner, RequestRow locked, StepRow step, Input input,
+            java.util.function.IntPredicate evidenceReady) {
         if (locked.cancelRequested()) {
             return SelectOutcome.CANCELLED; // never link after cancel; the planner cancels the request
         }
@@ -961,6 +1008,9 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
                 awaitChoice(locked, step);
                 return SelectOutcome.WAITING;
             }
+            if (evidenceReady != null && !evidenceReady.test(batch.chosenCandidateId())) {
+                return SelectOutcome.EVIDENCE_MISSING; // the requester's topic is held, never replaced
+            }
             chosen = fresh.stream().filter(c -> c.candidateId() == batch.chosenCandidateId())
                     .filter(c -> batch.permitsManualChoice(c)).findFirst().orElse(null);
             if (chosen == null) {
@@ -981,7 +1031,15 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
                 mapper.endStep(locked.id(), step.id(), StepStatus.FAILED, NO_ELIGIBLE);
                 return SelectOutcome.FAILED;
             }
-            chosen = ranked.get(0);
+            chosen = evidenceReady == null ? ranked.get(0)
+                    : ranked.stream().filter(c -> evidenceReady.test(c.candidateId())).findFirst().orElse(null);
+            if (chosen == null) {
+                return SelectOutcome.EVIDENCE_MISSING; // nothing linked or counted; the request is held
+            }
+            if (chosen != ranked.get(0)) {
+                log.info("Production request {} SELECT: candidate {} had no usable evidence; candidate {} chosen",
+                        locked.id(), ranked.get(0).candidateId(), chosen.candidateId());
+            }
         }
         startCounted(locked, step);
         ProductionSelectionPort.Selection value = DiscoverySelections.selection(input, chosen, batch.responseHash());

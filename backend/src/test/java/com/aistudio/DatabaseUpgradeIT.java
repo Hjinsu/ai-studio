@@ -53,8 +53,8 @@ class DatabaseUpgradeIT {
                 request);
         var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
                 .cleanDisabled(true).load();
-        assertThat(latest.migrate().migrationsExecuted).isEqualTo(17);
-        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("28");
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(18);
+        assertThat(latest.info().current().getVersion().getVersion()).isEqualTo("29");
         assertThat(jdbc.queryForMap("SELECT * FROM production_request WHERE id = ?", request)).isEqualTo(requestBefore);
         assertThat(jdbc.queryForList("SELECT * FROM production_step WHERE production_request_id = ?", request))
                 .isEqualTo(stepsBefore);
@@ -117,7 +117,7 @@ class DatabaseUpgradeIT {
 
         var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
                 .cleanDisabled(true).load();
-        assertThat(latest.migrate().migrationsExecuted).isEqualTo(8);
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(9);
         latest.validate();
         assertThat(revisions).hasSize(6);
         assertThat(jdbc.queryForList(columns)).isEqualTo(revisions);
@@ -181,7 +181,7 @@ class DatabaseUpgradeIT {
 
         var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
                 .cleanDisabled(true).load();
-        assertThat(latest.migrate().migrationsExecuted).isEqualTo(6);
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(7);
         latest.validate();
         assertThat(jdbc.queryForList(grants)).isEqualTo(grantRows);
         assertThat(jdbc.queryForList(tasks)).isEqualTo(taskRows);
@@ -251,7 +251,7 @@ class DatabaseUpgradeIT {
 
         var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
                 .cleanDisabled(true).load();
-        assertThat(latest.migrate().migrationsExecuted).isEqualTo(1);
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(2);
         latest.validate();
         assertThat(jdbc.queryForList(grants)).isEqualTo(grantRows);
         assertThat(jdbc.queryForList(tasks)).isEqualTo(taskRows);
@@ -277,6 +277,77 @@ class DatabaseUpgradeIT {
                     role, worker_instance, state) VALUES (?, ?, 51, 1, 3, 'CODEX',
                     '00000000-0000-0000-0000-000000000002', 'AUTHORIZED')
                 """, request, task)).hasMessageContaining("uk_wr_run");
+    }
+
+    /**
+     * V29 (research evidence): only new, empty tables are added; existing requests are untouched. The checks keep a
+     * READY pack tied to its hash, a FAILED one to its reason, one decision per request and candidate, and excerpt
+     * ranges inside a document.
+     */
+    @Test
+    void upgradesV28AddingEmptyEvidenceTablesWithTheirRules() {
+        var old = TestDatabases.create();
+        Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
+                .cleanDisabled(true).target("28").load().migrate();
+        var jdbc = new JdbcTemplate(old.dataSource());
+        var fixtures = new ContentFixtures(jdbc);
+        long channel = fixtures.channel();
+        long config = fixtures.config(channel, 1);
+        jdbc.update("""
+                INSERT INTO production_request (channel_id, channel_config_id, requested_by, content_type,
+                    pipeline_version, request_key, request_hash, limit_krw, status, created_at)
+                VALUES (?, ?, ?, 'SHORTS', 'v2-media-3', 'v28-a', SHA2('v28-a', 256), 3000, 'RUNNING', UTC_TIMESTAMP(6))
+                """, channel, config, fixtures.admin());
+        long request = jdbc.queryForObject("SELECT id FROM production_request WHERE request_key = 'v28-a'", Long.class);
+        var before = jdbc.queryForMap("SELECT * FROM production_request WHERE id = ?", request);
+
+        var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
+                .cleanDisabled(true).load();
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(1);
+        latest.validate();
+        assertThat(jdbc.queryForMap("SELECT * FROM production_request WHERE id = ?", request)).isEqualTo(before);
+        for (String table : List.of("research_document", "request_evidence_pack", "request_evidence_item",
+                "request_evidence_budget", "research_provider_usage")) {
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class)).as(table).isZero();
+        }
+
+        String body = "Ice is less dense than liquid water.";
+        jdbc.update("""
+                INSERT INTO research_document (document_hash, source, kind, tier, url, title, publisher, license,
+                    raw_sha256, body, retrieved_at)
+                VALUES (SHA2(?, 256), 'OPENALEX', 'ABSTRACT', 'PEER_REVIEWED', 'https://doi.org/10.1/a', 'Ice',
+                    'J', 'CC0', REPEAT('a', 64), ?, UTC_TIMESTAMP(6))
+                """, body, body);
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO research_document (document_hash, source, kind, tier, url, title, publisher, license,
+                    raw_sha256, body, retrieved_at)
+                VALUES (REPEAT('b', 64), 'WEBSEARCH', 'ABSTRACT', 'PEER_REVIEWED', 'https://x.org', 'X', 'X', 'X',
+                    REPEAT('a', 64), 'x', UTC_TIMESTAMP(6))
+                """)).hasMessageContaining("ck_rd_source");
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO request_evidence_pack (production_request_id, candidate_id, "
+                + "status) VALUES (?, 1, 'READY')", request)).hasMessageContaining("ck_rep_status");
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO request_evidence_pack (production_request_id, candidate_id, "
+                + "status, reason, pack_sha256) VALUES (?, 1, 'FAILED', 'NO_DOCUMENTS', REPEAT('c', 64))", request))
+                .hasMessageContaining("ck_rep_status");
+        jdbc.update("INSERT INTO request_evidence_pack (production_request_id, candidate_id, status, pack_sha256) "
+                + "VALUES (?, 1, 'READY', REPEAT('c', 64))", request);
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO request_evidence_pack (production_request_id, candidate_id, "
+                + "status, reason) VALUES (?, 1, 'FAILED', 'NO_DOCUMENTS')", request))
+                .hasMessageContaining("uq_rep_candidate");
+        long pack = jdbc.queryForObject("SELECT id FROM request_evidence_pack", Long.class);
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO request_evidence_item (pack_id, ordinal, document_hash, "
+                + "question_index, excerpt_start, excerpt_end) VALUES (?, 1, SHA2(?, 256), 0, 5, 5)", pack, body))
+                .hasMessageContaining("ck_rei_range");
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO request_evidence_item (pack_id, ordinal, document_hash, "
+                + "question_index, excerpt_start, excerpt_end) VALUES (?, 1, REPEAT('d', 64), 0, 0, 5)", pack))
+                .hasMessageContaining("fk_rei_document");
+        jdbc.update("INSERT INTO request_evidence_item (pack_id, ordinal, document_hash, question_index, excerpt_start, "
+                + "excerpt_end) VALUES (?, 1, SHA2(?, 256), 0, 0, ?)", pack, body, body.length());
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO research_provider_usage (provider, usage_day) "
+                + "VALUES ('BING', UTC_DATE())")).hasMessageContaining("ck_rpu_provider");
+        // FULLTEXT reuse search works on the stored text
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM research_document WHERE MATCH(title, body) "
+                + "AGAINST ('liquid water' IN NATURAL LANGUAGE MODE)", Integer.class)).isEqualTo(1);
     }
 
     private static Flyway flyway(String target) {
@@ -317,7 +388,7 @@ class DatabaseUpgradeIT {
         DatabaseGuardTestAccess.guardedMigrate(flyway(null), DB.name());
         List<String> versions = jdbc.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank", String.class);
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29");
         assertThat(databaseCollation(jdbc)).isEqualTo("utf8mb4_unicode_ci");
         assertThat(flyway(null).info().pending()).isEmpty();
         // V6(T03-B): 기존 channel_config에 소유권 대체 키 추가, 도메인 테이블 생성. T02 데이터 보존은 ContentUpgradeIT

@@ -32,6 +32,7 @@ import { PageHeader } from '../ui/PageHeader'
 import { EmptyState, ErrorState, InlineNotice, LoadingSkeleton, QueryView } from '../ui/States'
 import { LabelBadge, StatusBadge } from '../ui/StatusBadge'
 import { useToast } from '../ui/toast-context'
+import { EvidenceSection } from './ProductionEvidenceSection'
 import { MediaSection } from './ProductionMediaSection'
 import { ProductionCueReview } from './ProductionCueReview'
 import { ProductionHoldReview } from './ProductionHoldReview'
@@ -63,6 +64,8 @@ const WORKER_REASON = {
   ATTEMPTS_EXHAUSTED: 'Worker 시도 횟수가 한도에 도달했습니다.',
   WAITING_FOR_REVIEW: '사용자의 확인을 기다립니다. 아래에서 대상을 확인하고 결정해 주세요.',
   INSTRUCTIONS_UNAVAILABLE: '이 요청에 고정된 작업 지시문을 사용할 수 없어 대기 중입니다. 시도 횟수는 차감되지 않았습니다. 새 제작 요청을 만들거나 관리자에게 문의하세요.',
+  EVIDENCE_COLLECTING: '서버가 공개 학술 자료를 수집하고 있습니다. 끝나면 소재 선택이 이어집니다.',
+  EVIDENCE_UNAVAILABLE: '근거 자료를 확보하지 못해 보류했습니다. 아래 자료 조사 근거에서 사유를 확인하세요.',
 }
 
 /**
@@ -131,6 +134,7 @@ export function ProductionRequestDetailPage() {
               </section>
               <ProductionAutomation requestId={request.id} />
               <DiscoverySection request={request} onChanged={refresh} />
+              <EvidenceSection request={request} />
               <PlanningSection request={request} />
               {request.worker && (
                 <InlineNotice tone="warning">

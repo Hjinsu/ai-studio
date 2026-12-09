@@ -599,6 +599,20 @@ class SubscriptionCliTest {
         assertThatThrownBy(() -> LocalWorkerMain.roleRunner("REAL", "FAKE", Map.of(), new CliRunner(100)))
                 .isInstanceOf(IllegalStateException.class);
     }
+    /** V2-05C §10: a batch or PowerShell launcher is never a valid pin, even with the right hash. */
+    @Test
+    void scriptLaunchersAreNeverAcceptedAsPins() throws Exception {
+        for (String name : List.of("claude.cmd", "claude.CMD", "claude.bat", "claude.ps1")) {
+            assertThat(pin(name).matches()).as(name).isFalse();
+            assertThat(CliExecutables.scriptLauncher(name)).as(name).isTrue();
+        }
+        assertThat(CliExecutables.scriptLauncher("claude.cmd ")).isTrue();
+        assertThat(CliExecutables.scriptLauncher("claude.cmd.")).isTrue();
+        assertThat(CliExecutables.scriptLauncher("claude.exe")).isFalse();
+        assertThat(CliExecutables.scriptLauncher("/usr/local/bin/claude")).isFalse();
+        assertThat(pin("claude.exe").matches()).isTrue();
+    }
+
     private SubscriptionCli.Pin pin(String name) throws Exception {
         Path file = Files.writeString(root.resolve(name), name).toRealPath();
         return new SubscriptionCli.Pin(file, LocalWorkerProtocol.sha256(Files.readAllBytes(file)));

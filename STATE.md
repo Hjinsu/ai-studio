@@ -1,5 +1,29 @@
 # 작업 상태
 
+## 2026-12-08 · V2-05C RESEARCH 자동 자료 수집 (IMPLEMENTED, 집 PC)
+
+- 작업: 사용자 구현 승인(2026-12-08). 브랜치 `feat/v2-05c-research-evidence`, 기준 `71c5463`(PR #26 병합 후), worktree `ai-studio-v2-05c-whatif`. 규칙은 DECISIONS.md, 상세는 [설계 §8](docs/v2/V2-05C_RESEARCH_EVIDENCE_DESIGN.md#8-구현-결과-2026-12-08).
+- 변경:
+  - V29 `research_document`·`request_evidence_pack`·`request_evidence_item`·`request_evidence_budget`·`research_provider_usage`와 앱 권한(문서·묶음은 SELECT/INSERT만).
+  - `production/research/`: `SafeHttp`·`AddressPolicy`(SSRF·DNS 재바인딩·redirect·크기·시간), 자료원 4개, `EvidenceText`, `EvidenceCollector`, `ResearchEvidence`, 설정.
+  - 지시문 `ifnova-expert-prompts-4`(RESEARCH 작성·검수·계약만 변경, manifest `428889ba…`). 수집이 켜진 상태에서 만든 요청에만 동결된다.
+  - `ResearchInput.evidence`와 입력 버전 `research-evidence-1`. `ResearchReview`는 묶음 문서·전달 발췌만 인정하고 핵심 FACT에 동료 평가 문서를 요구한다.
+  - 실행기·허브 SELECT: READY 근거 후보만 선택, AUTO 1회 전환, MANUAL 보류.
+  - API `GET /production-requests/{id}/evidence`, Worker 사유 `EVIDENCE_COLLECTING`·`EVIDENCE_UNAVAILABLE`, 요청 상세 「자료 조사 근거」.
+  - CLI 고정: `.cmd`·`.bat`·`.ps1` 거부(`CliExecutables`).
+- 시험(집 PC, Docker 없음):
+  - 백엔드 단위 전체 628건 통과(건너뜀 12, 실패 0).
+  - 신규 단위: `SafeHttpTest`, `ResearchSourcesTest`, `EvidenceCollectorTest`, `EvidencePackReviewTest`, `ExpertPromptsTest` v4, `SubscriptionCliTest` 스크립트 고정.
+  - 프론트엔드: typecheck·eslint 통과, vitest 127/127, Playwright 근거 화면 3종(라이트·다크·모바일) 통과.
+  - OpenAPI redocly 유효(기존 경고 2), 생성 타입 최신.
+  - 통합 시험(`ResearchEvidenceIT`, `DatabaseUpgradeIT` V29, `DatabaseBootstrapIT`, `ProductionGrantsIT`)은 Docker가 필요해 로컬에서 실행하지 않았다. CI 결과로 확인한다.
+- 미검증: 실제 자료원 응답(집 PC 최소 무료 조회 예정), Codex 독립 리뷰(미수행), 실제 L1/L2.
+- DB migration: 집 PC 3320은 아직 V28이다. PR 병합 후 백업하고 V29와 권한을 적용한다.
+- 다음:
+  1. CI 확인 후 PR 병합.
+  2. 집 PC: 백업 → V29·권한 → 설정(수집 ON, 자료원) → 자료원별 최소 무료 조회 → `claude.exe` 재고정·구독 확인 재등록 → Vision 7종 시험.
+  3. 사용자가 웹에서 L1·L2를 시작한다.
+
 ## 2026-12-08 · PR #25 병합과 집 PC 반영 (L1 준비)
 
 - [PR #25](https://github.com/Hjinsu/ai-studio/pull/25): CI 7/7 통과 후 병합(`e89b863`). Codex 독립 리뷰는 아직 없다.
