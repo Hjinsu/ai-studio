@@ -8,6 +8,7 @@
 - 운영 설정(기존 정책 적용): text SKU는 실제 청구 대조 근거가 없으므로 `skus[3].billing-reconciled=false`로 둔다(`PROVIDER_BILLING_UNRECONCILED`, 발송 불가). 근거 확보 방법(실제 청구 대조)은 사용자 결정 사항이다.
 - 테스트: `ProductionHoldsReferenceResumeTest` 2/2(신규), `NanoBananaSceneImagesTest` 20/20(미대조 SKU 1개 추가), `AttemptMediaWorkReferenceCheckTest` 2/2, 프런트 tsc·vitest 127/127.
 - 미결: Codex 독립 리뷰 미실시. text SKU 청구 대조 전에는 #5가 계속을 눌러도 같은 보류로 돌아온다(비용 0). 첫 영상 후 일일 한도 1 복구.
+- 배포(PR #30): CI 7/7 통과 후 병합 `c68b9ad`. 진행 중 작업 0·열린 예약 0·#5 provider_operation 0 확인 → 정지 → ff → `bootJar` → 설정 백업 `.pre-unreconciled-20261210` 후 `skus[3].billing-reconciled=false` → `start-production.ps1`(health UP, 01:15 KST 기동, 프런트 200). #5 상태 불변(TTS `RETRY_WAIT`·`MEDIA_REFERENCE_REQUIRED`). PR #30에 실수로 포함된 빌드 산출물 `frontend/tsconfig.tsbuildinfo`는 후속 문서 PR에서 제거.
 
 ## 2026-12-10 · NOVA 미등장 샷 Nano Banana 2 Text-to-Image (집 PC, 브랜치 `fix/v2-05c-nano-text-image`)
 
