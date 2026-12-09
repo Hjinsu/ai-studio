@@ -33,6 +33,50 @@ public final class ScenesReview {
     private static final Pattern EVIDENCE_LOOK = Pattern.compile(
             "\\b(real|actual|authentic|genuine|unedited)\\s+(photo|photograph|footage|image|recording|video)s?\\b"
                     + "|\\b(nasa|esa|telescope|satellite|news)\\s+(photo|photograph|footage|image)s?\\b");
+    /*
+     * Video format terms are not facts (2026-12-09, user-approved). V2-03 showed that a format word next to a ratio
+     * cannot tell a framing instruction from a factual ratio ("The mass ratio: vertical 9:16"). So a format term is
+     * ignored only inside a sentence made of nothing but a closed style and format vocabulary: any other word, such as
+     * a subject, an article or a verb, keeps every number of that sentence under review. Shot labels ("Shot 2:") are
+     * the only other exception. Sentences end at . ! ? (not inside a number); lines and other punctuation do not split.
+     */
+    private static final Pattern FORMAT_TERM = Pattern.compile("(?i)(?<![\\w.:])(?:"
+            + "(?:9:16|16:9|1:1|4:5|4:3|3:4)(?![\\w:]|\\.\\d)"
+            + "|(?:1080|720|2160|3840)\\s*[x×]\\s*(?:1920|1280|3840|2160)(?![\\w.])"
+            + "|(?:1920|1280|3840)\\s*[x×]\\s*(?:1080|720|2160)(?![\\w.])"
+            + "|(?:24|25|30|50|60)\\s*fps\\b"
+            + "|[23]-?d\\b)");
+    private static final Set<String> FORMAT_WORDS = Set.of("vertical", "horizontal", "portrait", "landscape",
+            "aspect_ratio", "format", "frame", "framing", "composition", "programme", "program", "stylized", "stylised",
+            "animated", "animation", "cinematic", "comedy", "look", "style", "render", "rendered", "cartoon",
+            "illustration", "illustrated", "widescreen");
+    private static final Pattern SENTENCE_END = Pattern.compile("(?<=[.!?])(?!\\d)");
+    private static final Pattern SHOT_LABEL = Pattern.compile("(?i)\\bshot\\s+(?:[1-9]|1\\d|20)\\s*:");
+
+    static String withoutFormatTerms(String text) {
+        if (text == null) {
+            return null;
+        }
+        StringBuilder kept = new StringBuilder();
+        for (String sentence : SENTENCE_END.split(text)) {
+            kept.append(formatOnly(sentence) ? " " : sentence);
+        }
+        return DOUBLE_TAKE.matcher(SHOT_LABEL.matcher(kept).replaceAll(" ")).replaceAll(" ");
+    }
+
+    /** The fixed acting term "double-take" is a reaction, not the number two (2026-12-09, user-approved). */
+    private static final Pattern DOUBLE_TAKE = Pattern.compile("(?i)\\bdouble-take\\b");
+
+    private static boolean formatOnly(String sentence) {
+        var terms = FORMAT_TERM.matcher(sentence);
+        if (!terms.find()) {
+            return false;
+        }
+        String words = terms.replaceAll(" ").toLowerCase(Locale.ROOT).replaceAll("aspect\\s+ratio", "aspect_ratio");
+        return java.util.Arrays.stream(words.split("[^\\p{L}\\p{N}_']+")).filter(word -> !word.isEmpty())
+                .allMatch(FORMAT_WORDS::contains);
+    }
+
     public Validation review(ScenesInput input, Scenes scenes) {
         Findings findings = new Findings();
         List<Segment> segments = list(input.script().segments());
@@ -124,7 +168,7 @@ public final class ScenesReview {
         }
         Set<String> narrated = Statements.numbers(scene.narration());
         Function<String, Set<String>> added = text -> {
-            Set<String> numbers = Statements.numbers(text);
+            Set<String> numbers = Statements.numbers(withoutFormatTerms(text));
             numbers.removeAll(narrated);
             return numbers;
         };
