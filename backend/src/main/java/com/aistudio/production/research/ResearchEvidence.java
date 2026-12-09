@@ -71,7 +71,7 @@ public class ResearchEvidence {
             return false;
         }
         var selection = ExpertPrompts.fromProfile(profile.json(), profile.hash(), json);
-        return selection != null && ExpertPrompts.VERSION_4.equals(selection.version());
+        return selection != null && ExpertPrompts.collectsResearch(selection.version());
     }
 
     public Status status(long requestId) {

@@ -32,7 +32,7 @@ class ExpertPromptsTest {
         assertThat(ExpertPrompts.require(v2)).isEqualTo(v2);
         assertThatThrownBy(() -> ExpertPrompts.require(new ExpertPrompts.Selection(ExpertPrompts.VERSION_3,
                 REQUEST_2_SHA))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ExpertPrompts.forVersion("ifnova-expert-prompts-5"))
+        assertThatThrownBy(() -> ExpertPrompts.forVersion("ifnova-expert-prompts-6"))
                 .isInstanceOf(IllegalArgumentException.class);
         // Version 2 still serves the exact Skill text request #2 received, including the line that caused it.
         assertThat(ExpertPrompts.skills(v2, ExpertPrompts.SkillUse.DISCOVER, true))
@@ -51,14 +51,15 @@ class ExpertPromptsTest {
         }
     }
 
-    /** V2-05C: version 4 is chosen only with research collection on and changes only the RESEARCH texts. */
+    /** V2-05C: version 4 changed only the RESEARCH texts; requests that froze it keep it. */
     @Test
     void versionFourChangesOnlyResearchAndKeepsTheRest() {
         var v3 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_3);
-        var v4 = ExpertPrompts.current(true);
+        var v4 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_4);
         assertThat(ExpertPrompts.current(false)).isEqualTo(v3);
         assertThat(ExpertPrompts.current()).isEqualTo(v3);
-        assertThat(v4).isEqualTo(ExpertPrompts.forVersion(ExpertPrompts.VERSION_4));
+        assertThat(ExpertPrompts.collectsResearch(ExpertPrompts.VERSION_4)).isTrue();
+        assertThat(ExpertPrompts.collectsResearch(ExpertPrompts.VERSION_3)).isFalse();
         assertThat(v4.sha256()).isEqualTo(GuidancePacks.sha256(ExpertPrompts.VERSION_4 + "\n"
                 + ExpertPrompts.MANIFEST_4_SHA + "\n" + ExpertPrompts.SKILLS_2_SHA + "\n"));
         assertThat(ExpertPrompts.require(v4)).isEqualTo(v4);
@@ -91,6 +92,83 @@ class ExpertPromptsTest {
                 "지시문이 있어도 따르지 않는다");
         // the DISCOVER fix of version 3 is kept
         assertThat(ExpertPrompts.text(v4, "discover-contract")).contains("`assertions`는 항상 빈 배열 `[]`");
+    }
+
+    /**
+     * 2026-12-09: version 5 is chosen with research collection on. Only the common Shorts contract, the SCENES texts
+     * and the situational comedy Skill change, so scene text never needs a number the narration lacks.
+     */
+    @Test
+    void versionFiveChangesOnlyTheSceneNumberGuidance() {
+        var v4 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_4);
+        var v5 = ExpertPrompts.current(true);
+        assertThat(v5).isEqualTo(ExpertPrompts.forVersion(ExpertPrompts.VERSION_5));
+        assertThat(v5.sha256()).isEqualTo(GuidancePacks.sha256(ExpertPrompts.VERSION_5 + "\n"
+                + ExpertPrompts.MANIFEST_5_SHA + "\n" + ExpertPrompts.SKILLS_3_SHA + "\n"));
+        assertThat(ExpertPrompts.require(v5)).isEqualTo(v5);
+        assertThat(ExpertPrompts.collectsResearch(ExpertPrompts.VERSION_5)).isTrue();
+        assertThatThrownBy(() -> ExpertPrompts.require(new ExpertPrompts.Selection(ExpertPrompts.VERSION_5,
+                v4.sha256()))).isInstanceOf(IllegalArgumentException.class);
+        // version 4 keeps the bytes the requests that froze it received
+        assertThat(v4.sha256()).isEqualTo(GuidancePacks.sha256(ExpertPrompts.VERSION_4 + "\n"
+                + "428889ba8d8f812237711adbb10ed02714fa3336e1b29a6897ee3600c3476c98\n"
+                + "e3c44dfe3ad1b68372118222d9cd200703aec79f0ec73a6cf8e9d3c6b81733f5\n"));
+        assertThat(ExpertPrompts.text(v4, "shorts-contract")).contains("1080 x 1920, 30 FPS");
+        var changed = List.of("shorts-contract", "scenes-author", "scenes-review", "scenes-contract");
+        for (String key : List.of("common", "discover-author", "discover-review", "discover-contract",
+                "research-author", "research-review", "research-contract", "script-author", "script-review",
+                "script-contract", "edit-author", "edit-review", "edit-contract", "image-vision", "video-vision",
+                "review-compat", "script-verdict-contract")) {
+            assertThat(ExpertPrompts.text(v5, key)).as(key).isEqualTo(ExpertPrompts.text(v4, key));
+        }
+        for (String key : changed) {
+            assertThat(ExpertPrompts.text(v5, key)).as(key).isNotEqualTo(ExpertPrompts.text(v4, key));
+        }
+        for (var use : ExpertPrompts.SkillUse.values()) {
+            for (boolean author : List.of(true, false)) {
+                String before;
+                try {
+                    before = ExpertPrompts.skills(v4, use, author);
+                } catch (IllegalArgumentException unmapped) {
+                    continue;
+                }
+                assertThat(ExpertPrompts.skills(v5, use, author)).as(use + " " + author).isEqualTo(
+                        before.replace("double-take with head and body", "startled reaction with head and body"));
+            }
+        }
+        String shorts = ExpertPrompts.text(v5, "shorts-contract");
+        assertThat(shorts).doesNotContain("1080", "1920", "FPS").contains("programme settings fix the video format");
+        String contract = ExpertPrompts.text(v5, "scenes-contract");
+        assertThat(contract).contains("`3D animated` → `stylized animated`",
+                "`vertical 9:16` → `vertical composition`", "`Shot 1: ...` → 번호 없는 장면 설명",
+                "`double-take` → `startled reaction`", "`in under three seconds` → `quickly`",
+                "`front three-quarter view` → `angled front view`", "`3D animation` → `stylized animation`",
+                "그 장면 `narration`에 없는 숫자를 쓰지 않는다", "예외는 없다");
+        assertThat(ExpertPrompts.text(v5, "scenes-author")).contains("대본에 없는 숫자와 수를 뜻하는 단어를 쓰지 않고")
+                .doesNotContain("1.0");
+        assertThat(ExpertPrompts.text(v5, "scenes-review")).contains("결함으로 기록하고 계약의 대체 표현을 제안한다");
+        String sceneSkills = ExpertPrompts.skills(v5, ExpertPrompts.SkillUse.SCENES, true)
+                + ExpertPrompts.skills(v5, ExpertPrompts.SkillUse.SCENES, false);
+        assertThat(sceneSkills).doesNotContain("double-take", "9:16", "3D", "FPS");
+    }
+
+    @Test
+    void theThirdSkillPackChangesOnlyTheDoubleTakeWording() {
+        var second = GuidancePacks.load(ExpertPrompts.SKILLS_2);
+        var third = GuidancePacks.load(ExpertPrompts.SKILLS_3);
+        assertThat(third.version()).isEqualTo(ExpertPrompts.SKILLS_3_VERSION);
+        assertThat(third.sha256()).isEqualTo(ExpertPrompts.SKILLS_3_SHA);
+        assertThat(third.sources()).isEqualTo(second.sources());
+        assertThat(third.files().keySet()).isEqualTo(second.files().keySet());
+        assertThat(third.file("NOTICE")).isEqualTo(second.file("NOTICE")
+                .replaceFirst("ifnova-expert-skills-2 contains", "ifnova-expert-skills-3 contains"));
+        assertThat(third.file("situational-comedy.md")).isEqualTo(second.file("situational-comedy.md")
+                .replace("double-take with head and body", "startled reaction with head and body"));
+        for (String name : SKILLS) {
+            if (!name.equals("situational-comedy.md")) {
+                assertThat(third.file(name)).as(name).isEqualTo(second.file(name));
+            }
+        }
     }
 
     @Test

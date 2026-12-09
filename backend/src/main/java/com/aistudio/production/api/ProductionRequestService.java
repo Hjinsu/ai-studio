@@ -70,7 +70,7 @@ class ProductionRequestService {
     private final com.aistudio.production.execution.ProductionHolds holds;
     private final com.aistudio.production.media.product.CharacterReferences references;
     private final org.springframework.beans.factory.ObjectProvider<com.aistudio.production.localworker.LocalWorkerGrants> localWorker;
-    /** New requests freeze ifnova-expert-prompts-4 and collect research evidence when this is on (V2-05C). */
+    /** New requests freeze ifnova-expert-prompts-5 and collect research evidence when this is on (V2-05C). */
     private final boolean researchEvidence;
     private final com.aistudio.production.research.ResearchEvidence evidence;
 

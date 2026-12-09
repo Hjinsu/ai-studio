@@ -197,6 +197,7 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
             }
             return new CliRunner.Result(CliRunner.Exit.OK, output, result.pid());
         } catch (RuntimeException malformed) {
+            CliDiagnostics.unreadable(engine, result.output(), malformed);
             return new CliRunner.Result(CliRunner.Exit.FAILED, null, result.pid());
         }
     }
@@ -364,7 +365,20 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
             throw new IllegalArgumentException("Claude did not complete");
         }
         JsonNode structured = result.path("structured_output");
-        return structured.isObject() ? json.writeValueAsString(structured) : result.path("result").asString();
+        return structured.isObject() ? json.writeValueAsString(structured) : unfence(result.path("result").asString());
+    }
+
+    /**
+     * The whole answer wrapped in one Markdown code block (```json ... ```), seen from a Claude-run script review on
+     * 2026-12-09: only that outer wrapper is removed. Any other text keeps its bytes and is parsed as before.
+     */
+    private static final java.util.regex.Pattern FENCE =
+            java.util.regex.Pattern.compile("\\A\\s*```(?:json)?[ \\t]*\\r?\\n(.*?)\\r?\\n[ \\t]*```\\s*\\z",
+                    java.util.regex.Pattern.DOTALL);
+
+    static String unfence(String text) {
+        var matcher = FENCE.matcher(text);
+        return matcher.matches() && !matcher.group(1).contains("```") ? matcher.group(1) : text;
     }
 
     private String codexOutput(String output) {

@@ -16,6 +16,10 @@ public final class SpeechTiming {
     static final int WORD_MS = 380;
     static final int COMMA_MS = 150;
     static final int SENTENCE_MS = 350;
+    /** The script contract's {@code <short pause>} and {@code <long pause>} tags (user-approved values, 2026-12-09). */
+    static final int SHORT_PAUSE_MS = 150;
+    static final int LONG_PAUSE_MS = 350;
+    private static final Pattern PAUSE_TAG = Pattern.compile("<(short|long) pause>");
 
     private static final Pattern TOKEN = Pattern.compile("[\\p{L}\\p{N}][\\p{L}\\p{N}'’.,%-]*");
     private static final Pattern NUMBER = Pattern.compile("\\d[\\d,]*(?:\\.\\d+)?%?");
@@ -29,6 +33,12 @@ public final class SpeechTiming {
             return 0;
         }
         long ms = 0;
+        // A pause tag of the script contract is silence, not speech: it adds its pause once and no words (2026-12-09).
+        Matcher tag = PAUSE_TAG.matcher(narration);
+        while (tag.find()) {
+            ms += "short".equals(tag.group(1)) ? SHORT_PAUSE_MS : LONG_PAUSE_MS;
+        }
+        narration = tag.replaceAll(" ");
         Matcher token = TOKEN.matcher(narration);
         while (token.find()) {
             ms += (long) spokenWords(trimPunctuation(token.group())) * WORD_MS;
