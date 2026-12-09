@@ -34,6 +34,7 @@ import com.aistudio.ApiTestSupport;
 import com.aistudio.TestDatabases;
 import com.aistudio.content.ContentFixtures;
 import com.aistudio.production.content.ExpertPrompts;
+import com.aistudio.production.contract.ProductionDiscovery.Block;
 import com.aistudio.production.contract.ProductionDiscovery.Candidate;
 import com.aistudio.production.contract.ProductionDiscovery.EvaluatedCandidate;
 import com.aistudio.production.contract.ProductionDiscovery.EvidencePlan;
@@ -88,15 +89,50 @@ class ResearchEvidenceIT {
         long config = fixtures.config(channel, 1);
         jdbc.update("""
                 INSERT INTO production_request (channel_id, channel_config_id, requested_by, content_type,
-                    pipeline_version, request_key, request_hash, limit_krw, status, created_at)
-                VALUES (?, ?, ?, 'SHORTS', 'v2-media-3', ?, SHA2(?, 256), 3000, 'RUNNING', UTC_TIMESTAMP(6))
+                    pipeline_version, request_key, request_hash, limit_krw, status, created_at,
+                    lease_owner, lease_epoch, lease_until)
+                VALUES (?, ?, ?, 'SHORTS', 'v2-media-3', ?, SHA2(?, 256), 3000, 'RUNNING', UTC_TIMESTAMP(6),
+                    'it', 1, UTC_TIMESTAMP(6) + INTERVAL 1 HOUR)
                 """, channel, config, admin, key, key);
         long request = jdbc.queryForObject("SELECT id FROM production_request WHERE request_key = ?", Long.class, key);
+        // The schema only accepts an evaluation over an adopted response with exactly one owner (V10, V15), so the
+        // fixture takes the Worker path: a running DISCOVER step, its applied exchange, then the adopted response.
         jdbc.update("""
-                INSERT INTO production_discovery (production_request_id, selection_mode, candidate_count, language,
-                    evaluation_json, evaluated_at)
-                VALUES (?, 'AUTO', 5, 'en', ?, UTC_TIMESTAMP(6))
-                """, request, json.writeValueAsString(List.of(candidates))); // ck_pd_count: 5..10 requested
+                INSERT INTO production_step (production_request_id, stage, status, attempts)
+                VALUES (?, 'DISCOVER', 'RUNNING', 1)
+                """, request);
+        long step = jdbc.queryForObject("""
+                SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'DISCOVER'
+                """, Long.class, request);
+        // ck_pd_count requests 5..10 candidates; the padding is blocked, so it is never ranked or collected
+        List<EvaluatedCandidate> all = new ArrayList<>(List.of(candidates));
+        for (int id = candidates.length + 1; all.size() < 5; id++) {
+            var c = candidate(id, "Padding " + id, "Why is padding candidate " + id + " blocked here?");
+            all.add(new EvaluatedCandidate(id, c.candidate(), null, 0, List.of(Block.DUPLICATE), List.of(), "blocked"));
+        }
+        jdbc.update("""
+                INSERT INTO production_discovery (production_request_id, selection_mode, candidate_count, language)
+                VALUES (?, 'AUTO', ?, 'en')
+                """, request, all.size());
+        jdbc.update("""
+                INSERT INTO production_worker_exchange (production_request_id, production_step_id, attempt_no,
+                    issued_epoch, schema_version, input_json, input_sha256)
+                VALUES (?, ?, 1, 1, 1, '{}', SHA2('{}', 256))
+                """, request, step);
+        long exchange = jdbc.queryForObject("SELECT id FROM production_worker_exchange WHERE production_step_id = ?",
+                Long.class, step);
+        String response = json.writeValueAsString(Map.of("version", 1, "candidates",
+                all.stream().map(EvaluatedCandidate::candidate).toList()));
+        jdbc.update("""
+                UPDATE production_worker_exchange SET draft_sha256 = SHA2(?, 256), result_sha256 = SHA2(?, 256),
+                    applied_at = UTC_TIMESTAMP(6) WHERE id = ?
+                """, response, response, exchange);
+        jdbc.update("""
+                UPDATE production_discovery SET response_json = ?, response_hash = SHA2(?, 256),
+                    generated_at = UTC_TIMESTAMP(6), worker_exchange_id = ?, evaluation_json = ?,
+                    evaluated_at = UTC_TIMESTAMP(6)
+                WHERE production_request_id = ?
+                """, response, response, exchange, json.writeValueAsString(all), request);
         return request;
     }
 
