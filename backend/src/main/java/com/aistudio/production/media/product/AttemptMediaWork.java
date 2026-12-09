@@ -138,7 +138,7 @@ public final class AttemptMediaWork implements AttemptStageWork {
             check(owner, plan);
             if (real != null) {
                 real.requireVision(context);
-                if (plan.spec().shots().stream().anyMatch(shot -> ProductionSpec.referenceFiles(shot, plan.catalog()).isEmpty())) {
+                if (referencesMissing(plan, nanoImages != null && nanoImages.textApproved())) {
                     throw new Stop(State.HOLD, "MEDIA_REFERENCE_REQUIRED");
                 }
             }
@@ -238,7 +238,8 @@ public final class AttemptMediaWork implements AttemptStageWork {
             BigDecimal clipPrice = clipCost(context, planned.bucketSeconds());
             after = after.subtract(shotCost(context, planned.bucketSeconds()));
             List<Reference> references = ProductionSpec.referenceFiles(shot, plan.catalog());
-            boolean nano = nanoImages != null && !references.isEmpty();
+            boolean nano = nanoImages != null && (!references.isEmpty()
+                    || (real != null && nanoImages.textApproved() && NanoBananaSceneImages.textOnly(shot, references)));
             String imageKey = "image:" + shot.id();
             BigDecimal afterImage = after.add(clipPrice).add(prices.review());
             var imageVision = new VisionTarget(VisionQuality.Kind.IMAGE, references, "", measured.plan().sha256(), quality,
@@ -321,6 +322,15 @@ public final class AttemptMediaWork implements AttemptStageWork {
                     }
                     return prepared.send(job.operationId());
                 }, prepared.price());
+    }
+
+    /**
+     * The REAL pre-check before any spend: a character shot needs its approved references ({@code referenceFiles}
+     * refuses a missing one); a shot without a character is drawn from text only while that Nano route is approved.
+     */
+    static boolean referencesMissing(Plan plan, boolean textApproved) {
+        return plan.spec().shots().stream().anyMatch(shot -> ProductionSpec.referenceFiles(shot, plan.catalog()).isEmpty()
+                && !(textApproved && NanoBananaSceneImages.textOnly(shot, List.of())));
     }
 
     private record VisionTarget(VisionQuality.Kind kind, List<Reference> references, String predecessorSha256,

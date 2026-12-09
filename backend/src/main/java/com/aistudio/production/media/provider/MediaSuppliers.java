@@ -80,8 +80,16 @@ public final class MediaSuppliers {
     }
 
     public FalQueueSupplier referenceImage(String canonicalInput, FalQueueSupplier.StartFrames references) {
-        var sku = sku("fal", ProviderInputs.NANO_BANANA_EDIT).orElseThrow(() ->
-                new ProviderBlocked("PROVIDER_SKU_UNAPPROVED", "Reference image SKU is not approved"));
+        return nanoImage(ProviderInputs.NANO_BANANA_EDIT, canonicalInput, references);
+    }
+
+    /** The Nano Banana supplier of one approved endpoint: the edit route or the text-to-image route. */
+    public FalQueueSupplier nanoImage(String endpoint, String canonicalInput, FalQueueSupplier.StartFrames references) {
+        if (!ProviderInputs.nanoBanana(endpoint)) {
+            throw new IllegalArgumentException("Not a Nano Banana endpoint");
+        }
+        var sku = sku("fal", endpoint).orElseThrow(() ->
+                new ProviderBlocked("PROVIDER_SKU_UNAPPROVED", "Nano image SKU is not approved"));
         return new FalQueueSupplier(sku, canonicalInput, http, falKey, falBillingKey, json, clock, references);
     }
 
@@ -90,7 +98,11 @@ public final class MediaSuppliers {
      * send quotes again with all gates ({@link FalQueueSupplier#quote()}).
      */
     public Optional<Quote> referenceImageEstimate() {
-        return sku("fal", ProviderInputs.NANO_BANANA_EDIT).map(sku -> new Quote(sku.sku(), sku.priceVersion(),
+        return nanoImageEstimate(ProviderInputs.NANO_BANANA_EDIT);
+    }
+
+    public Optional<Quote> nanoImageEstimate(String endpoint) {
+        return sku("fal", endpoint).map(sku -> new Quote(sku.sku(), sku.priceVersion(),
                 sku.currency(), sku.price(ApprovedSku.Unit.IMAGE),
                 sku.validUntil()));
     }

@@ -60,6 +60,10 @@ public final class NanoBananaSceneImages {
             List<String> referenceSha256, List<String> referenceIdentity) {}
 
     PlanningJson.Encoded identity(Shot shot, List<Reference> approved) {
+        if (textOnly(shot, approved)) {
+            return PlanningJson.encode(new SceneImage(ProviderInputs.SCHEMA, "fal", ProviderInputs.NANO_BANANA_TEXT,
+                    shot.id(), prompt(shot), List.of(), List.of()));
+        }
         if (approved.isEmpty() || approved.size() > 14) {
             throw MediaFailure.blocked("MEDIA_REFERENCE_REQUIRED", "No approved reference image set for this shot");
         }
@@ -68,7 +72,22 @@ public final class NanoBananaSceneImages {
                 approved.stream().map(ref -> ref.characterId() + "@" + ref.version() + "/" + ref.view()).toList()));
     }
 
+    /** Whether the text-to-image route of the same model is an approved SKU. */
+    boolean textApproved() {
+        return suppliers.sku("fal", ProviderInputs.NANO_BANANA_TEXT).isPresent();
+    }
+
+    /** A shot without a character has no reference image: it is generated from text on the same model. */
+    static boolean textOnly(Shot shot, List<Reference> approved) {
+        return approved.isEmpty() && (shot.characters() == null || shot.characters().isEmpty());
+    }
+
     static String prompt(Shot shot) {
+        if (shot.characters() == null || shot.characters().isEmpty()) {
+            return shot.imagePrompt() + "\nGenerate a new vertical scene with the specified background, "
+                    + "action, camera and lighting. Do not add lettering, logo or watermark."
+                    + "\nShot constraints: " + String.join(", ", shot.mustNot());
+        }
         return shot.imagePrompt() + "\nGenerate a new vertical scene with the specified background, pose, "
                 + "action, camera and lighting. Preserve the character's appearance and features from the references. "
                 + "Do not add a mouth, nose, lettering, logo or watermark absent from the character references."
@@ -92,7 +111,10 @@ public final class NanoBananaSceneImages {
      * the approved price: an expired quote does not stop work on adopted images, a new send is quoted again.
      */
     BigDecimal maximumKrw() {
-        return suppliers.referenceImageEstimate().map(this::krw).orElse(BigDecimal.ZERO);
+        BigDecimal edit = suppliers.nanoImageEstimate(ProviderInputs.NANO_BANANA_EDIT).map(this::krw)
+                .orElse(BigDecimal.ZERO);
+        return suppliers.nanoImageEstimate(ProviderInputs.NANO_BANANA_TEXT).map(this::krw).orElse(BigDecimal.ZERO)
+                .max(edit);
     }
 
     private BigDecimal krw(ProductionMediaSupplier.Quote quote) {
@@ -104,7 +126,18 @@ public final class NanoBananaSceneImages {
     }
 
     Prepared prepare(Shot shot, List<Reference> approved) {
-        var sku = requiredSku();
+        if (textOnly(shot, approved)) {
+            var sku = requiredSku(ProviderInputs.NANO_BANANA_TEXT);
+            var input = PlanningJson.encode(new ProviderInputs.ImageText(ProviderInputs.SCHEMA, sku.namespace(),
+                    sku.sku(), sku.priceVersion(), shot.id(), prompt(shot)));
+            var supplier = suppliers.nanoImage(ProviderInputs.NANO_BANANA_TEXT, input.json(), hash -> null);
+            supplier.verifyReferenceDispatch();
+            supplier.validateReferenceFiles();
+            var quote = supplier.quote();
+            return new Prepared(input, quote, krw(quote), supplier, new EffectAttemptService.DispatchPrice(
+                    suppliers.mode().name(), sku.namespace() + ":" + sku.endpoint(), quote.priceVersion()));
+        }
+        var sku = requiredSku(ProviderInputs.NANO_BANANA_EDIT);
         identity(shot, approved);
         Map<String, byte[]> bytes = new LinkedHashMap<>();
         approved.forEach(ref -> bytes.computeIfAbsent(ref.sha256(), ignored -> references.read(ref)));
@@ -129,8 +162,8 @@ public final class NanoBananaSceneImages {
         if (id == null) {
             return new Observation.Unknown(null, "FAL_JOB_ID_UNKNOWN");
         }
-        var sku = requiredSku();
-        if (!routed(owner, operationId, sku)) {
+        var sku = routedSku(owner, operationId);
+        if (sku == null) {
             return new Observation.Unknown(id, "FAL_ROUTE_UNPROVED"); // not sent on this route: its charge is not this one
         }
         return charge(id, sku, null);
@@ -149,9 +182,30 @@ public final class NanoBananaSceneImages {
         if (suppliers.mode() != com.aistudio.production.contract.RealMediaProfile.SupplierMode.REAL) {
             throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "The dispatched supplier mode is unavailable.");
         }
-        var sku = suppliers.sku("fal", ProviderInputs.NANO_BANANA_EDIT).orElseThrow(() ->
-                new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "The Nano image SKU is not approved."));
-        var inspected = attempts.unownedCharge(requestId, operationId, storedSha, jobId, sku.namespace() + ":" + sku.endpoint());
+        com.aistudio.production.media.provider.ApprovedSku sku = null;
+        EffectAttemptService.UnownedCharge inspected = null;
+        ApiException conflict = null;
+        for (String endpoint : NANO_ENDPOINTS) { // the dispatch binding names the route the job was sent on
+            var candidate = suppliers.sku("fal", endpoint).orElse(null);
+            if (candidate == null) {
+                continue;
+            }
+            try {
+                inspected = attempts.unownedCharge(requestId, operationId, storedSha, jobId,
+                        candidate.namespace() + ":" + candidate.endpoint());
+                sku = candidate;
+                break;
+            } catch (ApiException mismatch) {
+                if (mismatch.errorCode() != ErrorCode.RESOURCE_CONFLICT) {
+                    throw mismatch;
+                }
+                conflict = mismatch;
+            }
+        }
+        if (sku == null) {
+            throw conflict != null ? conflict
+                    : new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "The Nano image SKU is not approved.");
+        }
         Observation.Produced charge = null;
         if (inspected.settledProofSha256() == null) {
             try {
@@ -168,7 +222,7 @@ public final class NanoBananaSceneImages {
 
     private Observation charge(String id, com.aistudio.production.media.provider.ApprovedSku sku,
             java.time.Instant dispatchedAt) {
-        var supplier = suppliers.referenceImage(null, null);
+        var supplier = suppliers.nanoImage(sku.endpoint(), null, null);
         var identity = new ProductionMediaSupplier.JobId(sku.namespace(), id);
         if (dispatchedAt != null) {
             return billed(id, supplier.referenceBilling(identity, dispatchedAt));
@@ -197,13 +251,13 @@ public final class NanoBananaSceneImages {
      */
     Observation files(StepOwner owner, long operationId) {
         var job = attempts.imageJob(owner, operationId);
-        var sku = requiredSku();
+        var sku = routedSku(owner, operationId);
         var proved = ownProof(owner, operationId, job, sku);
         if (proved == null) {
             return null;
         }
         String id = job.providerRequestId();
-        var output = suppliers.referenceImage(null, null)
+        var output = suppliers.nanoImage(sku.endpoint(), null, null)
                 .referenceOutput(new ProductionMediaSupplier.JobId(sku.namespace(), id));
         return new Observation.Produced(id, "FAL_BILLED", proved.amount(), proved.proofSha256(), proved.proof(),
                 files(job, sku, attempts.dispatchPrice(owner, operationId).priceVersion(), output));
@@ -211,7 +265,7 @@ public final class NanoBananaSceneImages {
 
     /** Whether the stored proof is this scene image's own; checked before it is used for anything, deadline included. */
     boolean ownsProof(StepOwner owner, long operationId) {
-        return ownProof(owner, operationId, attempts.imageJob(owner, operationId), requiredSku()) != null;
+        return ownProof(owner, operationId, attempts.imageJob(owner, operationId), routedSku(owner, operationId)) != null;
     }
 
     /** The service's check (intact, attempt, request, job) plus this route's binding and the evidence's own request. */
@@ -219,7 +273,8 @@ public final class NanoBananaSceneImages {
             com.aistudio.production.media.provider.ApprovedSku sku) {
         var proved = attempts.proved(owner, operationId);
         String id = job.providerRequestId();
-        return proved != null && id != null && id.equals(proved.providerRequestId()) && routed(owner, operationId, sku)
+        return proved != null && id != null && sku != null && id.equals(proved.providerRequestId())
+                && routed(owner, operationId, sku)
                 && EffectAttemptService.ownsBillingJob(proved.proof(), id) ? proved : null;
     }
 
@@ -254,8 +309,26 @@ public final class NanoBananaSceneImages {
         };
     }
 
-    private com.aistudio.production.media.provider.ApprovedSku requiredSku() {
-        return suppliers.sku("fal", ProviderInputs.NANO_BANANA_EDIT).orElseThrow(() ->
-                MediaFailure.blocked("MEDIA_PROVIDER_UNAPPROVED", "Reference image SKU is not approved"));
+    private static final List<String> NANO_ENDPOINTS = List.of(ProviderInputs.NANO_BANANA_EDIT,
+            ProviderInputs.NANO_BANANA_TEXT);
+
+    /** The approved Nano SKU this attempt was dispatched on, from its dispatch binding; null when none matches. */
+    private com.aistudio.production.media.provider.ApprovedSku routedSku(StepOwner owner, long operationId) {
+        var dispatch = attempts.dispatchPrice(owner, operationId);
+        if (dispatch == null) {
+            return null;
+        }
+        for (String endpoint : NANO_ENDPOINTS) {
+            if (("fal:" + endpoint).equals(dispatch.route())) {
+                var sku = requiredSku(endpoint);
+                return routed(owner, operationId, sku) ? sku : null;
+            }
+        }
+        return null;
+    }
+
+    private com.aistudio.production.media.provider.ApprovedSku requiredSku(String endpoint) {
+        return suppliers.sku("fal", endpoint).orElseThrow(() ->
+                MediaFailure.blocked("MEDIA_PROVIDER_UNAPPROVED", "Nano image SKU is not approved"));
     }
 }
