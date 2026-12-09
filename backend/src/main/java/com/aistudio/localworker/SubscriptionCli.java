@@ -197,6 +197,7 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
             }
             return new CliRunner.Result(CliRunner.Exit.OK, output, result.pid());
         } catch (RuntimeException malformed) {
+            CliDiagnostics.unreadable(engine, result.output(), malformed);
             return new CliRunner.Result(CliRunner.Exit.FAILED, null, result.pid());
         }
     }

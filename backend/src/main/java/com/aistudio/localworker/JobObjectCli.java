@@ -177,9 +177,11 @@ final class JobObjectCli {
             }
             var code = new IntByReference();
             require(kernel.GetExitCodeProcess(process.hProcess, code), "GetExitCodeProcess");
-            return code.getValue() == 0
-                    ? new CliRunner.Result(CliRunner.Exit.OK, Files.readString(out, StandardCharsets.UTF_8), pid)
-                    : new CliRunner.Result(CliRunner.Exit.FAILED, null, pid);
+            if (code.getValue() != 0) {
+                CliDiagnostics.exit(code.getValue(), Files.readString(out, StandardCharsets.UTF_8));
+                return new CliRunner.Result(CliRunner.Exit.FAILED, null, pid);
+            }
+            return new CliRunner.Result(CliRunner.Exit.OK, Files.readString(out, StandardCharsets.UTF_8), pid);
         } finally {
             if (created && active(job) != 0) {
                 api.TerminateJobObject(job, 1);

@@ -1,5 +1,22 @@
 # 작업 상태
 
+## 2026-12-09 오후 · Worker 실패 진단 기록 (회사 PC, 브랜치 `fix/worker-failure-diagnostics`, 미커밋)
+
+- 경과: 요청 #4 SCRIPT/SCENES TIMEOUT(2분 기본값) → `cli-timeout=PT7M`. 사용자가 정책을 L1으로 바꿔 #4 권한 REVOKED(정책 변경은 ACTIVE/PAUSED 권한 일괄 철회). 정식 절차: 한도 4(오늘만, 백업 `.pre-limit4-20261209`) → #5 L1 시험 성공·검증 → L2 v6 → #6 제작. #4·#5는 취소되지 않고 RUNNING으로 남음.
+- #6 RESEARCH: 시도 1 작성 FAILED, 2 검수 FAILED, 3 작성 FAILED(82~184초, 타임아웃 아님). 사용자 재개 3회로 단계 시도 3/`MAX_ATTEMPTS`=3 소진 → `ATTEMPTS_EXHAUSTED`, 더 이상 교환 발행 없음(화면 복구 불가). 오늘 한도 4건 소진.
+- FAILED 원인: Worker가 실패 출력을 버려 기록 없음. #6 RESEARCH 입력(`requestScript/15-3-6.json`)으로 Worker 같은 경로(SubscriptionCli→JobObjectCli, 같은 플래그·환경)로 1회 재현 → OK(86초, 1턴, end_turn, 출력 ~9,950토큰, 깨끗한 JSON). **재현 안 됨, 원인 미확정 → 원인 수정 없음.**
+- 변경(사용자 승인 "진단 최소 수정"): `localworker/CliDiagnostics.java`(신규), `CliRunner`·`JobObjectCli`(종료 코드≠0 시), `SubscriptionCli`(응답 해석 실패 시)에서 `LOCAL_WORKER_CLI_FAILED` 한 줄을 Worker stderr→`data/logs/backend.stdout.log`에 기록: 종료 코드, type/subtype/is_error/stop_reason/num_turns, 파싱 오류, 결과 앞 600·뒤 300자(키·토큰 형태 마스킹). Worker 결과·한도·안전장치 불변. 테스트 `CliDiagnosticsTest` 4개 신규, `com.aistudio.localworker.*` 26/26 통과. bootJar → 재시작(health UP).
+- 이후(사용자 승인): 일일 한도 5(오늘만, 백업 `.pre-limit5-20261209`), 재시작. #4·#5·#6은 실행 중 Worker 작업·provider_operation·provider_job·예산 예약 0건 확인 후 사용자가 화면에서 정상 취소. L2 정책(v6)·타임아웃 7분·비용 상한 유지.
+- 다음: 사용자 기동 확인. 다음 FAILED 발생 시 로그 `LOCAL_WORKER_CLI_FAILED` 줄로 원인 확정 후 그 원인만 최소 수정. #6 재진행·신규 요청·한도 변경·화면 개선·단계 재실행은 미승인. 첫 영상 후 한도 1 복구. 커밋·PR·Codex 리뷰 미실시.
+
+## 2026-12-09 · PR #27 병합과 회사 PC 반영 (RESEARCH 자동 수집)
+
+- PR #27: `ResearchEvidenceIT` 픽스처를 실제 Worker DISCOVER 경로(실행 중 단계 → 적용된 교환 → 채택 응답 → 5개 평가)로 고쳐 CI 7/7 통과(`ddd365e`), 병합 `e49412c`. 제품 코드·제약 변경 없음. Codex 독립 리뷰는 계속 연기.
+- 회사 PC: 앱·DB 정지 상태(재부팅)에서 DB만 기동 → 백업 `C:\AI-Studio\backup\db-20261209-094350-1743ac73` → 작업 트리 ff `e49412c`(미커밋 STATE/DECISIONS는 원격에 모두 포함됨을 확인, 사본 `backup\company-worktree-20261209`) → bootJar → V29 1회 적용(실행기·Worker·발송·수집 OFF 상태) → V29 앱 권한 5줄 적용·확인 → `start-production.ps1`. health 200, API 401, 화면 200.
+- 설정(백업 `.pre-research-20261209`): `research.collection.enabled=true`(자료원 기본 OpenAlex·Crossref·arXiv), `daily-request-limit=2`(사용자 승인 12-09 한정, **첫 영상 완성 후 1로 복구**).
+- 확인: PC 등록(~12-21), Claude 구독 확인(~12-15 16:32 KST, CLI SHA 일치), 준비 근거 문서 일치, real-cli-approved, CLAUDE_ONLY, Claude Vision 설정, 지출 OFF, 예산 3,000/10,000/100,000원, 환율 1,851.3(만료 12-10 14:26 KST). 실행 정책은 L1 v1(시험 사용됨) → 사용자가 L1 재승인 필요.
+- 다음(사용자, 웹): 기동 확인 → L1 재승인 → v2-media-3 요청 → L1 단일 시험 → L2 → 지출 허용 → 제작 요청.
+
 ## 2026-12-08 · V2-05C RESEARCH 자동 자료 수집 (IMPLEMENTED, 집 PC)
 
 - 작업: 사용자 구현 승인(2026-12-08). 브랜치 `feat/v2-05c-research-evidence`, 기준 `71c5463`(PR #26 병합 후), worktree `ai-studio-v2-05c-whatif`. 규칙은 DECISIONS.md, 상세는 [설계 §8](docs/v2/V2-05C_RESEARCH_EVIDENCE_DESIGN.md#8-구현-결과-2026-12-08).

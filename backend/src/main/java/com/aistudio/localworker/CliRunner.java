@@ -163,9 +163,12 @@ public final class CliRunner {
         if (bytes == null) {
             return new Result(Exit.OUTPUT_LIMIT, null, pid);
         }
-        return process.exitValue() == 0
-                ? new Result(Exit.OK, new String(bytes, java.nio.charset.StandardCharsets.UTF_8), pid)
-                : new Result(Exit.FAILED, null, pid);
+        String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+        if (process.exitValue() != 0) {
+            CliDiagnostics.exit(process.exitValue(), text);
+            return new Result(Exit.FAILED, null, pid);
+        }
+        return new Result(Exit.OK, text, pid);
     }
 
     /** Null when the child wrote more than the limit. */
