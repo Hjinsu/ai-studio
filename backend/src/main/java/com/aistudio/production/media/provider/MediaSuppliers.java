@@ -58,6 +58,11 @@ public final class MediaSuppliers {
         return Optional.ofNullable(skus.get(namespace + "|" + sku));
     }
 
+    /** Whether an approved SKU passes every paid-dispatch gate now (price window, charge, billing, rights). */
+    public boolean dispatchable(String namespace, String sku) {
+        return sku(namespace, sku).map(approved -> approved.dispatchBlocker(clock.instant()) == null).orElse(false);
+    }
+
     public List<ApprovedSku> approved() {
         return List.copyOf(skus.values());
     }

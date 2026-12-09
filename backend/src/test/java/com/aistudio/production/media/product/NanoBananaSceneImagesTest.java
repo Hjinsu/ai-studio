@@ -449,6 +449,19 @@ class NanoBananaSceneImagesTest {
         assertThatThrownBy(() -> poll()).isInstanceOf(IllegalStateException.class);
     }
 
+    /** Without reconciliation evidence the text SKU never counts as ready, so its shots hold before any spend. */
+    @Test
+    void anUnreconciledTextSkuIsNotReadyAndNeverSends() {
+        var text = nanoText();
+        approved = List.of(nano(), new ApprovedSku(true, "fal", text.sku(), Output.IMAGE, text.endpoint(),
+                text.priceVersion(), "USD", text.unitPrices(), text.validUntil(), true, false, RIGHTS,
+                "fal-ai/nano-banana-2"));
+        assertThat(images().textApproved()).isFalse();
+        assertThatThrownBy(() -> images().prepare(TEXT_SHOT, List.of())).isInstanceOf(ProviderBlocked.class)
+                .extracting(e -> ((ProviderBlocked) e).code()).isEqualTo("PROVIDER_BILLING_UNRECONCILED");
+        assertThat(http.calls).isEmpty();
+    }
+
     @Test
     void theKeptImageMaximumCoversBothNanoRoutes() {
         approved = List.of(nano("fal-2026-12", "0.08", Instant.parse("2026-12-30T00:00:00Z")), nanoText());

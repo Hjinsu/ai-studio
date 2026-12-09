@@ -28,7 +28,8 @@ public class ProductionHolds implements AttemptApprovals {
     private static final Set<String> SUBJECT = Set.of("MEDIA_SPEC_REVIEW_REQUIRED", "MEDIA_REVIEW_UNCERTAIN",
             "MEDIA_EXECUTED_FAILED", "MEDIA_RESULT_UNRECOVERABLE", com.aistudio.production.edit.EditTasks.REVIEW);
     /** Nothing to approve: the cause was outside, so continuing only checks again. */
-    private static final Set<String> RETRY = Set.of("EFFECT_REJECTED", "MEDIA_BUDGET_EXCEEDED", "MEDIA_SCRIPT_NOT_APPROVED");
+    private static final Set<String> RETRY = Set.of("EFFECT_REJECTED", "MEDIA_BUDGET_EXCEEDED", "MEDIA_SCRIPT_NOT_APPROVED",
+            "MEDIA_REFERENCE_REQUIRED");
 
     /**
      * @param approvable a person may continue; otherwise the only decision is to end the request

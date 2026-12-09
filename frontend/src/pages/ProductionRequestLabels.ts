@@ -75,7 +75,7 @@ export const SOURCE_TYPE: Record<string, string> = {
 export const HOLD_CODES: ReadonlySet<string> = new Set(['SCRIPT_HUMAN_REVIEW_REQUIRED', 'MEDIA_SPEC_REVIEW_REQUIRED',
   'MEDIA_REVIEW_UNCERTAIN', 'MEDIA_EXECUTED_FAILED', 'MEDIA_RESULT_UNRECOVERABLE', 'MEDIA_EDIT_REVIEW_REQUIRED', 'EFFECT_REJECTED', 'MEDIA_BUDGET_EXCEEDED',
   'MEDIA_SCRIPT_NOT_APPROVED', 'MEDIA_SPEC_BLOCKED', 'MEDIA_CLIP_SHORT', 'MEDIA_QUALITY_LIMIT',
-  'MEDIA_UNEXECUTED_LIMIT', 'MEDIA_RETRY_SUPERSEDED'])
+  'MEDIA_UNEXECUTED_LIMIT', 'MEDIA_RETRY_SUPERSEDED', 'MEDIA_REFERENCE_REQUIRED'])
 
 /** 단계 마지막 오류 코드(`lastErrorCode`). 모르는 코드는 원문을 보여준다. */
 export const STEP_ERROR: Record<string, string> = {
@@ -84,6 +84,7 @@ export const STEP_ERROR: Record<string, string> = {
   MEDIA_SPEC_REVIEW_REQUIRED: '제작 명세에 사람의 확인이 필요한 항목이 있습니다.',
   MEDIA_SPEC_BLOCKED: '제작 명세가 검사를 통과하지 못했습니다.',
   MEDIA_REFERENCE_INTEGRITY: '요청에 고정된 캐릭터 참조 파일이 없거나 바뀌어 중단했습니다.',
+  MEDIA_REFERENCE_REQUIRED: '참조 이미지가 없는 샷의 이미지 생성 경로가 준비되지 않아 비용 발생 전에 멈췄습니다. 설정을 갖춘 뒤 계속하면 미디어 사전 검사부터 다시 확인합니다.',
   MEDIA_SCRIPT_NOT_APPROVED: '승인된 대본과 현재 제작 입력이 다릅니다.',
   MEDIA_REVIEW_UNCERTAIN: '결과물 검수 판정이 확실하지 않습니다. 결과물을 확인하고 결정해 주세요.',
   MEDIA_EDIT_REVIEW_REQUIRED: '중요한 행동의 효과음을 생략하고 진행할지 확인해 주세요.',

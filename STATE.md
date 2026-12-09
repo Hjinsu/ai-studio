@@ -1,5 +1,14 @@
 # 작업 상태
 
+## 2026-12-10 새벽 · MEDIA_REFERENCE_REQUIRED 계속 허용 (집 PC, 브랜치 `fix/v2-05c-reference-hold-resume`)
+
+- PR #29(text-to-image) 배포 기록: CI 7/7 통과 후 병합 `e06563c`. 집 PC 진행 중 작업 0건(RUNNING 단계·열린 예약 0) 확인 → 정지 → 작업 트리 ff → `bootJar` → `start-production.ps1`(health UP, 00:59 KST 기동). 설정 백업 `application-source.properties.pre-nano-text-20261210`, `skus[3]`(`fal-ai/nano-banana-2`, USD 0.08/IMAGE) 추가. 주의: `start-production.ps1`은 `-Build` 없이는 빌드하지 않으므로 `bootJar`를 먼저 실행한다. 첫 시도에서 서버가 정지되지 않은 채 옛 jar로 재기동되어 다시 정지 후 기동했다.
+- 사용자 승인: `MEDIA_REFERENCE_REQUIRED` 보류에서 화면 "계속"으로 미디어 사전 검증부터 재개하는 최소 수정. 검증·비용 안전장치 우회 금지, 중복 발송·예약 방지, 실제 청구 대조 없는 `billing-reconciled`는 기존 정책대로(허위 검증 금지). #5 취소·신규 요청·DB 직접 수정·유료 시험 금지. 다른 보류 코드·프롬프트·비용 정책 불변.
+- 변경: `ProductionHolds.RETRY`에 `MEDIA_REFERENCE_REQUIRED` 추가(승인 기록 없이 단계만 `RETRY_WAIT`→재실행, 시도 수 되돌림은 기존 `resume`과 동일; 한도 증가 없음). 재실행하면 `AttemptMediaWork.run`이 기존 순서대로 발송 결과 정리 → 사전 검사를 다시 하고, 열린·발송된 시도는 기존 효과 기록으로만 조회·정산해 중복 발송·예약이 없다. `NanoBananaSceneImages.textApproved`는 SKU 존재가 아니라 `MediaSuppliers.dispatchable`(가격 기간·최대 청구·청구 대조·권리 모든 발송 게이트 통과)로 판단 → text SKU가 `billing-reconciled=false`면 캐릭터 없는 샷은 TTS 비용 발생 전에 다시 보류. 프런트 `HOLD_CODES`·오류 문구에 코드 추가.
+- 운영 설정(기존 정책 적용): text SKU는 실제 청구 대조 근거가 없으므로 `skus[3].billing-reconciled=false`로 둔다(`PROVIDER_BILLING_UNRECONCILED`, 발송 불가). 근거 확보 방법(실제 청구 대조)은 사용자 결정 사항이다.
+- 테스트: `ProductionHoldsReferenceResumeTest` 2/2(신규), `NanoBananaSceneImagesTest` 20/20(미대조 SKU 1개 추가), `AttemptMediaWorkReferenceCheckTest` 2/2, 프런트 tsc·vitest 127/127.
+- 미결: Codex 독립 리뷰 미실시. text SKU 청구 대조 전에는 #5가 계속을 눌러도 같은 보류로 돌아온다(비용 0). 첫 영상 후 일일 한도 1 복구.
+
 ## 2026-12-10 · NOVA 미등장 샷 Nano Banana 2 Text-to-Image (집 PC, 브랜치 `fix/v2-05c-nano-text-image`)
 
 - 원인: 요청 #5(L2) TTS 단계가 `MEDIA_REFERENCE_REQUIRED`로 정지. 스펙 샷 `s1-a`는 등장인물이 없어 참조 이미지가 없는데, REAL 경로는 모든 샷에 참조를 요구하고 Nano Edit만 지원했다. 비용 0(provider_operation 0).
