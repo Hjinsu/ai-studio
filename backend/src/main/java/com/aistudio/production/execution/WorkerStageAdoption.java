@@ -191,6 +191,22 @@ public class WorkerStageAdoption {
         var validation = scriptValidation(owner.requestId(), input, script);
         var decision = scripts.decide(owner, script, input.researchRef().bodyHash(),
                 issued(identity), verdict, !validation.blocked(), identity.attempt() < ExecutionProperties.MAX_ATTEMPTS);
+        if (com.aistudio.production.script.ScriptVerdict.POLICY_3.equals(verdict.policyVersion())
+                && (decision == com.aistudio.production.script.ScriptVerdict.Decision.HOLD_HUMAN
+                    || decision == com.aistudio.production.script.ScriptVerdict.Decision.BLOCKED)) {
+            var selected = scripts.selectV8Fallback(owner, input.researchRef().bodyHash(),
+                    candidate -> !scriptValidation(owner.requestId(), input, candidate).blocked());
+            if (selected != null) {
+                var selectedScript = readCanonical(selected.scriptJson(), Script.class);
+                planning.applyWorker(owner, selected.exchangeId(), ProductionStage.SCRIPT, fixedInput, selected.scriptJson(),
+                        scriptValidation(owner.requestId(), input, selectedScript));
+                if (requests.succeedStep(owner.requestId(), owner.stepId(), "worker:" + selected.exchangeId()) != 1) {
+                    throw new IllegalStateException("Selected script could not finish");
+                }
+                return;
+            }
+            decision = com.aistudio.production.script.ScriptVerdict.Decision.BLOCKED;
+        }
         int changed = switch (decision) {
             case APPROVED -> {
                 planning.applyWorker(owner, identity.jobId(), ProductionStage.SCRIPT, fixedInput, draft, validation);
@@ -230,7 +246,7 @@ public class WorkerStageAdoption {
     private ProductionPlanning.Validation scriptValidation(long requestId, ProductionPlanning.ScriptInput input,
             Script script) {
         return variableLength(review.getObject().review(ProductionStage.SCRIPT, input, script), script,
-                com.aistudio.production.script.ScriptVerdict.POLICY_2.equals(verdictPolicy(requestId)));
+                com.aistudio.production.script.ScriptVerdict.usesRequiredFixes(verdictPolicy(requestId)));
     }
 
     /**
@@ -323,6 +339,9 @@ public class WorkerStageAdoption {
         var profile = profiles.find(requestId);
         var expert = profile == null ? null
                 : com.aistudio.production.content.ExpertPrompts.fromProfile(profile.json(), profile.hash(), json);
+        if (expert != null && com.aistudio.production.worker.WorkerV8Planning.VERSION.equals(expert.version())) {
+            return com.aistudio.production.script.ScriptVerdict.POLICY_3;
+        }
         return expert != null && com.aistudio.production.content.ExpertPrompts.aligned(expert.version())
                 ? com.aistudio.production.script.ScriptVerdict.POLICY_2
                 : com.aistudio.production.script.ScriptVerdict.POLICY;

@@ -159,7 +159,7 @@ public class LocalWorkerHub {
         }
         var eligible = engines.eligible();
         return AiEngines.choose(AiEngines.Mode.valueOf(grant.engineMode()), slot, kind,
-                engine -> eligible.contains(engine) && (!real() || approvals.engineUsable(engine)),
+                engine -> eligible.contains(engine) && (!real() || approvals.engineUsable(requestId, engine)),
                 engine -> real() ? approvals.visionModel(engine) != null : AiEngines.CODEX.equals(engine));
     }
 

@@ -191,6 +191,10 @@ public final class WorkerOutputContract {
         return canonical(stage(stage), payload);
     }
 
+    static String canonicalRecord(Class<?> type, Set<String> nullable, String payload) {
+        return canonical(new Stage(type, ProductionPlanning.MAX_BODY_BYTES, nullable, Map.of()), payload);
+    }
+
     private static String canonical(Stage contract, String payload) {
         if (payload == null || payload.isBlank()) {
             throw new Violation("$", "payload is empty");

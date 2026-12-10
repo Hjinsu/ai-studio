@@ -161,6 +161,11 @@ public class OperatingWorkerApproval {
         return confirmed;
     }
 
+    /** Evaluates boot readiness from this process's protected installation evidence. */
+    boolean automaticallyVerifiedLocked() {
+        return matches(installation(), localSecret(), fingerprint(true));
+    }
+
     boolean confirmedLocked() {
         var installation = installation();
         return installation != null && bootId.equals(installation.bootId())
