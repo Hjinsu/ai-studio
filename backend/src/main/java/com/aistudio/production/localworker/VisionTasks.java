@@ -43,7 +43,11 @@ public class VisionTasks {
         }
     }
     public record Result(String schema, String inputSha256, String verdict, Map<String, String> checks, String reason) {}
-    public record Review(Input input, Result result) {}
+    public record Review(Input input, Result result, Integer qualityScore) {
+        public Review(Input input, Result result) {
+            this(input, result, null);
+        }
+    }
     record Task(long id, long requestId, String sha256, String input, String result) {}
 
     private final JdbcTemplate jdbc;
@@ -148,7 +152,21 @@ public class VisionTasks {
             if (!valid(request, input.hash(), verdict)) {
                 throw new IllegalStateException("Stored Vision verdict failed input validation");
             }
-            return new Review(request, verdict);
+            Integer score = null;
+            if (request.expertPrompts() != null && ExpertPrompts.VERSION_8_1.equals(request.expertPrompts().version())) {
+                score = jdbc.query("""
+                        SELECT CAST(JSON_VALUE(a.details_json, '$.score') AS SIGNED)
+                        FROM audit_event a JOIN production_vision_task t
+                          ON t.id = JSON_VALUE(a.details_json, '$.job') AND t.production_request_id = ?
+                        WHERE t.input_sha256 = ? AND a.entity_type = 'production_request' AND a.entity_id = ?
+                          AND a.action = 'V8_WORKER_QUALITY_RECORDED' AND a.actor_type = 'SYSTEM'
+                          AND BINARY JSON_VALUE(a.details_json, '$.subjectSha256') = BINARY t.input_sha256
+                          AND BINARY JSON_VALUE(a.details_json, '$.resultSha256') = BINARY SHA2(t.result_json, 256)
+                        ORDER BY a.id LIMIT 1
+                        """, (rs, n) -> rs.getObject(1, Integer.class), id, input.hash(), Long.toString(id))
+                        .stream().filter(java.util.Objects::nonNull).findFirst().orElse(null);
+            }
+            return new Review(request, verdict, score);
         });
     }
 

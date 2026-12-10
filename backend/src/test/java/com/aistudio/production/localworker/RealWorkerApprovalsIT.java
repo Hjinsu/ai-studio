@@ -271,7 +271,40 @@ class RealWorkerApprovalsIT {
         hub.closeAll();
         verifyVisionExchange(actor, admin.id());
         verifyAutomaticPolicy(actor);
+        verifyContractRetry(actor);
         READY.set(false);
+    }
+
+    private void verifyContractRetry(Actor actor) {
+        var original = com.aistudio.production.content.ExpertPrompts.forVersion(
+                com.aistudio.production.content.ExpertPrompts.VERSION_8);
+        long request = request(actor, config -> {
+            var profile = new com.aistudio.production.contract.RealMediaProfile(1, config,
+                    "en-US", "Puck", "CINEMATIC_COMEDY", false, "price-1",
+                    com.aistudio.production.contract.RealMediaProfile.ExecutionMode.USER_FILE_WORKER, List.of());
+            return profile.withPrompts(new com.aistudio.production.contract.FrozenPrompts(
+                    1, "worker-output-2", Map.of(ProductionStage.DISCOVER,
+                            new com.aistudio.production.contract.FrozenPrompts.Prompt(original.version(),
+                                    com.aistudio.content.command.CanonicalJson.sha256Hex("Frozen"), "Frozen")),
+                    "Style", "Hook", original));
+        });
+        var ids = jdbc.queryForList("SELECT id FROM production_step WHERE production_request_id = ? ORDER BY id",
+                Long.class, request);
+        String frozenHash = profiles.find(request).hash();
+        transactions.run(() -> {
+            control.shared();
+            mapper.lockRequest(request);
+            assertThat(approvals.retryContract(request, ids.getFirst(), 2)).isNull();
+            approvals.recordContractRetry(request, ids.getFirst(), 12, 1, 3L);
+            approvals.recordContractRetry(request, ids.getFirst(), 12, 1, 3L);
+            assertThat(approvals.retryContract(request, ids.getFirst(), 1)).isNull();
+            assertThat(approvals.retryContract(request, ids.getLast(), 2)).isNull();
+            assertThat(approvals.retryContract(request, ids.getFirst(), 2).version())
+                    .isEqualTo(com.aistudio.production.content.ExpertPrompts.VERSION_8_1);
+        });
+        assertThat(profiles.find(request).hash()).isEqualTo(frozenHash);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE action = ? AND entity_id = ?",
+                Integer.class, "V8_WORKER_STAGE_CONTRACT_TRANSITION", Long.toString(request))).isEqualTo(1);
     }
 
     private void verifyAutomaticPolicy(Actor actor) throws Exception {

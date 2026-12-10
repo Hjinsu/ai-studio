@@ -192,6 +192,9 @@ interface LocalWorkerMapper {
             """)
     int unconfirm(long requestId);
 
+    @Select("SELECT attempts FROM production_step WHERE production_request_id = #{requestId} AND id = #{stepId}")
+    int stageAttempt(long requestId, long stepId);
+
     record Recoverable(String kind, long requestId, long jobId, int attempt, long epoch) {}
 
     @Select("""

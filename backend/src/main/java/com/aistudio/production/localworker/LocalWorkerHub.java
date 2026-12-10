@@ -444,7 +444,8 @@ public class LocalWorkerHub {
             }
             Prepared prepared;
             try {
-                prepared = flow.prepare(session);
+                var retry = real() ? approvals.retryContract(requestId, session.owner().stepId(), mapper.stageAttempt(requestId, session.owner().stepId())) : null;
+                prepared = retry == null ? flow.prepare(session) : flow.prepareRetry(session, retry);
             } catch (WorkerInstructions.StrategyChanged unavailable) {
                 mapper.pause(requestId, "INSTRUCTIONS_UNAVAILABLE");
                 return null;
@@ -587,7 +588,11 @@ public class LocalWorkerHub {
             if (move(c, role, "STARTING", "EXITED", exitClass) != 1 || "OK".equals(exitClass)) {
                 return false;
             }
-            countFailure(c);
+            boolean paused = countFailure(c);
+            if (real() && !paused && STAGE.equals(c.kind()) && "FAILED".equals(exit)) {
+                approvals.recordContractRetry(c.requestId(), c.prepared().session().owner().stepId(),
+                        c.jobId(), c.attempt(), c.epoch());
+            }
             return true;
         });
         if (finishedWithFailure) {
@@ -684,7 +689,7 @@ public class LocalWorkerHub {
         Outcome outcome;
         if (!real()) {
             outcome = flow.adoptPublished(c.prepared());
-        } else if (c.prepared().session().stage() == ProductionStage.SCENES && approvals.scoredRequest(c.requestId())) {
+        } else if (c.prepared().session().stage() == ProductionStage.SCENES && scored(c)) {
             outcome = flow.adoptPublishedWithReview(c.prepared(), () -> guardAdoption(c), review -> {
                 recordQuality(c, quality(c, WorkerQualityReview.Kind.SCENES, review.payload()), review.identity().inputSha256());
                 recordAdopted(c);
@@ -777,8 +782,13 @@ public class LocalWorkerHub {
         return "ADOPTED";
     }
 
+    private boolean scored(Claimed c) {
+        return approvals.scoredRequest(c.requestId()) || c.prepared() != null
+                && com.aistudio.production.content.ExpertPrompts.VERSION_8_1.equals(c.prepared().instructionsVersion());
+    }
+
     private Map<String, Object> quality(Claimed c, WorkerQualityReview.Kind kind, String result) {
-        if (!real() || !approvals.scoredRequest(c.requestId())) {
+        if (!real() || !scored(c)) {
             return Map.of();
         }
         try {

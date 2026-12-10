@@ -236,6 +236,64 @@ public class EffectAttemptService {
         return recordVerdict(owner, operationId, policy, outcome, detailSha256);
     }
 
+    public Review recordScoredVision(StepOwner owner, long operationId, long policy, Review outcome,
+            String detailSha256, Integer score, String evidence) {
+        if (score == null || outcome != Review.PASS) {
+            return recordOperationalVision(owner, operationId, policy, outcome, detailSha256);
+        }
+        if (score < 0 || score > 100 || !com.aistudio.production.contract.PlanningJson.matches(evidence, detailSha256)) {
+            throw new IllegalArgumentException("Invalid media quality score");
+        }
+        return transactions.execute(() -> {
+            control.shared();
+            requireRequest(owner);
+            requireStep(owner);
+            Review stored = storeVerdict(owner, operationId, policy, outcome, detailSha256);
+            if (stored == Review.PASS && mapper.scoredV8(owner.requestId())) {
+                var verdict = currentVerdict(requireAttempt(owner, operationId), mapper.pointer(owner.requestId()), policy);
+                if (verdict.detailSha256().equals(detailSha256) && mapper.grade(verdict.id()) == null) {
+                    audit.record(AuditService.Actor.system(), "V8_EFFECT_QUALITY", "production_effect_grade", verdict.id(),
+                            Map.of("score", score, "detailSha256", detailSha256, "evidence", evidence));
+                }
+            }
+            return stored;
+        });
+    }
+
+    public record ScoredCandidate(Adopted result, String evidence) {}
+
+    public ScoredCandidate bestScored(StepOwner owner, Target current, String input) {
+        return transactions.execute(() -> {
+            control.shared();
+            requireRequest(owner);
+            requireStep(owner);
+            var pointer = mapper.pointer(owner.requestId());
+            if (pointer == null || !mapper.scoredV8(owner.requestId())) {
+                return null;
+            }
+            return mapper.rankedQuality(owner.requestId(), owner.stepId(), current.key(), current.generation(),
+                    pointer.revisionSha256(), mapper.policyGeneration(), pointer.reviewer(), input).stream()
+                    .filter(row -> !files.failed(row.operationId())
+                            && com.aistudio.production.contract.PlanningJson.matches(row.evidence(), row.detailSha256()))
+                    .map(row -> new ScoredCandidate(adopted(mapper.byId(row.operationId())), row.evidence()))
+                    .findFirst().orElse(null);
+        });
+    }
+
+    private boolean retryableVerdict(long requestId, Verdict verdict) {
+        if (verdict == null) {
+            return false;
+        }
+        if (Review.REJECT.name().equals(verdict.outcome())) {
+            return true;
+        }
+        if (!Review.PASS.name().equals(verdict.outcome()) || !mapper.scoredV8(requestId)) {
+            return false;
+        }
+        Integer grade = mapper.grade(verdict.id());
+        return grade != null && grade < 80;
+    }
+
     /** The first verdict of a (result, revision, policy, reviewer) is adopted; a later, different one is not recorded. */
     private Review storeVerdict(StepOwner owner, long operationId, long policy, Review outcome, String detailSha256) {
         Attempt attempt = requireAttempt(owner, operationId);
@@ -320,8 +378,8 @@ public class EffectAttemptService {
                 case QUALITY_RETRY -> {
                     requireOutcome(previous, Outcome.RESULT_ADOPTED);
                     Verdict verdict = currentVerdict(previous, pointer, policy);
-                    if (verdict == null || !Review.REJECT.name().equals(verdict.outcome())) {
-                        throw new ApiException(ErrorCode.POLICY_VIOLATION, "The current verdict is not a rejection.");
+                    if (!retryableVerdict(owner.requestId(), verdict)) {
+                        throw new ApiException(ErrorCode.POLICY_VIOLATION, "The current verdict does not authorize another attempt.");
                     }
                     basisType = "VERDICT";
                     id = "verdict:" + verdict.id();
@@ -1006,7 +1064,7 @@ public class EffectAttemptService {
         }
         Verdict verdict = currentVerdict(mapper.byId(authorization.previousOperationId()), pointer,
                 mapper.policyGeneration());
-        return verdict != null && Review.REJECT.name().equals(verdict.outcome())
+        return retryableVerdict(owner.requestId(), verdict)
                 && authorization.basisId().equals("verdict:" + verdict.id());
     }
 

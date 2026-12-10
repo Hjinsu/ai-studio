@@ -428,6 +428,37 @@ public class RealWorkerApprovals {
         });
     }
 
+    private static final String CONTRACT_TRANSITION = "V8_WORKER_STAGE_CONTRACT_TRANSITION";
+
+    void recordContractRetry(long requestId, long stepId, long jobId, int attempt, long epoch) {
+        var profile = profiles.find(requestId);
+        if (profile == null || !com.aistudio.production.content.ExpertPrompts.VERSION_8.equals(expertVersion(requestId))
+                || retryContract(requestId, stepId, attempt + 1) != null) {
+            return;
+        }
+        audit.record(Actor.system(), CONTRACT_TRANSITION, "production_request", requestId, Map.of(
+                "stepId", stepId, "job", jobId, "attempt", attempt, "epoch", epoch, "profileSha256", profile.hash(),
+                "from", com.aistudio.production.content.ExpertPrompts.VERSION_8,
+                "to", com.aistudio.production.content.ExpertPrompts.VERSION_8_1));
+    }
+
+    com.aistudio.production.content.ExpertPrompts.Selection retryContract(long requestId, long stepId, int nextAttempt) {
+        if (nextAttempt < 2 || !com.aistudio.production.content.ExpertPrompts.VERSION_8.equals(expertVersion(requestId))) {
+            return null;
+        }
+        var profile = profiles.find(requestId);
+        String version = com.aistudio.production.content.ExpertPrompts.VERSION_8_1;
+        boolean recorded = Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM audit_event WHERE action = ? AND actor_type = 'SYSTEM'
+                   AND outcome = 'SUCCESS' AND entity_type = 'production_request' AND entity_id = ?
+                   AND JSON_VALUE(details_json, '$.stepId') = ?
+                   AND CAST(JSON_VALUE(details_json, '$.attempt') AS UNSIGNED) < ?
+                   AND JSON_VALUE(details_json, '$.profileSha256') = ?
+                   AND JSON_VALUE(details_json, '$.to') = ?)
+                """, Boolean.class, CONTRACT_TRANSITION, Long.toString(requestId), stepId, nextAttempt, profile.hash(), version));
+        return recorded ? com.aistudio.production.content.ExpertPrompts.forVersion(version) : null;
+    }
+
     boolean scoredRequest(long requestId) {
         return com.aistudio.production.content.ExpertPrompts.VERSION_8_1.equals(expertVersion(requestId));
     }

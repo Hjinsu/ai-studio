@@ -1,5 +1,23 @@
 # 작업 상태
 
+## 2026-12-11 · V2-05C V8 · IMAGE·VIDEO 점수 기반 재생성과 채택
+
+- 상태 **부분 구현**. 기준 `138f502`, Draft PR #39, `feat/v2-05c-v8-automation`, 작업 트리 `C:/AI-Studio/app-v8`. 앞 세션의 계약 전환과 모의 MYBOX 전송 테스트 변경을 보존했다.
+- `VisionTasks`는 채택된 결과 및 입력 해시와 일치하는 서버 감사 근거에서 점수를 읽는다. `EffectAttemptService`와 `EffectAttemptMapper`는 V8 개정 프로필의 PASS 판정에 점수와 증거를 붙이고, 80점 미만 PASS에 기존 QUALITY_RETRY 한도 및 예약 검사를 적용한다. 판정 자체를 REJECT로 바꾸지 않는다.
+- `AttemptMediaWork`는 80점 이상 PASS를 채택한다. 더 생성할 수 없을 때 같은 요청·단계·입력 세대·입력 해시·현재 검수 정책에서 정산 및 적용된 PASS 중 최고점, 동점이면 최초 시도를 채택한다. 재사용한 후보의 파일을 다시 검사하고 저장 검수 근거를 불러오므로 후보 선택을 위한 추가 Vision 호출은 없다. 적용할 후보가 없으면 기존 불확실성 격리를 보존하면서 V8의 한도 소진 단계는 실패로 기록한다. 점수 자체가 없는 PASS는 기존 채택 동작을 쓴다.
+- 격리 MariaDB 대상 `EffectAttemptIT` 및 `RealWorkerApprovalsIT` 24건 통과. 마지막 적용 상태 필터 반영 뒤 V8 동점·시도 한도·정산 테스트 1건 재실행 통과. `AttemptMediaWork`, `VisionTasks`, `WorkerQualityReview`, `MyboxDelivery`, `UserWorkerFlow` 대상 단위 테스트 및 bootJar 통과. 새 migration 없음. 최신 커밋 CI는 푸시 후 확인한다.
+- 다음 작업은 SCENES 및 EDIT의 채택 전 후보 저장·점수순 선택, 적용 대상과 유효성 증명 연결이다. 단일 요청의 소재 발굴부터 MYBOX까지 모의 검증은 남았다. 운영 DB 변경, 실제 제작·유료 호출·운영 배포·PR 병합 없음.
+
+
+## V2-05C V8 · 실패한 계획 단계 계약 전환 및 MYBOX 모의 전달
+
+- 상태 **부분 구현**. 기준 `138f502`, Draft PR #39, `feat/v2-05c-v8-automation`, `C:/AI-Studio/app-v8`. 세 항목 완료 후 커밋·푸시하라는 지시에 따라 이번 변경은 로컬에 보존했다.
+- `LocalWorkerHub`, `LocalWorkerMapper`, `RealWorkerApprovals`, `UserWorkerFlow`, `WorkerInstructions`는 종료가 확인된 계획 CLI 실패에 대해 동일 단계의 다음 시도에 한해 V8에서 V8-1로 전환한다. 감사 이벤트를 요청·단계·실패 시도·프로필 해시에 묶으며 동일 실패를 중복 기록하지 않는다. 동결된 전체 프로필, 완료 단계, 산출물, 기존 시도 및 원장은 수정하지 않는다. 이전 계약이 없거나 다음 계약이 없으면 기존 복구를 따른다.
+- `MyboxDeliveryTest`에서 운영의 요청/승인/영상 해시 대조 및 저장 스케줄러를 그대로 사용하고 DB 응답과 MYBOX 클라이언트를 모의했다. 같은 요청을 두 차례 처리해 정확한 영상 바이트가 한 번만 업로드되는지 검증했다. 기존 소재 발굴부터 모의 영상 제작 테스트와 이번 전달 테스트는 별도다.
+- Java 21 `gradlew.bat :backend:test --tests '*MyboxDeliveryTest' --tests '*UserWorkerFlowTest' :backend:integrationTest --tests '*RealWorkerApprovalsIT'` 성공. 신규 감사 증거의 동일 단계·다음 시도·멱등 및 프로필 해시 보존을 임시 MariaDB에서 검증했다. 대상 bootJar 성공. 신규 migration, 운영 DB 변경 및 실제 제작·유료 호출·MYBOX 외부 통신·PR 병합·운영 배포 없음.
+- 다음 구현은 점수 목표 아래의 PASS 후보를 기존 REJECT 판정과 구분하고, 나중에 채택할 수 있도록 결과·검수·비용 참조를 저장하는 것이다. 현행 발송/시도 계약을 확대해야 하는 지점은 DECISIONS.md에 남겼다. 전환이 가능한 다음 계약이 없는 단계와, 운영 형식 모의 Vision부터 MYBOX까지 단일 요청 검증도 남았다.
+
+
 ## 2026-12-10 · V2-05C V8 · 요청별 자동 정책, 서버 품질 기록, 재시작 재생
 
 - 상태 **부분 구현**, 담당 Codex. 기준 `d15d327`, 브랜치 `feat/v2-05c-v8-automation`, Draft PR #39, 작업 트리 `C:/AI-Studio/app-v8`.

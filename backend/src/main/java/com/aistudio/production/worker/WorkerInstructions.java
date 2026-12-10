@@ -225,6 +225,16 @@ public final class WorkerInstructions {
         return new Instruction(prompt.version(), prompt.sha256(), prompt.text());
     }
 
+    /** Switches only the issued retry instruction. The request profile and narration remain frozen. */
+    static Instruction forRetry(WorkerPorts.Session session, ExpertPrompts.Selection retry) {
+        var original = forSession(session);
+        if (!ExpertPrompts.VERSION_8.equals(original.version()) || !ExpertPrompts.VERSION_8_1.equals(retry.version())) {
+            throw new StrategyChanged("WORKER_RETRY_CONTRACT_UNSUPPORTED");
+        }
+        var prompt = freezeExpert(session.profile(), ExpertPrompts.require(retry)).worker().get(session.stage());
+        return new Instruction(prompt.version(), prompt.sha256(), prompt.text());
+    }
+
     static Instruction forProfile(ProductionStage stage, RealMediaProfile profile) {
         if (profile == null) {
             return forStage(stage);

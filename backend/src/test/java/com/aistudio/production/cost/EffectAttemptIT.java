@@ -157,6 +157,37 @@ class EffectAttemptIT {
     }
 
     @Test
+    void v8RetainsLowPassingMediaAndRanksEqualScoresByFirstAttempt() throws Exception {
+        StepOwner owner = owner();
+        var profile = com.aistudio.production.contract.PlanningJson.encode(Map.of("prompts", Map.of("expertPrompts",
+                Map.of("version", "ifnova-expert-prompts-8-1"))));
+        jdbc.update("""
+                INSERT INTO production_media_item (production_request_id, production_step_id, target_key, generation,
+                    ordinal, kind, input_json, input_sha256, state, lease_epoch, created_at, updated_at)
+                VALUES (?, ?, 'PROFILE', 1, 0, 'PROFILE', ?, ?, 'APPLIED', 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+                """, owner.requestId(), owner.stepId(), profile.json(), profile.hash());
+        Target current = IMAGE;
+        long first = 0;
+        for (int score : List.of(78, 78, 62)) {
+            Result result = run(owner, current, executed());
+            attempts.apply(owner, result.operationId());
+            assertThat(attempts.recordScoredVision(owner, result.operationId(), attempts.policyGeneration(),
+                    Review.PASS, CanonicalJson.sha256Hex("{}"), score, "{}")).isEqualTo(Review.PASS);
+            if (first == 0) {
+                first = result.operationId();
+            }
+            assertThat(attempts.bestScored(owner, current, INPUT).result().operationId()).isEqualTo(first);
+            if (current.retry() < 3) {
+                current = next(owner, Kind.QUALITY_RETRY, current);
+            }
+        }
+        Target exhausted = current;
+        assertThatThrownBy(() -> next(owner, Kind.QUALITY_RETRY, exhausted)).isInstanceOf(ApiException.class);
+        assertThat(sends).hasValue(3);
+        assertThat(recognized(owner)).isEqualByComparingTo("30");
+    }
+
+    @Test
     void anUncertainVerdictIsNotARejectionAndAClipAllowsOneRegeneration() throws Exception {
         StepOwner owner = owner();
         Result done = run(owner, IMAGE, executed());
