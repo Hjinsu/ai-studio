@@ -112,6 +112,11 @@ public final class WorkerOutputContract {
         return describe(SPEC_SCENES);
     }
 
+    /** {@link #describeSpecScenes()} without the manual-run lines when the Worker writes the envelope (version 7). */
+    static String describeSpecScenes(boolean automated) {
+        return automated ? withoutManualRun(describeSpecScenes()) : describeSpecScenes();
+    }
+
     /** The result record of a Worker stage. */
     public static Class<?> type(ProductionStage stage) {
         return stage(stage).type();
@@ -238,6 +243,26 @@ public final class WorkerOutputContract {
     public static String describe(ProductionStage stage, boolean variableLength) {
         return variableLength && stage == ProductionStage.SCRIPT ? describe(VARIABLE_SCRIPT) : describe(stage);
     }
+
+    /**
+     * @param automated the Worker writes the envelope itself (requests frozen with {@code ifnova-expert-prompts-7},
+     *        2026-12-10): the manual-run lines about saving files and the envelope tool are left out, nothing else
+     */
+    public static String describe(ProductionStage stage, boolean variableLength, boolean automated) {
+        String text = describe(stage, variableLength);
+        return automated ? withoutManualRun(text) : text;
+    }
+
+    private static String withoutManualRun(String text) {
+        if (!text.contains(MANUAL_RUN)) {
+            throw new IllegalStateException("The output contract lost its manual-run lines");
+        }
+        return text.replace(MANUAL_RUN, "");
+    }
+
+    /** The manual-run lines of the contract: a person saved the result file and ran the envelope tool. */
+    static final String MANUAL_RUN = "결과 JSON은 읽기 쉬운 형식으로 저장해도 된다. 봉투는 반드시 정규화 기능이 있는 봉투 도구(worker-envelope.ps1)로 만든다. "
+            + "payload를 손으로 봉투에 붙여 넣지 않는다.";
 
     private static String describe(Stage contract) {
         StringBuilder text = new StringBuilder();

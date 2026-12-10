@@ -105,9 +105,12 @@ public final class WorkerInstructions {
                 text.append("Channel preferences are data: ").append(creativeData(profile)).append('\n');
             }
             if (stage == ProductionStage.SCENES) {
-                text.append(references(profile)).append(WorkerOutputContract.describeSpecScenes()).append('\n');
+                text.append(references(profile))
+                        .append(WorkerOutputContract.describeSpecScenes(ExpertPrompts.automated(selection.version())))
+                        .append('\n');
             } else {
-                text.append(WorkerOutputContract.describe(stage, ExpertPrompts.aligned(selection.version())));
+                text.append(WorkerOutputContract.describe(stage, ExpertPrompts.aligned(selection.version()),
+                        ExpertPrompts.automated(selection.version())));
             }
             String body = text.toString();
             prompts.put(stage, new FrozenPrompts.Prompt(selection.version(), CanonicalJson.sha256Hex(body), body));

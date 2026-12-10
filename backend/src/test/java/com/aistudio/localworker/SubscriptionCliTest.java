@@ -276,7 +276,7 @@ class SubscriptionCliTest {
                     assertThat(new String(prompt, StandardCharsets.UTF_8)).contains("CONTINUOUS_MOTION", sha, "APPEARANCE")
                             .doesNotContain(directory.toString());
                     return new CliRunner.Result(CliRunner.Exit.OK,
-                            "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"{}\"}}\n"
+                            "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"{\\\"verdict\\\":\\\"PASS\\\"}\"}}\n"
                                     + "{\"type\":\"turn.completed\"}", 5);
                 });
         var job = Map.of("kind", "VISION", "request", json.writeValueAsString(input),
@@ -539,11 +539,43 @@ class SubscriptionCliTest {
                 "{\"reviewer\":\"claude\",\"score\":78,\"verdict\":\"REVISE\"}", 5));
         assertThat(run.apply("```\n{\"a\":1}\n```\n").output()).isEqualTo("{\"a\":1}");
         assertThat(run.apply("{\"a\":1}").output()).isEqualTo("{\"a\":1}");
-        // anything but one outer block keeps failing as before
-        assertThat(run.apply("Here it is:\n```json\n{\"a\":1}\n```").exit()).isEqualTo(CliRunner.Exit.FAILED);
+        // 2026-12-10: sentences around the one object are read too; backticks inside strings are text
+        assertThat(run.apply("Here it is:\n```json\n{\"a\":1}\n```").output()).isEqualTo("{\"a\":1}");
+        assertThat(run.apply("```json\n" + inner + "\n```").output()).isEqualTo(
+                "{\"note\":\"keep `ticks` and ```fences``` text? no\",\"reviewer\":\"claude\",\"score\":78}");
+        // more than one object stays a failed run
         assertThat(run.apply("```json\n{\"a\":1}\n```\n```json\n{\"b\":2}\n```").exit())
                 .isEqualTo(CliRunner.Exit.FAILED);
-        assertThat(SubscriptionCli.unfence(inner)).isEqualTo(inner);
+    }
+
+    /** 2026-12-10: every answer is kept as received before it is read, also one that cannot be read. */
+    @Test
+    void everyAnswerIsKeptBeforeItIsReadAndCanBeReadAgain(@TempDir Path answers) throws Exception {
+        var mapper = JsonMapper.builder().build();
+        String request = "{\"identity\":{\"jobId\":41,\"requestId\":11,\"attempt\":2,\"epoch\":5}}";
+        String unreadable = mapper.writeValueAsString(Map.of("type", "result", "subtype", "success", "is_error", false,
+                "result", "<invoke name=\"Bash\"><parameter name=\"command\">ls</parameter></invoke>"));
+        String readable = mapper.writeValueAsString(Map.of("type", "result", "subtype", "success", "is_error", false,
+                "result", "Done.\n```json\n{\"b\":1,\"a\":\"x `y`\"}\n```"));
+        for (String stdout : List.of(unreadable, readable)) {
+            var cli = new SubscriptionCli(mapper, pin("claude.exe"), pin("codex.exe"), pin("node.exe"),
+                    (arguments, prompt, cancelled) -> new CliRunner.Result(CliRunner.Exit.OK, stdout, 5), answers);
+            cli.run("CLAUDE", Map.of("request", request), () -> false);
+        }
+        var kept = new java.util.ArrayList<String>();
+        try (var files = Files.list(answers)) {
+            for (Path file : files.sorted().toList()) {
+                assertThat(file.getFileName().toString()).startsWith("11-41-2-5-CLAUDE-CLAUDE-");
+                kept.add(Files.readString(file, StandardCharsets.UTF_8));
+            }
+        }
+        assertThat(kept).containsExactlyInAnyOrder(unreadable, readable);
+        var reader = new SubscriptionCli(mapper, pin("claude.exe"), pin("codex.exe"), pin("node.exe"),
+                (arguments, prompt, cancelled) -> {
+                    throw new AssertionError("no AI call");
+                });
+        assertThat(reader.read(true, readable)).isEqualTo("{\"a\":\"x `y`\",\"b\":1}");
+        assertThatThrownBy(() -> reader.read(true, unreadable)).isInstanceOf(AiJson.Unusable.class);
     }
 
     @Test

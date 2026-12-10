@@ -161,8 +161,8 @@ class ExpertPromptsTest {
     @Test
     void versionSixIsFrozenForNewRequestsAndAlignsTheRolesWithTheServer() {
         var v5 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_5);
-        var v6 = ExpertPrompts.current(true);
-        assertThat(v6).isEqualTo(ExpertPrompts.forVersion(ExpertPrompts.VERSION_6));
+        var v6 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_6);
+        assertThat(ExpertPrompts.current(true)).isEqualTo(ExpertPrompts.forVersion(ExpertPrompts.VERSION_7));
         assertThat(ExpertPrompts.current(false)).isEqualTo(ExpertPrompts.forVersion(ExpertPrompts.VERSION_3));
         assertThat(v6.sha256()).isEqualTo(GuidancePacks.sha256(ExpertPrompts.VERSION_6 + "\n"
                 + ExpertPrompts.MANIFEST_6_SHA + "\n" + ExpertPrompts.SKILLS_4_SHA + "\n"));
@@ -393,6 +393,37 @@ class ExpertPromptsTest {
     private static String read(String path) throws Exception {
         try (InputStream in = ExpertPromptsTest.class.getResourceAsStream(path)) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+    /**
+     * 2026-12-10: version 7 keeps every role, contract and Skill text of version 6; only the frozen output contract
+     * leaves out the manual-run lines. Requests frozen with version 6 keep the bytes they received.
+     */
+    @Test
+    void versionSevenOnlyLeavesTheManualRunLinesOutOfTheOutputContract() {
+        var v6 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_6);
+        var v7 = ExpertPrompts.current(true);
+        assertThat(v7.version()).isEqualTo(ExpertPrompts.VERSION_7);
+        assertThat(v7.sha256()).isEqualTo(GuidancePacks.sha256(ExpertPrompts.VERSION_7 + "\n"
+                + ExpertPrompts.MANIFEST_6_SHA + "\n" + ExpertPrompts.SKILLS_4_SHA + "\n"));
+        assertThat(ExpertPrompts.require(v7)).isEqualTo(v7);
+        assertThat(ExpertPrompts.aligned(ExpertPrompts.VERSION_7)).isTrue();
+        assertThat(ExpertPrompts.collectsResearch(ExpertPrompts.VERSION_7)).isTrue();
+        assertThat(ExpertPrompts.automated(ExpertPrompts.VERSION_7)).isTrue();
+        assertThat(ExpertPrompts.automated(ExpertPrompts.VERSION_6)).isFalse();
+        for (String key : List.of("common", "shorts-contract", "discover-author", "discover-review", "discover-contract",
+                "research-author", "research-review", "research-contract", "script-author", "script-review",
+                "script-contract", "script-verdict-contract", "script-opening", "scenes-author", "scenes-review",
+                "scenes-contract", "edit-author", "edit-review", "edit-contract", "image-vision", "video-vision",
+                "vision-contract", "review-compat")) {
+            assertThat(ExpertPrompts.text(v7, key)).as(key).isEqualTo(ExpertPrompts.text(v6, key));
+        }
+        for (var use : ExpertPrompts.SkillUse.values()) {
+            if (!use.name().startsWith("VISION")) {
+                assertThat(ExpertPrompts.skills(v7, use, true)).as(use.name())
+                        .isEqualTo(ExpertPrompts.skills(v6, use, true));
+            }
+            assertThat(ExpertPrompts.skills(v7, use, false)).as(use.name()).isEqualTo(ExpertPrompts.skills(v6, use, false));
         }
     }
 }

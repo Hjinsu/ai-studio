@@ -43,6 +43,10 @@ import tools.jackson.databind.json.JsonMapper;
  * adopts, scenes may leave NOVA out, Vision rejects only serious defects and the edit texts name only renderable
  * choices. It adds {@code script-opening} (replacing the YouTube Agent excerpt) and {@code vision-contract}, with the
  * Skill pack {@code ifnova-expert-skills-4}. It replaces version 5 for new requests; frozen requests keep theirs.
+ *
+ * <p>{@code ifnova-expert-prompts-7} (2026-12-10, user-approved) keeps every role, contract and Skill text of version 6
+ * and leaves only the manual-run lines (saving files, the envelope tool) out of the output contract, as the automated
+ * Worker writes the envelope itself. It replaces version 6 for new requests; frozen requests keep theirs.
  */
 public final class ExpertPrompts {
     public static final String VERSION_1 = "ifnova-expert-prompts-1";
@@ -51,6 +55,7 @@ public final class ExpertPrompts {
     public static final String VERSION_4 = "ifnova-expert-prompts-4";
     public static final String VERSION_5 = "ifnova-expert-prompts-5";
     public static final String VERSION_6 = "ifnova-expert-prompts-6";
+    public static final String VERSION_7 = "ifnova-expert-prompts-7";
     /** The version new requests freeze when the server does not collect research evidence. */
     public static final String VERSION = VERSION_3;
     public static final String FIELD = "expertPrompts";
@@ -91,6 +96,9 @@ public final class ExpertPrompts {
     /** Version 6 binds its own role manifest and the fourth Skill pack digest. */
     static final String VERSION_6_SHA = GuidancePacks.sha256(VERSION_6 + "\n" + MANIFEST_6_SHA + "\n" + SKILLS_4_SHA
             + "\n");
+    /** Version 7 binds the version 6 role manifest and the fourth Skill pack digest under its own name. */
+    static final String VERSION_7_SHA = GuidancePacks.sha256(VERSION_7 + "\n" + MANIFEST_6_SHA + "\n" + SKILLS_4_SHA
+            + "\n");
 
     /** Where Skill text is used: a planning stage, EDIT, or one Vision kind. */
     public enum SkillUse { DISCOVER, RESEARCH, SCRIPT, SCENES, EDIT, VISION_IMAGE, VISION_VIDEO, VISION_FINAL }
@@ -123,14 +131,15 @@ public final class ExpertPrompts {
         return forVersion(VERSION);
     }
 
-    /** The selection a new request freezes: version 6 when the server collects research evidence for it. */
+    /** The selection a new request freezes: version 7 when the server collects research evidence for it. */
     public static Selection current(boolean researchEvidence) {
-        return forVersion(researchEvidence ? VERSION_6 : VERSION);
+        return forVersion(researchEvidence ? VERSION_7 : VERSION);
     }
 
     /** Whether a request that froze {@code version} receives server-collected RESEARCH evidence. */
     public static boolean collectsResearch(String version) {
-        return VERSION_4.equals(version) || VERSION_5.equals(version) || VERSION_6.equals(version);
+        return VERSION_4.equals(version) || VERSION_5.equals(version) || VERSION_6.equals(version)
+                || VERSION_7.equals(version);
     }
 
     /**
@@ -138,13 +147,19 @@ public final class ExpertPrompts {
      * place of the YouTube Agent excerpt and the Vision severity contract.
      */
     public static boolean aligned(String version) {
-        return VERSION_6.equals(version);
+        return VERSION_6.equals(version) || VERSION_7.equals(version);
+    }
+
+    /** Whether {@code version} leaves the manual-run lines out of the output contract (version 7). */
+    public static boolean automated(String version) {
+        return VERSION_7.equals(version);
     }
 
     /** Whether {@code version} names a bundled expert prompt set. */
     public static boolean isVersion(String version) {
         return VERSION_1.equals(version) || VERSION_2.equals(version) || VERSION_3.equals(version)
-                || VERSION_4.equals(version) || VERSION_5.equals(version) || VERSION_6.equals(version);
+                || VERSION_4.equals(version) || VERSION_5.equals(version) || VERSION_6.equals(version)
+                || VERSION_7.equals(version);
     }
 
     /** The bundled selection of a version; EDIT requests carry only the version and resolve it here. */
@@ -167,6 +182,9 @@ public final class ExpertPrompts {
         if (VERSION_6.equals(version)) {
             return new Selection(VERSION_6, VERSION_6_SHA);
         }
+        if (VERSION_7.equals(version)) {
+            return new Selection(VERSION_7, VERSION_7_SHA);
+        }
         throw new IllegalArgumentException("Unsupported expert prompt set");
     }
 
@@ -185,7 +203,7 @@ public final class ExpertPrompts {
             case VERSION_2 -> Skills.PACK;
             case VERSION_3, VERSION_4 -> Skills2.PACK;
             case VERSION_5 -> Skills3.PACK;
-            case VERSION_6 -> Skills4.PACK;
+            case VERSION_6, VERSION_7 -> Skills4.PACK;
             default -> null;
         };
     }
@@ -196,7 +214,7 @@ public final class ExpertPrompts {
             case VERSION_3 -> Pack3.TEXT;
             case VERSION_4 -> Pack4.TEXT;
             case VERSION_5 -> Pack5.TEXT;
-            case VERSION_6 -> Pack6.TEXT;
+            case VERSION_6, VERSION_7 -> Pack6.TEXT;
             default -> Pack.TEXT;
         };
     }
