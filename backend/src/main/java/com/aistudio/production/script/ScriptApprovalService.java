@@ -68,17 +68,38 @@ public class ScriptApprovalService {
         return transactions.execute(() -> {
             control.shared();
             lock(owner);
-            return doReview(owner.requestId(), issued, verdict, serverPassed, true);
+            return doReview(owner.requestId(), issued, verdict, serverPassed, true, true);
         });
     }
 
-    /** Both steps of one Worker exchange, inside the adoption transaction that already holds the request lock. */
+    /**
+     * Both steps of one Worker exchange, inside the adoption transaction that already holds the request lock.
+     *
+     * @param attemptsLeft the SCRIPT step can run another Worker attempt; without one a script that still needs a
+     *        revision goes to a person instead of waiting for a rewrite that can never come (2026-12-10)
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     public Decision decide(StepOwner owner, Script script, String evidenceSha256, ScriptVerdict.Issued issued,
-            ScriptVerdict verdict, boolean serverPassed) {
+            ScriptVerdict verdict, boolean serverPassed, boolean attemptsLeft) {
         lock(owner);
         doSubmit(owner, script, evidenceSha256, issued);
-        return doReview(owner.requestId(), issued, verdict, serverPassed, true);
+        return doReview(owner.requestId(), issued, verdict, serverPassed, true, attemptsLeft);
+    }
+
+    /**
+     * The latest revision waits for a rewrite, but the SCRIPT step has no attempt left: it goes to a person (V30).
+     * Nothing else changes; the caller holds the request lock. Returns the held script hash, or null.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public String holdUnrewritable(long requestId) {
+        Revision latest = mapper.latest(requestId);
+        if (latest == null || !"REVISION_REQUIRED".equals(latest.state())) {
+            return null;
+        }
+        if (mapper.move(latest.id(), "REVISION_REQUIRED", "HOLD_HUMAN") != 1) {
+            throw new ApiException(ErrorCode.RESOURCE_CONFLICT);
+        }
+        return latest.bodySha256();
     }
 
     /**
@@ -91,7 +112,7 @@ public class ScriptApprovalService {
         if (mapper.byExchange(owner.requestId(), issued.exchange()) == null) {
             return false;
         }
-        doReview(owner.requestId(), issued, verdict, false, false);
+        doReview(owner.requestId(), issued, verdict, false, false, true);
         return true;
     }
 
@@ -162,7 +183,7 @@ public class ScriptApprovalService {
     }
 
     private Decision doReview(long requestId, ScriptVerdict.Issued issued, ScriptVerdict verdict, boolean serverPassed,
-            boolean apply) {
+            boolean apply, boolean attemptsLeft) {
         var payload = PlanningJson.encode(verdict);
         Revision current = mapper.byExchange(requestId, issued.exchange());
         if (current == null || !current.bodySha256().equals(verdict.reviewedScriptHash())
@@ -187,7 +208,8 @@ public class ScriptApprovalService {
                     payload.json(), payload.hash());
             return Decision.NOT_APPLIED;
         }
-        Decision decision = verdict.decide(serverPassed, mapper.revisions(requestId) < maxRevisions);
+        Decision decision = verdict.decide(serverPassed,
+                attemptsLeft && mapper.revisions(requestId) < maxRevisions);
         mapper.insertVerdict(current.id(), policy, reviewer, decision.name(), verdict.boundedScore(), payload.json(),
                 payload.hash());
         if (mapper.move(current.id(), "CANDIDATE", decision.name()) != 1) {
