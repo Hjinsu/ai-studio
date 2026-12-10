@@ -1,5 +1,15 @@
 # 작업 상태
 
+## 2026-12-10 · V2-05C V8 · 전문가 원문 및 구조화 출력 연결
+
+- 상태 **부분 구현**, 담당 Codex. 브랜치 `feat/v2-05c-v8-automation`, 기준 커밋 `3bf3dce`, Draft PR #39. 작업 트리 `C:/AI-Studio/app-v8`.
+- `IFNOVA_V8_EXPERT_PROMPTS.md`에서 공통·역할 13종·TTS 2종을 추출했다. 16개 원문 섹션의 문자를 대조했고, Markdown 섹션 경계의 빈 줄과 줄바꿈 형식만 정규화했다. 원본 입력 파일은 로컬에 보존했다. 배포 자산은 `backend/src/main/resources/worker/instructions/ifnova-expert-prompts-8/` 및 고정 매니페스트 SHA-256 `9ea781a5ce86f989a7762ef8cc125f2789ce9318773d7bb7614c7bdc8dd53c34`다.
+- 전문가 팩·신규 IFNOVA 요청 동결·TTS·Worker의 계획/편집/Vision 경로를 연결했다. 활성화는 `ai-studio.production.worker.v8-prompts=true`, 조사 근거 수집과 구조화 출력 설정을 요구한다. V8의 SCENES와 SCRIPT 검수만 신규 스키마를 사용한다. 이전 Skill 전문 대신 서버 기술 규칙을 제공하며 V7 이전 팩·Skill 원본·라이선스는 보존했다.
+- Vision 공통 원문의 도구 호출 금지와 Claude Vision의 Read 요구가 충돌한다. V8 Vision은 직접 이미지 첨부가 가능한 Codex로 제한했다. 각 단계의 100점 배점은 `docs/api/worker-v8/README.md`에 기록했다. 현재 SCENES 원문은 검수 필드 추가를 금지하며 EDIT·Vision은 기존 검사 키를 강제하므로 동일 호출의 점수·근거를 담을 별도 봉투 계약을 확정해야 한다. 기존 스키마나 역할 원문을 변경하지 않았다.
+- Java 21 전체 단위 테스트 683건 중 671 통과·12 건너뜀. 이후 V8 Vision 라우팅 수정분의 SubscriptionCli·RealCliGate 대상 테스트 26건과 bootJar 성공. 실제 구독 CLI·MYBOX 및 전체 통합 테스트는 이번 변경에서 미실시. staged gitleaks와 git diff --check 통과.
+- 기존 AUTO 소재 선택과 조건부 MYBOX 예약 전송 경로를 확인했다. L1/L2 증거 자동 발급, 실패 단계 계약 버전 전환, 대본 외 순위 및 MYBOX까지의 전체 검증은 미완료다. 새 migration은 없으며 V31 운영 적용도 없다. 실제 제작·유료 호출·운영 배포 및 운영 DB 접근 없음.
+
+
 ## 2026-12-10 · V2-05C V8 · 기동 자동 검사 및 PR 갱신
 
 - 상태 **부분 구현**, 담당 Codex, `feat/v2-05c-v8-automation`, Draft PR #39. 기준 HEAD `05ffe33`, 작업 트리 `C:/AI-Studio/app-v8`.

@@ -202,7 +202,14 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         try {
             if (job.get("request") instanceof String raw && raw.stripLeading().startsWith("{")) {
                 JsonNode request = json.readTree(raw);
-                if (!edit && !vision && WorkerV8Planning.VERSION.equals(request.path("instructionsVersion").asString(""))) {
+                boolean v8Planning = !edit && !vision
+                        && WorkerV8Planning.VERSION.equals(request.path("instructionsVersion").asString(""));
+                boolean v8Asset = edit && ExpertPrompts.VERSION_8.equals(request.path("guidanceVersion").asString(""))
+                        || vision && ExpertPrompts.VERSION_8.equals(request.path(ExpertPrompts.FIELD).path("version").asString(""));
+                if (v8Asset && (!structuredOutput || vision && onClaude)) {
+                    throw new IllegalArgumentException("V8 requires structured output and direct Vision attachments");
+                }
+                if (v8Planning) {
                     var expert = ExpertPrompts.fromEnvelope(request);
                     if (!structuredOutput || expert == null || !WorkerV8Planning.VERSION.equals(expert.version())) {
                         throw new IllegalArgumentException("V8 requires the verified expert pack and structured output");
@@ -366,6 +373,15 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
     static String expertHeader(ExpertPrompts.Selection expert, JsonNode request,
             boolean author, boolean edit, boolean vision) {
         if (vision) {
+            if (ExpertPrompts.VERSION_8.equals(expert.version())) {
+                String role = switch (request.path("kind").asString("")) {
+                    case "IMAGE" -> "image-vision";
+                    case "VIDEO" -> "video-vision";
+                    case "FINAL" -> "final-vision";
+                    default -> throw new IllegalArgumentException("Unknown expert Vision kind");
+                };
+                return ExpertPrompts.text(expert, "common") + ExpertPrompts.text(expert, role) + visionInstructions();
+            }
             // version 6 keeps the Vision schema lines and adds when a check may reject
             String contract = ExpertPrompts.aligned(expert.version()) ? ExpertPrompts.text(expert, "vision-contract")
                     : visionInstructions();

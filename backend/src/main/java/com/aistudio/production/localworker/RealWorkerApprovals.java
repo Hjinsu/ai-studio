@@ -153,6 +153,10 @@ public class RealWorkerApprovals {
                 && claudeVisionEvidence.matches("[0-9a-f]{64}") ? claudeVisionModel : null;
     }
 
+    String visionModel(long requestId, String engine) {
+        return AiEngines.CLAUDE.equals(engine) && isV8(requestId) ? null : visionModel(engine);
+    }
+
     public Feature feature() {
         return readPolicy().feature();
     }

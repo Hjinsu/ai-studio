@@ -15,7 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** Technical planning contracts selected only by the frozen V8 expert pack. */
 public final class WorkerV8Planning {
-    public static final String VERSION = "ifnova-expert-prompts-8";
+    public static final String VERSION = com.aistudio.production.content.ExpertPrompts.VERSION_8;
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 

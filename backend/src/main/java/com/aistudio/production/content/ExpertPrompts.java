@@ -56,6 +56,8 @@ public final class ExpertPrompts {
     public static final String VERSION_5 = "ifnova-expert-prompts-5";
     public static final String VERSION_6 = "ifnova-expert-prompts-6";
     public static final String VERSION_7 = "ifnova-expert-prompts-7";
+    public static final String VERSION_8 = "ifnova-expert-prompts-8";
+    private static final String MANIFEST_8_SHA = "9ea781a5ce86f989a7762ef8cc125f2789ce9318773d7bb7614c7bdc8dd53c34";
     /** The version new requests freeze when the server does not collect research evidence. */
     public static final String VERSION = VERSION_3;
     public static final String FIELD = "expertPrompts";
@@ -139,7 +141,7 @@ public final class ExpertPrompts {
     /** Whether a request that froze {@code version} receives server-collected RESEARCH evidence. */
     public static boolean collectsResearch(String version) {
         return VERSION_4.equals(version) || VERSION_5.equals(version) || VERSION_6.equals(version)
-                || VERSION_7.equals(version);
+                || VERSION_7.equals(version) || VERSION_8.equals(version);
     }
 
     /**
@@ -147,19 +149,19 @@ public final class ExpertPrompts {
      * place of the YouTube Agent excerpt and the Vision severity contract.
      */
     public static boolean aligned(String version) {
-        return VERSION_6.equals(version) || VERSION_7.equals(version);
+        return VERSION_6.equals(version) || VERSION_7.equals(version) || VERSION_8.equals(version);
     }
 
     /** Whether {@code version} leaves the manual-run lines out of the output contract (version 7). */
     public static boolean automated(String version) {
-        return VERSION_7.equals(version);
+        return VERSION_7.equals(version) || VERSION_8.equals(version);
     }
 
     /** Whether {@code version} names a bundled expert prompt set. */
     public static boolean isVersion(String version) {
         return VERSION_1.equals(version) || VERSION_2.equals(version) || VERSION_3.equals(version)
                 || VERSION_4.equals(version) || VERSION_5.equals(version) || VERSION_6.equals(version)
-                || VERSION_7.equals(version);
+                || VERSION_7.equals(version) || VERSION_8.equals(version);
     }
 
     /** The bundled selection of a version; EDIT requests carry only the version and resolve it here. */
@@ -184,6 +186,9 @@ public final class ExpertPrompts {
         }
         if (VERSION_7.equals(version)) {
             return new Selection(VERSION_7, VERSION_7_SHA);
+        }
+        if (VERSION_8.equals(version)) {
+            return new Selection(VERSION_8, MANIFEST_8_SHA);
         }
         throw new IllegalArgumentException("Unsupported expert prompt set");
     }
@@ -215,6 +220,7 @@ public final class ExpertPrompts {
             case VERSION_4 -> Pack4.TEXT;
             case VERSION_5 -> Pack5.TEXT;
             case VERSION_6, VERSION_7 -> Pack6.TEXT;
+            case VERSION_8 -> Pack8.TEXT;
             default -> Pack.TEXT;
         };
     }
@@ -350,6 +356,11 @@ public final class ExpertPrompts {
 
     private static final class Pack6 {
         private static final Map<String, String> TEXT = loadRoles(ROOT_6, MANIFEST_6_SHA);
+    }
+
+    private static final class Pack8 {
+        private static final Map<String, String> TEXT =
+                loadRoles("/worker/instructions/" + VERSION_8 + "/", MANIFEST_8_SHA);
     }
 
     private static Map<String, String> loadRoles(String root, String manifestSha) {

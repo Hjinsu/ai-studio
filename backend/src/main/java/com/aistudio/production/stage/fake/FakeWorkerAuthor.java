@@ -73,16 +73,19 @@ public final class FakeWorkerAuthor {
         if (stage != ProductionStage.SCRIPT) {
             return draft;
         }
-        boolean second = instructions.contains(ScriptVerdict.POLICY_2);
+        String policy = instructions.contains(ScriptVerdict.POLICY_3) ? ScriptVerdict.POLICY_3
+                : instructions.contains(ScriptVerdict.POLICY_2) ? ScriptVerdict.POLICY_2 : ScriptVerdict.POLICY;
+        boolean second = ScriptVerdict.usesRequiredFixes(policy);
         if (!second && !instructions.contains(ScriptVerdict.POLICY)) {
             return draft;
         }
         return PlanningJson.encode(verdict(json.readValue(input, ProductionPlanning.ScriptInput.class),
-                CanonicalJson.sha256Hex(draft), word, second)).json();
+                CanonicalJson.sha256Hex(draft), word, policy)).json();
     }
 
     private static ScriptVerdict verdict(ProductionPlanning.ScriptInput input, String scriptHash,
-            ScriptVerdict.Word word, boolean second) {
+            ScriptVerdict.Word word, String policy) {
+        boolean second = ScriptVerdict.usesRequiredFixes(policy);
         boolean pass = word == ScriptVerdict.Word.PASS;
         var scores = new java.util.HashMap<>(ScriptVerdict.MAXIMUM);
         if (!pass) {
@@ -91,7 +94,7 @@ public final class FakeWorkerAuthor {
         return new ScriptVerdict(word, scores.values().stream().mapToInt(i -> i).sum(), scores, List.of(),
                 pass || second ? List.of() : List.of("A person should read the ending."),
                 second ? List.of() : null, ScriptVerdict.REVIEWER,
-                second ? ScriptVerdict.POLICY_2 : ScriptVerdict.POLICY, scriptHash, input.researchRef().bodyHash());
+                policy, scriptHash, input.researchRef().bodyHash());
     }
 
     /** v2-media-3: one or two shots per segment; every shot shows the first listed character, its view by composition. */

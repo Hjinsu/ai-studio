@@ -713,6 +713,49 @@ class SubscriptionCliTest {
         assertThat(cli.run("CODEX", "CODEX", job, () -> false).exit()).isEqualTo(CliRunner.Exit.OK);
     }
 
+    @Test
+    void v8ScriptReviewSuppliesTheCompactSchemaAndPublishesBoundMetadata() throws Exception {
+        var mapper = JsonMapper.builder().build();
+        var request = mapper.createObjectNode();
+        request.set("expertPrompts", mapper.valueToTree(ExpertPrompts.forVersion(ExpertPrompts.VERSION_8)));
+        request.put("instructionsVersion", ExpertPrompts.VERSION_8);
+        request.putObject("identity").put("stage", "SCRIPT");
+        String evidence = "a".repeat(64);
+        request.put("input", mapper.writeValueAsString(Map.of("researchRef",
+                Map.of("operationId", 1, "stage", "RESEARCH", "bodyHash", evidence))));
+        var job = Map.of("request", request.toString(), "draft", "{}");
+
+        var child = new SubscriptionCli.Child() {
+            @Override
+            public CliRunner.Result run(List<String> args, byte[] prompt, java.util.function.BooleanSupplier cancelled) {
+                throw new AssertionError("Codex must receive a schema file");
+            }
+
+            @Override
+            public CliRunner.Result run(List<String> args, byte[] prompt, Map<String, byte[]> files,
+                    java.util.function.BooleanSupplier cancelled) {
+                assertThat(args).endsWith("--output-schema", CliRunner.OUTPUT_SCHEMA, "-");
+                var schema = mapper.readTree(files.get(CliRunner.OUTPUT_SCHEMA)).path("properties");
+                assertThat(schema.has("criteriaScores")).isTrue();
+                assertThat(schema.has("evidenceHash")).isFalse();
+                String review = """
+                        {"verdict":"PASS","criteriaScores":{"facts":25,"hook":20,"storytelling":15,"retention":15,
+                        "delivery":10,"originality":10,"channelFit":5},"blockingIssues":[],"revisionRequests":[],"suggestions":[]}
+                        """;
+                String event = mapper.writeValueAsString(Map.of("type", "item.completed", "item",
+                        Map.of("type", "agent_message", "text", review)));
+                return new CliRunner.Result(CliRunner.Exit.OK, event + "\n{\"type\":\"turn.completed\"}", 2);
+            }
+        };
+        var cli = new SubscriptionCli(mapper, pin("claude.exe"), pin("codex.exe"), pin("node.exe"), child, null, true);
+        var result = cli.run("CODEX", "CODEX", job, () -> false);
+        assertThat(result.exit()).isEqualTo(CliRunner.Exit.OK);
+        var adopted = mapper.readTree(result.output());
+        assertThat(adopted.path("evidenceHash").asString()).isEqualTo(evidence);
+        assertThat(adopted.path("policyVersion").asString()).isEqualTo("script-verdict-3");
+        assertThat(adopted.path("score").asInt()).isEqualTo(100);
+    }
+
     private SubscriptionCli.Pin pin(String name) throws Exception {
         Path file = Files.writeString(root.resolve(name), name).toRealPath();
         return new SubscriptionCli.Pin(file, LocalWorkerProtocol.sha256(Files.readAllBytes(file)));

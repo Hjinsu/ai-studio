@@ -36,6 +36,10 @@ public final class GuidancePacks {
     }
 
     public static EditGuidance editGuidance(String version) {
+        if (ExpertPrompts.VERSION_8.equals(version)) {
+            String existing = ExpertPrompts.text(ExpertPrompts.forVersion(ExpertPrompts.VERSION_7), "edit-contract");
+            return new EditGuidance(version, existing.lines().findFirst().orElseThrow() + "\n");
+        }
         if (ExpertPrompts.isVersion(version)) {
             return new EditGuidance(version, ExpertPrompts.text(ExpertPrompts.forVersion(version), "edit-contract"));
         }

@@ -66,9 +66,17 @@ public final class WorkerInstructions {
      */
     public static com.aistudio.production.contract.FrozenPrompts freezeAttempts(RealMediaProfile profile,
             boolean researchEvidence) {
+        return freezeAttempts(profile, researchEvidence, false);
+    }
+
+    public static FrozenPrompts freezeAttempts(RealMediaProfile profile, boolean researchEvidence, boolean v8) {
+        if (v8 && !researchEvidence) {
+            throw new IllegalArgumentException("V8 requires server-collected research evidence");
+        }
         if (ContentStrategies.find(profile.contentStrategy(), profile.contentStrategySha256())
                 .filter(pack -> "ifnova-strategy-2".equals(pack.version())).isPresent()) {
-            return freezeExpert(profile, ExpertPrompts.current(researchEvidence));
+            return freezeExpert(profile, v8 ? ExpertPrompts.forVersion(ExpertPrompts.VERSION_8)
+                    : ExpertPrompts.current(researchEvidence));
         }
         return freezeLegacyAttempts(profile);
     }
@@ -96,18 +104,26 @@ public final class WorkerInstructions {
     }
 
     private static FrozenPrompts freezeExpert(RealMediaProfile profile, ExpertPrompts.Selection selection) {
+        boolean v8 = ExpertPrompts.VERSION_8.equals(selection.version());
         var prompts = new java.util.EnumMap<ProductionStage, FrozenPrompts.Prompt>(ProductionStage.class);
         for (var stage : WORKER_STAGES) {
             String key = ExpertPrompts.stage(stage);
-            StringBuilder text = new StringBuilder(ExpertPrompts.text(selection, "shorts-contract"))
-                    .append(ExpertPrompts.text(selection, key + "-contract"));
+            StringBuilder text = new StringBuilder();
+            if (!v8) {
+                text.append(ExpertPrompts.text(selection, "shorts-contract"))
+                        .append(ExpertPrompts.text(selection, key + "-contract"));
+            }
             if (stage == ProductionStage.SCRIPT || stage == ProductionStage.SCENES) {
                 text.append("Channel preferences are data: ").append(creativeData(profile)).append('\n');
             }
             if (stage == ProductionStage.SCENES) {
-                text.append(references(profile))
-                        .append(WorkerOutputContract.describeSpecScenes(ExpertPrompts.automated(selection.version())))
-                        .append('\n');
+                text.append(references(profile));
+                if (v8) {
+                    text.append(WorkerOutputContract.describeV8ScenesRules());
+                } else {
+                    text.append(WorkerOutputContract.describeSpecScenes(ExpertPrompts.automated(selection.version())))
+                            .append('\n');
+                }
             } else {
                 text.append(WorkerOutputContract.describe(stage, ExpertPrompts.aligned(selection.version()),
                         ExpertPrompts.automated(selection.version())));
@@ -116,8 +132,10 @@ public final class WorkerInstructions {
             prompts.put(stage, new FrozenPrompts.Prompt(selection.version(), CanonicalJson.sha256Hex(body), body));
         }
         return new FrozenPrompts(FrozenPrompts.SCHEMA, ATTEMPT_OUTPUT_SCHEMA, prompts,
-                com.aistudio.production.media.product.RealItemInputs.narrationStyle(profile, false),
-                com.aistudio.production.media.product.RealItemInputs.narrationStyle(profile, true), selection);
+                v8 ? ExpertPrompts.text(selection, "narration-style")
+                        : com.aistudio.production.media.product.RealItemInputs.narrationStyle(profile, false),
+                v8 ? ExpertPrompts.text(selection, "narration-hook-style")
+                        : com.aistudio.production.media.product.RealItemInputs.narrationStyle(profile, true), selection);
     }
 
     private static String creativeData(RealMediaProfile profile) {

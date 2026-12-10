@@ -117,6 +117,15 @@ public final class WorkerOutputContract {
         return automated ? withoutManualRun(describeSpecScenes()) : describeSpecScenes();
     }
 
+    /** Server limits whose field names are shared by the compact and persisted scene contracts. */
+    static String describeV8ScenesRules() {
+        return "Server checks: 1 to " + ScenesReview.MAX_SCENES + " scenes in script order; "
+                + "cover every frozen segment once in the scene list and cover each scene with its shots. "
+                + "Use at most three shots per scene and only supplied character versions and reference views. "
+                + "Do not introduce numbers or unsupported claims in visual text, or depict generated media as real evidence. "
+                + "TEXT_TO_VIDEO is disabled. Sound anchors of type SEGMENT or SCREEN_EVENT require a reference.\n";
+    }
+
     /** Structural JSON Schema for the existing planning wire shape. Semantic review still runs on adoption. */
     public static Map<String, Object> planningSchema(ProductionStage stage, boolean author) {
         if (stage == ProductionStage.SCRIPT && !author) {

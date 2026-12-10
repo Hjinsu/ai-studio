@@ -36,6 +36,20 @@ class ContentStrategyPromptTest {
                 List.of("gemini-3.8-flash-tts"), ChannelMediaOptions.from(Map.of("realMedia", media)), RealMediaProfile.SupplierMode.FAKE);
     }
 
+    @Test
+    void v8FreezesTheManifestAndExactNarrationWithoutChangingTheV7Default() {
+        var profile = profile("en-US", ContentStrategies.IFNOVA);
+        var frozen = WorkerInstructions.freezeAttempts(profile, true, true);
+        var v8 = com.aistudio.production.content.ExpertPrompts.forVersion("ifnova-expert-prompts-8");
+        assertThat(frozen.expertPrompts()).isEqualTo(v8);
+        assertThat(frozen.narrationStyle()).isEqualTo(com.aistudio.production.content.ExpertPrompts.text(v8, "narration-style"));
+        assertThat(frozen.narrationHookStyle()).isEqualTo(com.aistudio.production.content.ExpertPrompts.text(v8, "narration-hook-style"));
+        assertThat(frozen.worker().get(ProductionStage.SCENES).text())
+                .contains("Server checks").doesNotContain("dynamicPlan");
+        assertThat(WorkerInstructions.freezeAttempts(profile, true).expertPrompts().version())
+                .isEqualTo("ifnova-expert-prompts-7");
+    }
+
     static int count(String text, String part) {
         return text.split(Pattern.quote(part), -1).length - 1;
     }
