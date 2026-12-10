@@ -1,5 +1,17 @@
 # 작업 상태
 
+## 2026-12-10 오후 · CLI 응답 JSON 처리·원본 보존·프롬프트 v7 (브랜치 `fix/v2-05c-cli-json-output`)
+
+- 배경: 요청 #11(v6, 비용 0) RESEARCH가 Claude 출력 형식 때문에 2회 실패. 1차(14:31~14:36)는 JSON 대신 도구 호출 흉내 텍스트(`<invoke …>`, 34,790자), 2차(14:38~14:40)는 ```json 코드 블록으로 감싼 결과(22,217자)를 당시 단일 래퍼 규칙이 읽지 못함. 두 번 모두 Codex 검수는 취소. 단계 시도 2/3 사용, 마지막 1회는 사용자 승인 대기로 보존.
+- 사용자 승인(근본 수정): 구조화 출력 확인, 공통 JSON 처리, 원본 보존·재처리, 수동 실행 지침 제거(신규 버전). #11·마지막 시도 보존, 신규 요청·AI 시험 호출·유료 호출·DB 강제 변경 금지.
+- 구조화 출력: 설치본 Claude CLI 2.1.337 `--json-schema`, Codex CLI 0.172.0 `exec --output-schema`(도움말로만 확인). 단계별 JSON Schema 생성·적용은 실제 CLI 호출 없이 검증할 수 없어 이번 변경에 넣지 않았다(사용자 결정 필요).
+- 공통 JSON 처리(`localworker/AiJson`, `SubscriptionCli`의 Claude·Codex 출력 모두): JSON 인식 스캔+엄격 파싱으로 최상위 객체를 찾는다. 정확히 1개만 사용, 0개·2개 이상·빈 객체·중복 키·JSON 배열·객체 밖 도구 호출 표기는 거부. 코드 블록·앞뒤 설명·문자열 안 백틱 처리. 내용 수정·보충 없음. 찾은 객체는 서버와 같은 `CanonicalJson`으로 정규화(소수 등 정규화 불가 값은 원문 그대로, 서버가 판단). 서버 스키마·필수 필드·해시·근거·비용 검증 불변.
+- 원본 보존: Worker가 CLI 표준 출력을 읽기 전에 `<exchange-root>/workerAnswers/<요청>-<job>-<attempt>-<epoch>-<역할>-<엔진>-<시각>-<해시12>.txt`로 보존(원자적 기록, 덮어쓰기 없음, 실패해도 실행은 계속). `SubscriptionCli.read`로 AI 재호출 없이 다시 읽을 수 있다.
+- 프롬프트 `ifnova-expert-prompts-7`: 역할·계약·Skill 원문은 v6과 동일(같은 매니페스트·Skill 팩), 출력 계약에서 수동 실행 문장("결과 JSON은 읽기 쉬운 형식으로 저장해도 된다. 봉투는 … worker-envelope.ps1로 만든다. payload를 손으로 봉투에 붙여 넣지 않는다.")만 제거(SCENES 계약 포함). 신규 요청부터 v7, v6 이하 동결 요청은 바이트 불변.
+- #11 재처리: 불가. 두 실패 응답 원문이 남아 있지 않음(Claude CLI `--no-session-persistence`, 당시 Worker는 응답을 저장하지 않음, 로그에는 앞뒤 일부 1,330자만). 마지막 재시도는 배포 후 사용자가 직접 실행한다. 배포 후에는 새 파서가 적용되고 응답 원본이 보존된다(동결 프롬프트는 v6 그대로).
+- 테스트: 백엔드 단위 673(실패 0, 건너뜀 12; 신규 `AiJsonTest` 7건, `SubscriptionCliTest.everyAnswerIsKeptBeforeItIsReadAndCanBeReadAgain`, `ExpertPromptsTest.versionSevenOnlyLeavesTheManualRunLinesOutOfTheOutputContract`, `WorkerOutputContractTest.theAutomatedContractDropsOnlyTheManualRunLines`; 기존 코드 블록 테스트는 새 규칙으로 갱신, Vision 라우팅 테스트의 가짜 응답 `{}`는 빈 객체 거부에 맞춰 실제 형태로 변경). 통합(임시 MariaDB 3307, bootJar는 임시 폴더로 빌드) 415(실패 0, 건너뜀 12). 프런트 변경 없음.
+- 미결: PR·CI·독립 리뷰 후 배포(배포 시 jar 재빌드 필요, 운영 `backend/build/libs` jar는 13:46 배포본 그대로 — 통합 테스트는 bootJar를 임시 폴더로 빌드). 구조화 출력 적용 여부 결정. 일일 한도 3(오늘 상향) → 첫 영상 후 1 복구. Codex 독립 리뷰 미실시.
+
 ## 2026-12-10 · V2-05C V6 Codex 인수인계 및 독립 리뷰
 
 - 상태 **IMPLEMENTED**. 작업 브랜치 `feat/v2-05c-expert-prompts-6`, Claude 기준 `5271d82`, PR 대상 `feat/v2-05c-local-worker`(`55b5506`). 아래 Claude 기록의 테스트는 당시 결과다.

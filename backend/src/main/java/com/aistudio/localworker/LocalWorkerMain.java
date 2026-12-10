@@ -46,6 +46,8 @@ public final class LocalWorkerMain {
     private final JsonMapper json = CODEC;
     private final LocalWorkerClient client;
     private final Path exchange;
+    /** The exchange subfolder that keeps every CLI answer as received. */
+    static final String ANSWERS = "workerAnswers";
     @FunctionalInterface
     interface RoleRunner {
         /**
@@ -118,8 +120,10 @@ public final class LocalWorkerMain {
         }
         var codec = JsonMapper.builder().build();
         if ("REAL".equals(requestedMode) && CliRunner.WINDOWS) {
+            // every answer is kept as received under the exchange folder before it is read (2026-12-10)
             return new SubscriptionCli(codec, cliPin(options, "claude"), cliPin(options, "codex"),
-                    cliPin(options, "codex-node"), SubscriptionCli.Child.of(runner));
+                    cliPin(options, "codex-node"), SubscriptionCli.Child.of(runner),
+                    options.containsKey("exchange-root") ? Path.of(options.get("exchange-root")).resolve(ANSWERS) : null);
         }
         if (!"FAKE".equals(requestedMode)) {
             throw new IllegalStateException("Unsupported Worker role mode");

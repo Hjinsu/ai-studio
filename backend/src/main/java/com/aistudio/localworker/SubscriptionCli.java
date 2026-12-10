@@ -82,13 +82,20 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
     private final Pin codex;
     private final Pin node;
     private final Child child;
+    /** Where every CLI answer is kept as received, before it is read; null keeps none. */
+    private final Path answers;
 
     SubscriptionCli(JsonMapper json, Pin claude, Pin codex, Pin node, Child child) {
+        this(json, claude, codex, node, child, null);
+    }
+
+    SubscriptionCli(JsonMapper json, Pin claude, Pin codex, Pin node, Child child, Path answers) {
         this.json = json.rebuild().enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
         this.claude = claude;
         this.codex = codex;
         this.node = node;
         this.child = child;
+        this.answers = answers;
     }
 
     /**
@@ -187,11 +194,12 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         if (result.exit() != CliRunner.Exit.OK) {
             return result;
         }
+        keep(role, engine, job, result.output());
         if (onClaude && claudeUsageLimited(result.output())) {
             return new CliRunner.Result(CliRunner.Exit.USAGE_LIMIT, null, result.pid());
         }
         try {
-            String output = onClaude ? claudeOutput(result.output()) : codexOutput(result.output());
+            String output = read(onClaude, result.output());
             if (!json.readTree(output).isObject()) {
                 throw new IllegalArgumentException("Expected one JSON object");
             }
@@ -367,20 +375,42 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
             throw new IllegalArgumentException("Claude did not complete");
         }
         JsonNode structured = result.path("structured_output");
-        return structured.isObject() ? json.writeValueAsString(structured) : unfence(result.path("result").asString());
+        return structured.isObject() ? json.writeValueAsString(structured)
+                : AiJson.object(result.path("result").asString());
+    }
+
+    /** The one JSON object of a CLI's standard output, read exactly as during the run (also for a kept answer). */
+    String read(boolean onClaude, String output) {
+        return onClaude ? claudeOutput(output) : codexOutput(output);
     }
 
     /**
-     * The whole answer wrapped in one Markdown code block (```json ... ```), seen from a Claude-run script review on
-     * 2026-12-09: only that outer wrapper is removed. Any other text keeps its bytes and is parsed as before.
+     * Keeps the CLI's standard output as received, before it is read, so an answer the Worker could not read can be
+     * read again without asking the AI again (2026-12-10). The file is named after the request and job it answers.
+     * Keeping it never decides the run: a failure to write is reported and the run goes on.
      */
-    private static final java.util.regex.Pattern FENCE =
-            java.util.regex.Pattern.compile("\\A\\s*```(?:json)?[ \\t]*\\r?\\n(.*?)\\r?\\n[ \\t]*```\\s*\\z",
-                    java.util.regex.Pattern.DOTALL);
-
-    static String unfence(String text) {
-        var matcher = FENCE.matcher(text);
-        return matcher.matches() && !matcher.group(1).contains("```") ? matcher.group(1) : text;
+    private void keep(String role, String engine, Map<String, ?> job, String output) {
+        if (answers == null || output == null) {
+            return;
+        }
+        try {
+            String id = "x";
+            if (job.get("request") instanceof String request) {
+                JsonNode node = json.readTree(request);
+                JsonNode identity = node.path("identity");
+                long requestId = identity.path("requestId").asLong(node.path("requestId").asLong(0));
+                String slot = identity.has("jobId") ? identity.path("jobId").asString() + "-"
+                        + identity.path("attempt").asString() + "-" + identity.path("epoch").asString()
+                        : String.valueOf(job.containsKey("kind") ? job.get("kind") : "job");
+                id = requestId + "-" + slot;
+            }
+            String name = (id + "-" + role + "-" + engine + "-" + System.currentTimeMillis() + "-"
+                    + LocalWorkerProtocol.sha256(output.getBytes(StandardCharsets.UTF_8)).substring(0, 12))
+                    .replaceAll("[^A-Za-z0-9_-]", "_") + ".txt";
+            LocalWorkerMain.publish(answers.resolve(name), output);
+        } catch (IOException | RuntimeException unkept) {
+            System.err.println("LOCAL_WORKER_ANSWER_NOT_KEPT " + unkept.getClass().getSimpleName());
+        }
     }
 
     private String codexOutput(String output) {
@@ -406,6 +436,6 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         if (!completed || message == null) {
             throw new IllegalArgumentException("Missing review");
         }
-        return message;
+        return AiJson.object(message);
     }
 }

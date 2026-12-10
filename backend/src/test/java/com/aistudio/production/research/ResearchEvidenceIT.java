@@ -227,7 +227,7 @@ class ResearchEvidenceIT {
 
     @Test
     void versionFourIsFrozenOnlyWithCollectionOn() {
-        assertThat(ExpertPrompts.current(true).version()).isEqualTo(ExpertPrompts.VERSION_6);
+        assertThat(ExpertPrompts.current(true).version()).isEqualTo(ExpertPrompts.VERSION_7);
         assertThat(ExpertPrompts.current(false).version()).isEqualTo(ExpertPrompts.VERSION_3);
     }
 }

@@ -398,4 +398,20 @@ class WorkerOutputContractTest {
         assertThat(WorkerOutputContract.describe(ProductionStage.SCENES, true))
                 .isEqualTo(WorkerOutputContract.describe(ProductionStage.SCENES));
     }
+    /** 2026-12-10 (version 7): the automated contract drops only the manual-run lines; the others keep their bytes. */
+    @Test
+    void theAutomatedContractDropsOnlyTheManualRunLines() {
+        for (var stage : List.of(ProductionStage.DISCOVER, ProductionStage.RESEARCH, ProductionStage.SCRIPT)) {
+            String manual = WorkerOutputContract.describe(stage, true);
+            String automated = WorkerOutputContract.describe(stage, true, true);
+            assertThat(WorkerOutputContract.describe(stage, true, false)).isEqualTo(manual);
+            assertThat(manual).contains("worker-envelope.ps1");
+            assertThat(automated).doesNotContain("worker-envelope.ps1", "봉투", "저장해도")
+                    .isEqualTo(manual.replace(WorkerOutputContract.MANUAL_RUN, ""))
+                    .contains("서버는 정규 JSON만 받는다", "모두 필수 키");
+        }
+        assertThat(WorkerOutputContract.describeSpecScenes(false)).isEqualTo(WorkerOutputContract.describeSpecScenes());
+        assertThat(WorkerOutputContract.describeSpecScenes(true)).doesNotContain("worker-envelope.ps1")
+                .isEqualTo(WorkerOutputContract.describeSpecScenes().replace(WorkerOutputContract.MANUAL_RUN, ""));
+    }
 }
