@@ -40,7 +40,7 @@ class ContentStrategyPromptTest {
     void v8FreezesTheManifestAndExactNarrationWithoutChangingTheV7Default() {
         var profile = profile("en-US", ContentStrategies.IFNOVA);
         var frozen = WorkerInstructions.freezeAttempts(profile, true, true);
-        var v8 = com.aistudio.production.content.ExpertPrompts.forVersion("ifnova-expert-prompts-8");
+        var v8 = com.aistudio.production.content.ExpertPrompts.forVersion("ifnova-expert-prompts-8-1");
         assertThat(frozen.expertPrompts()).isEqualTo(v8);
         assertThat(frozen.narrationStyle()).isEqualTo(com.aistudio.production.content.ExpertPrompts.text(v8, "narration-style"));
         assertThat(frozen.narrationHookStyle()).isEqualTo(com.aistudio.production.content.ExpertPrompts.text(v8, "narration-hook-style"));

@@ -154,7 +154,7 @@ public class RealWorkerApprovals {
     }
 
     String visionModel(long requestId, String engine) {
-        return AiEngines.CLAUDE.equals(engine) && isV8(requestId) ? null : visionModel(engine);
+        return AiEngines.CLAUDE.equals(engine) && com.aistudio.production.content.ExpertPrompts.VERSION_8.equals(expertVersion(requestId)) ? null : visionModel(engine);
     }
 
     public Feature feature() {
@@ -370,7 +370,7 @@ public class RealWorkerApprovals {
                 feature.policySha256(), task, Timestamp.from(expires));
         var expert = com.aistudio.production.content.ExpertPrompts.fromProfile(profile.json(), profile.hash(), json);
         boolean v8 = expert != null
-                && com.aistudio.production.worker.WorkerV8Planning.VERSION.equals(expert.version());
+                && com.aistudio.production.content.ExpertPrompts.v8(expert.version());
         for (String stage : task == null ? TASKS : List.of(task)) {
             // Existing recovery counts completed failures and quarantines unconfirmed executions separately.
             mapper.addTask(requestId, stage, v8 && LocalWorkerHub.FILE_STAGES.stream()
@@ -415,10 +415,14 @@ public class RealWorkerApprovals {
     }
 
     private boolean isV8(long requestId) {
+        return com.aistudio.production.content.ExpertPrompts.v8(expertVersion(requestId));
+    }
+
+    private String expertVersion(long requestId) {
         var profile = profiles.find(requestId);
         var expert = profile == null ? null
                 : com.aistudio.production.content.ExpertPrompts.fromProfile(profile.json(), profile.hash(), json);
-        return expert != null && com.aistudio.production.worker.WorkerV8Planning.VERSION.equals(expert.version());
+        return expert == null ? "" : expert.version();
     }
 
     private boolean usable(Policy policy) {

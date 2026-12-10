@@ -75,7 +75,7 @@ public final class WorkerInstructions {
         }
         if (ContentStrategies.find(profile.contentStrategy(), profile.contentStrategySha256())
                 .filter(pack -> "ifnova-strategy-2".equals(pack.version())).isPresent()) {
-            return freezeExpert(profile, v8 ? ExpertPrompts.forVersion(ExpertPrompts.VERSION_8)
+            return freezeExpert(profile, v8 ? ExpertPrompts.forVersion(ExpertPrompts.VERSION_8_1)
                     : ExpertPrompts.current(researchEvidence));
         }
         return freezeLegacyAttempts(profile);
@@ -104,7 +104,7 @@ public final class WorkerInstructions {
     }
 
     private static FrozenPrompts freezeExpert(RealMediaProfile profile, ExpertPrompts.Selection selection) {
-        boolean v8 = ExpertPrompts.VERSION_8.equals(selection.version());
+        boolean v8 = ExpertPrompts.v8(selection.version());
         var prompts = new java.util.EnumMap<ProductionStage, FrozenPrompts.Prompt>(ProductionStage.class);
         for (var stage : WORKER_STAGES) {
             String key = ExpertPrompts.stage(stage);

@@ -57,11 +57,11 @@ public final class FakeCli {
         String input = request.path("input").asString();
         String instructions = request.path("instructions").asString();
         var expert = ExpertPrompts.fromEnvelope(request);
-        if (stage == ProductionStage.SCENES && expert != null && ExpertPrompts.VERSION_8.equals(expert.version())) {
+        if (stage == ProductionStage.SCENES && expert != null && ExpertPrompts.v8(expert.version())) {
             instructions += "\nscenes-plan-2";
         }
         if (stage == ProductionStage.SCRIPT && expert != null && ExpertPrompts.aligned(expert.version())) {
-            instructions += "\n" + (ExpertPrompts.VERSION_8.equals(expert.version())
+            instructions += "\n" + (ExpertPrompts.v8(expert.version())
                     ? ScriptVerdict.POLICY_3 : ScriptVerdict.POLICY_2);
         }
         var author = new FakeWorkerAuthor(json);

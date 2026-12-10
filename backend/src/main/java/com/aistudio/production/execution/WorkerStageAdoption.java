@@ -339,7 +339,7 @@ public class WorkerStageAdoption {
         var profile = profiles.find(requestId);
         var expert = profile == null ? null
                 : com.aistudio.production.content.ExpertPrompts.fromProfile(profile.json(), profile.hash(), json);
-        if (expert != null && com.aistudio.production.worker.WorkerV8Planning.VERSION.equals(expert.version())) {
+        if (expert != null && com.aistudio.production.content.ExpertPrompts.v8(expert.version())) {
             return com.aistudio.production.script.ScriptVerdict.POLICY_3;
         }
         return expert != null && com.aistudio.production.content.ExpertPrompts.aligned(expert.version())

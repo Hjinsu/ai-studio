@@ -57,6 +57,8 @@ public final class ExpertPrompts {
     public static final String VERSION_6 = "ifnova-expert-prompts-6";
     public static final String VERSION_7 = "ifnova-expert-prompts-7";
     public static final String VERSION_8 = "ifnova-expert-prompts-8";
+    public static final String VERSION_8_1 = "ifnova-expert-prompts-8-1";
+    private static final String MANIFEST_8_1_SHA = "037c4c8af184336f2a0814f430059fb5381ab3836389844567a9b3a0941720d9";
     private static final String MANIFEST_8_SHA = "9ea781a5ce86f989a7762ef8cc125f2789ce9318773d7bb7614c7bdc8dd53c34";
     /** The version new requests freeze when the server does not collect research evidence. */
     public static final String VERSION = VERSION_3;
@@ -141,7 +143,7 @@ public final class ExpertPrompts {
     /** Whether a request that froze {@code version} receives server-collected RESEARCH evidence. */
     public static boolean collectsResearch(String version) {
         return VERSION_4.equals(version) || VERSION_5.equals(version) || VERSION_6.equals(version)
-                || VERSION_7.equals(version) || VERSION_8.equals(version);
+                || VERSION_7.equals(version) || v8(version);
     }
 
     /**
@@ -149,19 +151,23 @@ public final class ExpertPrompts {
      * place of the YouTube Agent excerpt and the Vision severity contract.
      */
     public static boolean aligned(String version) {
-        return VERSION_6.equals(version) || VERSION_7.equals(version) || VERSION_8.equals(version);
+        return VERSION_6.equals(version) || VERSION_7.equals(version) || v8(version);
     }
 
     /** Whether {@code version} leaves the manual-run lines out of the output contract (version 7). */
     public static boolean automated(String version) {
-        return VERSION_7.equals(version) || VERSION_8.equals(version);
+        return VERSION_7.equals(version) || v8(version);
     }
 
     /** Whether {@code version} names a bundled expert prompt set. */
+    public static boolean v8(String version) {
+        return VERSION_8.equals(version) || VERSION_8_1.equals(version);
+    }
+
     public static boolean isVersion(String version) {
         return VERSION_1.equals(version) || VERSION_2.equals(version) || VERSION_3.equals(version)
                 || VERSION_4.equals(version) || VERSION_5.equals(version) || VERSION_6.equals(version)
-                || VERSION_7.equals(version) || VERSION_8.equals(version);
+                || VERSION_7.equals(version) || v8(version);
     }
 
     /** The bundled selection of a version; EDIT requests carry only the version and resolve it here. */
@@ -189,6 +195,9 @@ public final class ExpertPrompts {
         }
         if (VERSION_8.equals(version)) {
             return new Selection(VERSION_8, MANIFEST_8_SHA);
+        }
+        if (VERSION_8_1.equals(version)) {
+            return new Selection(VERSION_8_1, MANIFEST_8_1_SHA);
         }
         throw new IllegalArgumentException("Unsupported expert prompt set");
     }
@@ -221,6 +230,7 @@ public final class ExpertPrompts {
             case VERSION_5 -> Pack5.TEXT;
             case VERSION_6, VERSION_7 -> Pack6.TEXT;
             case VERSION_8 -> Pack8.TEXT;
+            case VERSION_8_1 -> Pack8Revision.TEXT;
             default -> Pack.TEXT;
         };
     }
@@ -363,7 +373,18 @@ public final class ExpertPrompts {
                 loadRoles("/worker/instructions/" + VERSION_8 + "/", MANIFEST_8_SHA);
     }
 
+    private static final class Pack8Revision {
+        private static final String ROOT = "/worker/instructions/" + VERSION_8_1 + "/";
+        private static final Map<String, String> TEXT = loadRoles(ROOT, MANIFEST_8_1_SHA,
+                key -> "common".equals(key) ? read(ROOT, "common.md") : Pack8.TEXT.get(key));
+    }
+
     private static Map<String, String> loadRoles(String root, String manifestSha) {
+        return loadRoles(root, manifestSha, key -> read(root, key + ".md"));
+    }
+
+    private static Map<String, String> loadRoles(String root, String manifestSha,
+            java.util.function.Function<String, String> load) {
         String manifest = read(root, "manifest.sha256");
         if (!manifestSha.equals(GuidancePacks.sha256(manifest))) {
             throw new IllegalStateException("Expert prompt manifest hash differs");
@@ -374,7 +395,7 @@ public final class ExpertPrompts {
                 throw new IllegalStateException("Invalid expert prompt manifest entry");
             }
             String[] pair = entry.split(" ");
-            String text = read(root, pair[0] + ".md");
+            String text = load.apply(pair[0]);
             if (!pair[1].equals(GuidancePacks.sha256(text)) || files.putIfAbsent(pair[0], text) != null) {
                 throw new IllegalStateException("Expert prompt hash differs: " + pair[0]);
             }
