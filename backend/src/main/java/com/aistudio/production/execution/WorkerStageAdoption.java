@@ -292,10 +292,41 @@ public class WorkerStageAdoption {
         });
     }
 
-    /** The review this exchange was issued to, named by the AI that actually ran its review slot (V28). */
+    /**
+     * The review this exchange was issued to, named by the AI that actually ran its review slot (V28), under the
+     * verdict policy the request's frozen prompts name.
+     */
     private com.aistudio.production.script.ScriptVerdict.Issued issued(WorkerExchange.Identity identity) {
         return com.aistudio.production.script.ScriptVerdict.Issued.worker(identity.jobId(),
-                jobs.reviewer(identity.jobId(), identity.attempt(), identity.epoch()));
+                jobs.reviewer(identity.jobId(), identity.attempt(), identity.epoch()), verdictPolicy(identity.requestId()));
+    }
+
+    /** {@code script-verdict-2} for requests frozen with {@code ifnova-expert-prompts-6}; every other one keeps version 1. */
+    String verdictPolicy(long requestId) {
+        var profile = profiles.find(requestId);
+        var expert = profile == null ? null
+                : com.aistudio.production.content.ExpertPrompts.fromProfile(profile.json(), profile.hash(), json);
+        return expert != null && com.aistudio.production.content.ExpertPrompts.aligned(expert.version())
+                ? com.aistudio.production.script.ScriptVerdict.POLICY_2
+                : com.aistudio.production.script.ScriptVerdict.POLICY;
+    }
+
+    /**
+     * The required server checks a held script fails, as their corrections; empty when a person may approve it. Only
+     * creative quality can be decided by a person: these checks hold for every approval.
+     */
+    @Transactional(readOnly = true)
+    public java.util.List<String> heldScriptFailures(long requestId, long stepId, String scriptHash) {
+        var latest = scripts.latest(requestId);
+        var job = latest == null || !latest.exchange().startsWith("worker:") ? null : jobs.applied(requestId, stepId,
+                Long.parseLong(latest.exchange().substring("worker:".length())), scriptHash);
+        if (job == null || !latest.scriptHash().equals(scriptHash)) {
+            return java.util.List.of("The held script has no Worker exchange.");
+        }
+        var input = json.readValue(job.inputJson(), ProductionPlanning.ScriptInput.class);
+        return scriptValidation(input, json.readValue(latest.scriptJson(), Script.class)).findings().stream()
+                .filter(f -> f.severity() == ProductionPlanning.Severity.BLOCK)
+                .map(f -> f.code() + ": " + f.correction()).toList();
     }
 
     private Scenes workerScenes(String body) {

@@ -36,6 +36,11 @@ public class ScriptApprovalService {
     private final BudgetControlLock control;
     private final LockRetryingTransactions transactions;
     private final int maxRevisions;
+    /**
+     * {@code script-verdict-2}: one automatic revision for creative quality, then a person decides (2026-12-10).
+     * Rewrites for a failed server check are bounded by the SCRIPT step's attempts instead.
+     */
+    static final int MAX_REVISIONS_2 = 1;
 
     ScriptApprovalService(ScriptApprovalMapper mapper, BudgetControlLock control, LockRetryingTransactions transactions,
             @Value("${ai-studio.production.script.max-revisions:2}") int maxRevisions) {
@@ -208,8 +213,10 @@ public class ScriptApprovalService {
                     payload.json(), payload.hash());
             return Decision.NOT_APPLIED;
         }
-        Decision decision = verdict.decide(serverPassed,
-                attemptsLeft && mapper.revisions(requestId) < maxRevisions);
+        Decision decision = ScriptVerdict.POLICY_2.equals(policy)
+                ? verdict.decide(serverPassed, attemptsLeft && mapper.revisions(requestId) < MAX_REVISIONS_2,
+                        attemptsLeft)
+                : verdict.decide(serverPassed, attemptsLeft && mapper.revisions(requestId) < maxRevisions);
         mapper.insertVerdict(current.id(), policy, reviewer, decision.name(), verdict.boundedScore(), payload.json(),
                 payload.hash());
         if (mapper.move(current.id(), "CANDIDATE", decision.name()) != 1) {

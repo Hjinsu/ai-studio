@@ -81,6 +81,14 @@ function Decision({ requestId, hold }: { requestId: string; hold: ProductionHold
           </ol>
         </div>
       )}
+      {hold.requiredChecks.length > 0 && (
+        <InlineNotice tone="danger">
+          <span className="font-medium">필수 서버 검사를 통과하지 못해 승인할 수 없습니다.</span>
+          <ul className="mt-1 list-disc pl-5">
+            {hold.requiredChecks.map((check, index) => <li key={index} className="break-words">{check}</li>)}
+          </ul>
+        </InlineNotice>
+      )}
       <Findings verdict={hold.verdict} />
       {hold.assetIds.map((assetId) => (
         <a key={assetId} className="text-sm underline" href={mediaUrl(requestId, assetId)} target="_blank" rel="noreferrer">
@@ -121,15 +129,28 @@ function Findings({ verdict }: { verdict: ProductionHold['verdict'] }) {
   if (!verdict) {
     return null
   }
-  const findings = [verdict.blockingIssues, verdict.revisionRequests].flatMap((list) => (Array.isArray(list) ? list : []))
+  const items = (value: unknown) => (Array.isArray(value) ? value.map(String) : [])
+  const required = [...items(verdict.blockingIssues), ...items(verdict.revisionRequests)]
+  const suggestions = items(verdict.suggestions)
   return (
     <div className="grid gap-1 text-sm">
       <h3 className="font-medium">검수 판정 · {String(verdict.verdict ?? '—')} {String(verdict.score ?? '')}</h3>
-      {findings.length > 0 && (
-        <ul className="list-disc pl-5">
-          {findings.map((finding, index) => <li key={index} className="break-words">{String(finding)}</li>)}
-        </ul>
-      )}
+      <FindingList title={suggestions.length > 0 || 'suggestions' in verdict ? '필수 수정' : undefined} items={required} />
+      <FindingList title="선택 개선 권고" items={suggestions} />
     </div>
+  )
+}
+
+function FindingList({ title, items }: { title?: string; items: string[] }) {
+  if (items.length === 0) {
+    return null
+  }
+  return (
+    <>
+      {title && <p className="text-muted">{title}</p>}
+      <ul className="list-disc pl-5">
+        {items.map((finding, index) => <li key={index} className="break-words">{finding}</li>)}
+      </ul>
+    </>
   )
 }

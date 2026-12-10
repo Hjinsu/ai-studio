@@ -107,7 +107,7 @@ public final class WorkerInstructions {
             if (stage == ProductionStage.SCENES) {
                 text.append(references(profile)).append(WorkerOutputContract.describeSpecScenes()).append('\n');
             } else {
-                text.append(WorkerOutputContract.describe(stage));
+                text.append(WorkerOutputContract.describe(stage, ExpertPrompts.aligned(selection.version())));
             }
             String body = text.toString();
             prompts.put(stage, new FrozenPrompts.Prompt(selection.version(), CanonicalJson.sha256Hex(body), body));

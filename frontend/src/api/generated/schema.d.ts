@@ -1313,6 +1313,8 @@ export interface components {
             } | null;
             /** @description Stored files of the held operation */
             assetIds: components["schemas"]["Id"][];
+            /** @description Required server checks the held script fails, as code and correction. A person decides creative quality only; while any check is listed the script cannot be approved and approvable is false. */
+            requiredChecks: string[];
         };
         MediaMotionReview: {
             sourceSha256: string;

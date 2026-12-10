@@ -1,5 +1,14 @@
 # 작업 상태
 
+## 2026-12-10 오후 · V6 전문가 프롬프트·프로그램 정합성 (브랜치 `feat/v2-05c-expert-prompts-6`)
+
+- 범위(사용자 지시): 13개 역할·Skill 9종·공통/계약·Vision·편집 프롬프트를 서버 검사·렌더러·채택 경로와 맞춘 `ifnova-expert-prompts-6`, Skill 팩 `ifnova-expert-skills-4`. 신규 요청만 v6을 고정하고, 기존 요청(v5 이하)은 고정된 프롬프트·해시·검수 정책(script-verdict-1)을 그대로 쓴다.
+- 프롬프트: 대본 작성자에게 서버 필수 검사(가정 표현 목록 = `Statements.HEDGE`, couldn't 불인정)와 100점 기준표 제공, 최소 길이 제거·180초 최대. 검수자는 필수 수정(`revisionRequests`)과 선택 권고(`suggestions`)를 구분하고 장면·카메라·사운드 문제는 대본 사유에서 제외. YouTube Agent 지침 대신 IFNOVA용 `script-opening`(출처 표기). DISCOVER·RESEARCH·SCENES 검수자는 채택되는 최종본을 쓰는 역할로 수정(기존 문구는 의견 보고). SCENES: NOVA 없는 샷 허용(characters 빈 배열 → 기존 text-to-image), imagePrompt=시작 상태·구도, videoPrompt=행동·카메라·종료 상태. Vision: 심각한 결함만 REJECT(`vision-contract`). 편집: 렌더러 지원 값 목록, 다듬기 수준은 실패 아님. TTS 낭독 스타일은 ifnova 전략 팩 해시에 묶여 있어 불변.
+- 프로그램: `ScriptVerdict` script-verdict-2(`suggestions`, 80점·필수 수정 없음 → 자동 승인, 창작 자동 수정 1회 후 사람 검토, 서버 검사 실패는 승인 불가). 정책은 요청 프로필의 고정 프롬프트 버전으로 결정(`WorkerStageAdoption.verdictPolicy`). v6 출력 계약은 최소 길이 문구 없음. 대본 보류 화면은 서버 필수 검사 실패를 `requiredChecks`로 보여주고 승인 불가(OpenAPI `ProductionHold.requiredChecks`, 생성 타입 갱신). Vision 캐릭터 검사는 캐릭터 샷만(`OperationalVision.checks`). DB migration 없음(`policy_version` VARCHAR, V30 전이 그대로). 숫자 규칙·HEDGE·비용 상한·공급자·렌더러 불변.
+- 테스트: 백엔드 단위 662(실패 0, 건너뜀 12). 신규 `ScriptVerdictPolicyTest`, `ProductionHoldsScriptTest`, `SubscriptionCliExpertSixTest`, `OperationalVisionChecksTest`, `ScriptContractHedgeAlignmentTest`, `WorkerOutputContractTest.theVariableLengthScriptContractDropsOnlyTheMinimum`, `ExpertPromptsTest` v6 2건, `ScriptApprovalIT` v2 흐름 1건. 통합 테스트(임시 MariaDB 3307, 작업 DB 미사용): 410건 중 실패 1(신규 v2 IT의 입력이 REVISE였음 — v2 규칙은 PASS·80점 이상·필수 수정 없음일 때 자동 승인이므로 입력을 PASS로 정정) → `ScriptApprovalIT` 8/8 재실행 통과, 나머지 409 통과·건너뜀 7. 프런트 lint·typecheck·vitest 129/129·build 통과.
+- 기존 요청 영향: #10(v5)은 script-verdict-1 유지. 보류 화면이 서버 필수 검사 실패 사유를 보여주고 승인 버튼이 없어진다(이전에도 승인 시 같은 검사로 거부됨).
+- 미결: Codex 독립 리뷰 미실시(연기). PR 병합·배포 미승인. Fake 작성자는 v2 판정을 만들지 않는다(FAKE 경로는 v1 정책 문구 기준). 서버 검사 실패로 시도가 소진된 v2 대본은 보류되지만 승인 불가로 표시된다(종료만 가능). 첫 영상 후 일일 한도 1 복구.
+
 ## 2026-12-10 오전 · 대본 시도 소진 시 사람 검토(V30) (브랜치 `fix/script-hold-after-attempts`)
 
 - 회사 PC 요청 #9(L2, 비용 0): SCRIPT 1차 교환이 `Worker payload must match its canonical stage schema`로 거부(시도 1 소모, 원인 상세 미조사) → 2·3차가 수정본 1·2(REVISE 75·86, 차단 사유 없음). 수정본 2가 `REVISION_REQUIRED`인데 단계 시도 3/3 소진 → 재작성도 사람 검토도 불가(#7과 같은 빈틈).

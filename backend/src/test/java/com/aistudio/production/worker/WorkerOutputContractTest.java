@@ -387,4 +387,15 @@ class WorkerOutputContractTest {
         return (List<Map<String, Object>>) intents(root).getFirst().get("soundEvents");
     }
 
+    /** 2026-12-10 (V6): a version 6 SCRIPT contract has no minimum length; earlier versions keep their bytes. */
+    @Test
+    void theVariableLengthScriptContractDropsOnlyTheMinimum() {
+        String fixed = WorkerOutputContract.describe(ProductionStage.SCRIPT);
+        String variable = WorkerOutputContract.describe(ProductionStage.SCRIPT, true);
+        assertThat(WorkerOutputContract.describe(ProductionStage.SCRIPT, false)).isEqualTo(fixed);
+        assertThat(fixed).contains("35000~65000ms");
+        assertThat(variable).doesNotContain("35000", "40000~60000ms").contains("최소 길이는 없고", "180000ms");
+        assertThat(WorkerOutputContract.describe(ProductionStage.SCENES, true))
+                .isEqualTo(WorkerOutputContract.describe(ProductionStage.SCENES));
+    }
 }

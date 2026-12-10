@@ -32,7 +32,7 @@ class ExpertPromptsTest {
         assertThat(ExpertPrompts.require(v2)).isEqualTo(v2);
         assertThatThrownBy(() -> ExpertPrompts.require(new ExpertPrompts.Selection(ExpertPrompts.VERSION_3,
                 REQUEST_2_SHA))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ExpertPrompts.forVersion("ifnova-expert-prompts-6"))
+        assertThatThrownBy(() -> ExpertPrompts.forVersion("ifnova-expert-prompts-99"))
                 .isInstanceOf(IllegalArgumentException.class);
         // Version 2 still serves the exact Skill text request #2 received, including the line that caused it.
         assertThat(ExpertPrompts.skills(v2, ExpertPrompts.SkillUse.DISCOVER, true))
@@ -101,8 +101,9 @@ class ExpertPromptsTest {
     @Test
     void versionFiveChangesOnlyTheSceneNumberGuidance() {
         var v4 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_4);
-        var v5 = ExpertPrompts.current(true);
-        assertThat(v5).isEqualTo(ExpertPrompts.forVersion(ExpertPrompts.VERSION_5));
+        var v5 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_5);
+        // the selection requests #9 and #10 froze (2026-12-09/10) stays replayable
+        assertThat(v5.sha256()).isEqualTo("cfc724c6c66d5d791b630ae5c984000eaec273bfa12946bf68d2a973b7bfd8bb");
         assertThat(v5.sha256()).isEqualTo(GuidancePacks.sha256(ExpertPrompts.VERSION_5 + "\n"
                 + ExpertPrompts.MANIFEST_5_SHA + "\n" + ExpertPrompts.SKILLS_3_SHA + "\n"));
         assertThat(ExpertPrompts.require(v5)).isEqualTo(v5);
@@ -150,6 +151,78 @@ class ExpertPromptsTest {
         String sceneSkills = ExpertPrompts.skills(v5, ExpertPrompts.SkillUse.SCENES, true)
                 + ExpertPrompts.skills(v5, ExpertPrompts.SkillUse.SCENES, false);
         assertThat(sceneSkills).doesNotContain("double-take", "9:16", "3D", "FPS");
+    }
+
+    /**
+     * 2026-12-10 (user-approved): version 6 is what new research-collecting requests freeze. Its texts follow the
+     * server: one shared SCRIPT rubric and the server's required checks, script-verdict-2 with required fixes apart
+     * from suggestions, reviewers of the other stages return the adopted final copy, scenes may leave NOVA out.
+     */
+    @Test
+    void versionSixIsFrozenForNewRequestsAndAlignsTheRolesWithTheServer() {
+        var v5 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_5);
+        var v6 = ExpertPrompts.current(true);
+        assertThat(v6).isEqualTo(ExpertPrompts.forVersion(ExpertPrompts.VERSION_6));
+        assertThat(ExpertPrompts.current(false)).isEqualTo(ExpertPrompts.forVersion(ExpertPrompts.VERSION_3));
+        assertThat(v6.sha256()).isEqualTo(GuidancePacks.sha256(ExpertPrompts.VERSION_6 + "\n"
+                + ExpertPrompts.MANIFEST_6_SHA + "\n" + ExpertPrompts.SKILLS_4_SHA + "\n"));
+        assertThat(ExpertPrompts.require(v6)).isEqualTo(v6);
+        assertThatThrownBy(() -> ExpertPrompts.require(new ExpertPrompts.Selection(ExpertPrompts.VERSION_6,
+                v5.sha256()))).isInstanceOf(IllegalArgumentException.class);
+        assertThat(ExpertPrompts.collectsResearch(ExpertPrompts.VERSION_6)).isTrue();
+        assertThat(ExpertPrompts.aligned(ExpertPrompts.VERSION_6)).isTrue();
+        assertThat(ExpertPrompts.aligned(ExpertPrompts.VERSION_5)).isFalse();
+        // version 5 authors keep the YouTube Agent excerpt; version 6 authors receive the IFNOVA opening guidance
+        assertThat(ExpertPrompts.scriptGuidance(v5)).isEqualTo(ExpertPrompts.youtube(v5));
+        assertThat(ExpertPrompts.scriptGuidance(v6)).isEqualTo(ExpertPrompts.text(v6, "script-opening"))
+                .contains("Visible anomaly", "Never invent a number").doesNotContain("Deadline:", "Warning:");
+        assertThat(ExpertPrompts.text(v6, "research-contract")).isEqualTo(ExpertPrompts.text(v5, "research-contract"));
+
+        String contract = ExpertPrompts.text(v6, "script-contract");
+        String verdict = ExpertPrompts.text(v6, "script-verdict-contract");
+        assertThat(contract).contains("최소 길이는 없다", "180초", "평가 기준", "80점 이상", "서버 필수 검사",
+                "couldn't·wouldn't 같은 축약형은 인정되지 않으므로", "suggestions");
+        assertThat(verdict).contains("script-verdict-2", "`suggestions`", "80점", "한 번뿐", "SCENES와 EDIT 단계");
+        assertThat(ExpertPrompts.text(v6, "script-author")).contains("미국 영어", "스스로 채점", "억지 농담")
+                .doesNotContain("면책 문구를 반복해 몰입을 깨지 않는다");
+        assertThat(ExpertPrompts.text(v6, "script-review")).contains("필수 수정과 선택 권고를 나누고",
+                "이전 판정에서 지적해 해결된 문제는 다시 지적하지 않는다");
+        for (String key : List.of("discover-review", "research-review", "scenes-review", "review-compat")) {
+            assertThat(ExpertPrompts.text(v6, key)).as(key).contains("최종");
+        }
+        assertThat(ExpertPrompts.text(v6, "scenes-contract")).contains("`characters`를 빈 배열로 두고",
+                "`3D animated` → `stylized animated`", "telescope");
+        assertThat(ExpertPrompts.text(v6, "scenes-author")).contains("NOVA가 모든 샷에 나올 필요는 없다");
+        assertThat(ExpertPrompts.text(v6, "vision-contract")).startsWith(
+                "Inspect the attached images in manifest order.").contains("minor aesthetic flaw");
+        assertThat(ExpertPrompts.text(v6, "edit-contract")).contains("PUSH_IN_SLIGHT", "STRONG", "cannot be rendered");
+        // scenes-contract names these only as examples of what the server counts as numbers
+        for (String key : List.of("shorts-contract", "script-contract", "script-opening")) {
+            assertThat(ExpertPrompts.text(v6, key)).as(key).doesNotContain("1080", "9:16 ", "FPS");
+        }
+        String skills = ExpertPrompts.skills(v6, ExpertPrompts.SkillUse.SCRIPT, true);
+        assertThat(skills).contains("not every object or detail needs a payoff", "Toppers and callbacks are optional")
+                .doesNotContain("Everything planted pays off", "A callback returns two or three times");
+    }
+
+    @Test
+    void theFourthSkillPackKeepsItsSourcesAndLicences() {
+        var third = GuidancePacks.load(ExpertPrompts.SKILLS_3);
+        var fourth = GuidancePacks.load(ExpertPrompts.SKILLS_4);
+        assertThat(fourth.version()).isEqualTo(ExpertPrompts.SKILLS_4_VERSION);
+        assertThat(fourth.sha256()).isEqualTo(ExpertPrompts.SKILLS_4_SHA);
+        assertThat(fourth.sources()).isEqualTo(third.sources());
+        assertThat(fourth.files().keySet()).isEqualTo(third.files().keySet());
+        assertThat(fourth.file("NOTICE")).isEqualTo(third.file("NOTICE")
+                .replaceFirst("ifnova-expert-skills-3 contains", "ifnova-expert-skills-4 contains"));
+        for (String name : List.of("scientific-ideation.md", "scientific-research.md", "video-sound-editing.md")) {
+            assertThat(fourth.file(name)).as(name).isEqualTo(third.file(name));
+        }
+        for (String name : SKILLS) {
+            assertThat(fourth.file(name)).as(name)
+                    .doesNotContain("image_gen", "API key", "pip install", "npx ", "curl ", "LUFS", "40-60", "40–60",
+                            "seconds per", "words per minute", "double-take", "9:16");
+        }
     }
 
     @Test

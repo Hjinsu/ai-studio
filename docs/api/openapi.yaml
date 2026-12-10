@@ -2224,7 +2224,7 @@ components:
 
     ProductionHold:
       type: object
-      required: [stage, code, subject, subjectSha256, approvable, script, verdict, assetIds]
+      required: [stage, code, subject, subjectSha256, approvable, script, verdict, assetIds, requiredChecks]
       properties:
         stage: { type: string }
         code: { type: string }
@@ -2249,6 +2249,12 @@ components:
           description: Stored files of the held operation
           type: array
           items: { $ref: '#/components/schemas/Id' }
+        requiredChecks:
+          description: >-
+            Required server checks the held script fails, as code and correction. A person decides creative quality
+            only; while any check is listed the script cannot be approved and approvable is false.
+          type: array
+          items: { type: string }
 
     MediaMotionReview:
       type: object

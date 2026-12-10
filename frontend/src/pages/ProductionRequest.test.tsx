@@ -382,6 +382,7 @@ describe('Production hold', () => {
       hookSegmentIds: ['s1'], estimatedDurationMs: 45000, timingRuleVersion: 't1', editorialIntent: 'x' },
     verdict: { verdict: 'UNCERTAIN', score: 80, blockingIssues: [], revisionRequests: ['Tighten the ending.'] },
     assetIds: [],
+    requiredChecks: [] as string[],
   }
   const holding = detail('RUNNING', (stage) => (stage === 'SCRIPT' ? 'RETRY_WAIT' : 'PENDING'),
     { worker: { stage: 'SCRIPT', reason: 'WAITING_FOR_REVIEW' } },
@@ -406,6 +407,29 @@ describe('Production hold', () => {
     await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
       code: held.code, subjectSha256: TOKEN_2, approve: true, reason: 'read it',
     }))
+  })
+
+  it('lets a person approve a low creative score and separates required fixes from suggestions', async () => {
+    const verdict = { verdict: 'REVISE', score: 72, blockingIssues: [], revisionRequests: ['s2: name the cause.'],
+      suggestions: ['A sharper last line could land better.'], policyVersion: 'script-verdict-2' }
+    mockApi(...base, on('GET', '/api/v1/production-requests/42/hold', 200, { ...held, verdict }))
+    renderApp('/production/42')
+    expect(await screen.findByText('필수 수정')).toBeInTheDocument()
+    expect(screen.getByText('s2: name the cause.')).toBeInTheDocument()
+    expect(screen.getByText('선택 개선 권고')).toBeInTheDocument()
+    expect(screen.getByText('A sharper last line could land better.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '확인하고 계속…' })).toBeInTheDocument()
+  })
+
+  it('names the failed required server checks and offers no approval for them', async () => {
+    const check = 'HYPOTHESIS_AS_FACT: Frame the hypothesis or scenario as uncertain: "It fell."'
+    mockApi(...base, on('GET', '/api/v1/production-requests/42/hold', 200,
+      { ...held, approvable: false, requiredChecks: [check] }))
+    renderApp('/production/42')
+    expect(await screen.findByText('필수 서버 검사를 통과하지 못해 승인할 수 없습니다.')).toBeInTheDocument()
+    expect(screen.getByText(check)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '확인하고 계속…' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '제작 종료…' })).toBeInTheDocument()
   })
 
   it('asks for confirmation before omitting an important Foley event', async () => {
