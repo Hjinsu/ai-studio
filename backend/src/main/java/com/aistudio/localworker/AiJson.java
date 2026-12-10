@@ -70,6 +70,7 @@ final class AiJson {
     static List<int[]> objects(String text) {
         List<int[]> found = new ArrayList<>();
         int i = 0;
+        int unreadableUntil = -1; // end of the text an object that does not parse spans (diagnostics only)
         while (i < text.length()) {
             char c = text.charAt(i);
             if (c != '{' && c != '[') {
@@ -83,8 +84,13 @@ final class AiJson {
                 i = end;
             } else if (candidate != null && c == '[' && candidate.indexOf('{') >= 0 && parses(candidate, false)) {
                 // objects inside a JSON array are its elements, never the answer's one result object
-                throw new Unusable("The answer is a JSON array, not one object");
+                throw new Unusable(i < unreadableUntil
+                        ? "The answer's JSON object has a syntax error and cannot be read"
+                        : "The answer is a JSON array, not one object");
             } else {
+                if (c == '{') {
+                    unreadableUntil = Math.max(unreadableUntil, end > 0 ? end : text.length());
+                }
                 i++;
             }
         }

@@ -1,5 +1,12 @@
 # 작업 상태
 
+## 2026-12-10 오후 · JSON 문법 오류 진단 문구 (브랜치 `fix/v2-05c-json-syntax-message`)
+
+- #11 SCENES 1차(15:40~15:44): Claude 응답이 괄호 짝이 맞지 않는 JSON(36,833자, 23,493자 부근)이라 거부됐는데, 진단이 "JSON 배열"로 표시됨. 사용자 승인 범위: 문구만 수정, 파싱·검증 동작 불변.
+- 변경: `AiJson.objects`가 읽히지 않는 객체 범위 안의 배열에서 거부할 때 "The answer's JSON object has a syntax error and cannot be read"로 표시(같은 위치·같은 예외로 거부). 진짜 배열 응답은 기존 문구 유지.
+- 테스트: `AiJsonTest` 8/8(신규 `aSyntaxErrorInsideTheObjectIsReportedAsSuch`), `SubscriptionCliTest` 16/16.
+- #11: SCENES 재시도 사용자 허용 대기(남은 시도 2). 비용 0.
+
 ## 2026-12-10 오후 · CLI 응답 JSON 처리·원본 보존·프롬프트 v7 (브랜치 `fix/v2-05c-cli-json-output`)
 
 - 배경: 요청 #11(v6, 비용 0) RESEARCH가 Claude 출력 형식 때문에 2회 실패. 1차(14:31~14:36)는 JSON 대신 도구 호출 흉내 텍스트(`<invoke …>`, 34,790자), 2차(14:38~14:40)는 ```json 코드 블록으로 감싼 결과(22,217자)를 당시 단일 래퍼 규칙이 읽지 못함. 두 번 모두 Codex 검수는 취소. 단계 시도 2/3 사용, 마지막 1회는 사용자 승인 대기로 보존.
