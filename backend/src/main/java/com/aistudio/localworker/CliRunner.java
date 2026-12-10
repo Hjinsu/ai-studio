@@ -19,7 +19,11 @@ public final class CliRunner {
     /** USAGE_LIMIT: the CLI ended normally with its documented usage-limit message instead of an answer (V28). */
     public enum Exit { OK, FAILED, TIMEOUT, START_FAILED, OUTPUT_LIMIT, CANCELLED, UNCONFIRMED, USAGE_LIMIT }
 
-    public record Result(Exit exit, String output, long pid) {}
+    public record Result(Exit exit, String output, long pid, String assessment) {
+        public Result(Exit exit, String output, long pid) {
+            this(exit, output, pid, null);
+        }
+    }
 
     /** Only these variables of the Worker's environment are copied into a child; everything else is dropped. */
     public static final List<String> ALLOWED_ENVIRONMENT = List.of("SystemRoot", "SYSTEMROOT", "windir", "TEMP", "TMP",

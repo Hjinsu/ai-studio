@@ -96,6 +96,7 @@ class RealWorkerApprovalsIT {
     @Autowired AdminAccountService accounts;
     @Autowired MockMvc mvc;
     @Autowired JsonMapper json;
+    @Autowired AuditService audit;
     @Autowired BudgetControlLock control;
     @Autowired LockRetryingTransactions transactions;
     @TempDir java.nio.file.Path exchange;
@@ -269,7 +270,40 @@ class RealWorkerApprovalsIT {
                 """, Integer.class)).isEqualTo(4);
         hub.closeAll();
         verifyVisionExchange(actor, admin.id());
+        verifyAutomaticPolicy(actor);
         READY.set(false);
+    }
+
+    private void verifyAutomaticPolicy(Actor actor) throws Exception {
+        var document = java.nio.file.Files.writeString(exchange.resolve("fixture-readiness.txt"), "fixture readiness");
+        String evidence = com.aistudio.content.command.CanonicalJson.sha256Hex("fixture readiness");
+        jdbc.update("""
+                UPDATE worker_automation_feature SET execution_level = 'OFF', policy_sha256 = NULL,
+                    expires_at = NULL, readiness_sha256 = ? WHERE id = 1
+                """, evidence);
+        var live = new AtomicBoolean(true);
+        var automatic = new RealWorkerApprovals(jdbc, control, transactions, mapper, profiles, audit, json, () -> false)
+                .withReadinessDocument(document.toString())
+                .withAutomaticPolicy(() -> new RealCliGate.Report(List.of(
+                        new RealCliGate.Condition("SUBSCRIPTION_CLAUDE", live.get(), ""),
+                        new RealCliGate.Condition("SUBSCRIPTION_CODEX", live.get(), ""))));
+        long id = request(actor, config -> {
+            var profile = com.aistudio.production.contract.RealMediaProfile.fromChannel(config, "en-US", "Puck",
+                    "price-1", com.aistudio.production.contract.RealMediaProfile.ExecutionMode.USER_FILE_WORKER, List.of(),
+                    com.aistudio.channel.ChannelMediaOptions.from(Map.of("realMedia",
+                            Map.of("contentStrategy", com.aistudio.production.content.ContentStrategies.IFNOVA))),
+                    com.aistudio.production.contract.RealMediaProfile.SupplierMode.REAL);
+            return profile.withPrompts(com.aistudio.production.worker.WorkerInstructions.freezeAttempts(profile, true, true));
+        });
+        transactions.run(() -> {
+            control.shared();
+            assertThat(automatic.feature().level()).isEqualTo(RealWorkerApprovals.Level.OFF);
+            automatic.grantUserStart(id, actor.userId());
+            assertThat(automatic.permitted(id, "DISCOVER", null, null, null, null)).isTrue();
+            live.set(false);
+            assertThat(automatic.permitted(id, "DISCOVER", null, null, null, null)).isFalse();
+        });
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation", Integer.class)).isZero();
     }
 
     private void verifyVisionExchange(Actor actor, long adminId) throws Exception {
@@ -458,6 +492,10 @@ class RealWorkerApprovalsIT {
     }
 
     private long request(Actor actor) {
+        return request(actor, config -> Map.of("supplierMode", "REAL"));
+    }
+
+    private long request(Actor actor, java.util.function.LongFunction<?> profile) {
         var channel = channels.create(ApiTestSupport.uniqueKey("approval"), "en", "UTC", null, actor).channel();
         long config = jdbc.queryForObject("SELECT MAX(id) FROM channel_config WHERE channel_id=?", Long.class, channel.id());
         String key = UUID.randomUUID().toString();
@@ -468,7 +506,7 @@ class RealWorkerApprovalsIT {
                 """, channel.id(), config, actor.userId(), key, EVIDENCE);
         long id = jdbc.queryForObject("SELECT id FROM production_request WHERE request_key=?", Long.class, key);
         jdbc.update("INSERT INTO production_step(production_request_id, stage) VALUES (?, 'DISCOVER'), (?, 'IMAGE')", id, id);
-        assertThat(profiles.insert(id, PlanningJson.encode(Map.of("supplierMode", "REAL")))).isEqualTo(1);
+        assertThat(profiles.insert(id, PlanningJson.encode(profile.apply(config)))).isEqualTo(1);
         return id;
     }
 

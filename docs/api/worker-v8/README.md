@@ -34,4 +34,4 @@ IFNOVA 신규 요청에서 `ai-studio.production.worker.v8-prompts`를 명시적
 
 목표는 80점이다. 개정판의 장면·이미지·영상·최종 Vision·편집 검수는 같은 응답에 result와 quality를 반환한다. result는 기존 단계 스키마의 객체다. quality의 키는 science, visual, consistency, motion, direction, sound이며 각 값은 points와 reason을 갖는다. 관찰할 수 없거나 최대 배점이 0인 항목은 points를 null로 기록한다. 최종 Vision은 영상 배점을 사용한다. Java가 관찰 항목의 점수 합을 해당 항목의 최대점 합으로 나누고 100을 곱해 반올림한다. 관찰 가능한 항목이 없으면 총점은 null이다.
 
-Worker는 기존 서버 검증기에 result를 전달하고 원 응답과 정규화한 점수·근거를 Worker 응답 보존 위치에 기록한다. 서버에서 여러 유효 후보를 보존하고 선택하는 경로는 아직 연결되지 않았다.
+Worker는 기존 서버 검증기에 result를 전달하고 원 응답과 정규화한 점수·근거를 Worker 응답 보존 위치에 기록한다. 서버는 채택 트랜잭션에서 결과 해시를 대조하고 점수·근거를 다시 계산해 별도 감사 기록을 남긴다. 서버에서 여러 유효 후보를 비교하고 선택하는 경로는 아직 연결되지 않았다.

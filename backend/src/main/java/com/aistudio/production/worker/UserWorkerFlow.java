@@ -161,6 +161,11 @@ public class UserWorkerFlow {
     }
 
     public Outcome adoptPublished(Prepared prepared, Runnable guard, Runnable onAdopted) {
+        return adoptPublishedWithReview(prepared, guard, review -> onAdopted.run());
+    }
+
+    public Outcome adoptPublishedWithReview(Prepared prepared, Runnable guard,
+            java.util.function.Consumer<WorkerExchange.Review> onAdopted) {
         String draftFile;
         String reviewFile;
         try {
@@ -189,11 +194,11 @@ public class UserWorkerFlow {
     }
 
     private Outcome adopt(Session session, String fixed, ProductionStage stage, String name, String draftFile,
-            String reviewFile, Runnable guard, Runnable onAdopted) {
+            String reviewFile, Runnable guard, java.util.function.Consumer<WorkerExchange.Review> onAdopted) {
         try {
             WorkerExchange.Draft draft = WorkerEnvelopes.draft(draftFile, json);
             WorkerExchange.Review review = WorkerEnvelopes.review(reviewFile, json);
-            boolean applied = adoption.adopt(session.owner(), fixed, draft, review, guard, onAdopted);
+            boolean applied = adoption.adopt(session.owner(), fixed, draft, review, guard, () -> onAdopted.accept(review));
             String state = adoption.unfinishedScript(session.owner(), stage);
             if (state != null) {
                 return new Outcome("REVISION_REQUIRED".equals(state) ? Status.REVISION_REQUIRED

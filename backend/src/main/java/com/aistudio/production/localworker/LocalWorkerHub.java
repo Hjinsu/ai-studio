@@ -28,6 +28,7 @@ import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.edit.EditPlan;
 import com.aistudio.production.edit.EditPlanValidator;
 import com.aistudio.production.edit.EditReview;
+import com.aistudio.production.worker.WorkerQualityReview;
 import com.aistudio.production.edit.EditTasks;
 import com.aistudio.production.research.EvidenceCollector;
 import com.aistudio.production.research.ResearchEvidence;
@@ -180,6 +181,15 @@ public class LocalWorkerHub {
      */
     synchronized void recoverOnStart() {
         mapper.cancelAuthorized(mode);
+        if (real()) {
+            for (var row : mapper.recoverableResults()) {
+                try {
+                    recoverPublished(row);
+                } catch (RuntimeException unavailable) {
+                    log.warn("Published {} result of request {} remains unresolved after restart", row.kind(), row.requestId());
+                }
+            }
+        }
         for (long request : mapper.unconfirmedRequests(mode)) {
             transactions.run(() -> {
                 lockRequest(request);
@@ -189,6 +199,39 @@ public class LocalWorkerHub {
             log.warn("Local Worker run of request {} could not be confirmed ended; the request waits for a person",
                     request);
         }
+    }
+
+    /** Replays files from a confirmed child exit without starting a new CLI process. */
+    private void recoverPublished(LocalWorkerMapper.Recoverable row) {
+        if (!approvals.scoredRequest(row.requestId())) {
+            return;
+        }
+        var scope = approvals.scope(row.requestId());
+        if (scope == null) {
+            return;
+        }
+        boolean edit = EDIT.equals(row.kind());
+        String name = row.jobId() + "-" + row.attempt() + "-" + row.epoch() + ".json";
+        Path result = exchange.resolve(edit ? EDIT_RESULTS : "visionResult").resolve(name);
+        if (!Files.isRegularFile(result, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(exchange.resolve("workerQuality").resolve(row.kind() + "-" + name),
+                        LinkOption.NOFOLLOW_LINKS)
+                || edit && !Files.isRegularFile(exchange.resolve(EDIT_REVIEWS).resolve(name), LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        Instant now = clock.instant();
+        String token = HexFormat.of().formatHex(bytes(24));
+        var recovered = new Claimed(token, "recovery", row.kind(), null, row.requestId(), row.kind(),
+                row.jobId(), row.attempt(), row.epoch(), name, now, now, scope.version());
+        if (!runnable(recovered)) {
+            return;
+        }
+        if (edit) {
+            submittedEdit(recovered);
+        } else {
+            submittedVision(recovered);
+        }
+        lastAdoptedEdit.remove(recovered.instance());
     }
 
     /** True while this backend holds an exchange of the request: a resume must wait. */
@@ -611,9 +654,14 @@ public class LocalWorkerHub {
             boolean adopted = transactions.execute(() -> {
                 guardAdoption(c);
                 try {
-                    if (!vision.adopt(vision.read(c.jobId()), result)) {
+                    var task = vision.read(c.jobId());
+                    String visionKind = json.readTree(task.input()).path("kind").asString();
+                    var kind = "IMAGE".equals(visionKind) ? WorkerQualityReview.Kind.IMAGE : WorkerQualityReview.Kind.VIDEO;
+                    var assessment = quality(c, kind, result);
+                    if (!vision.adopt(task, result)) {
                         return false;
                     }
+                    recordQuality(c, assessment, task.sha256());
                 } catch (IOException invalid) {
                     return false;
                 }
@@ -633,8 +681,17 @@ public class LocalWorkerHub {
     }
 
     private String submittedStage(Claimed c) {
-        Outcome outcome = real() ? flow.adoptPublished(c.prepared(), () -> guardAdoption(c), () -> recordAdopted(c))
-                : flow.adoptPublished(c.prepared());
+        Outcome outcome;
+        if (!real()) {
+            outcome = flow.adoptPublished(c.prepared());
+        } else if (c.prepared().session().stage() == ProductionStage.SCENES && approvals.scoredRequest(c.requestId())) {
+            outcome = flow.adoptPublishedWithReview(c.prepared(), () -> guardAdoption(c), review -> {
+                recordQuality(c, quality(c, WorkerQualityReview.Kind.SCENES, review.payload()), review.identity().inputSha256());
+                recordAdopted(c);
+            });
+        } else {
+            outcome = flow.adoptPublished(c.prepared(), () -> guardAdoption(c), () -> recordAdopted(c));
+        }
         if (outcome == null) {
             fail(c, Failure.RESULT_INVALID);
             return "RESULT_INVALID";
@@ -683,6 +740,13 @@ public class LocalWorkerHub {
         if (!problems.isEmpty()) {
             return rejectEdit(c, task, "REVIEW_INVALID: " + String.join("; ", problems));
         }
+        String reviewPayload = com.aistudio.production.contract.PlanningJson.encode(review.review()).json();
+        Map<String, Object> assessment;
+        try {
+            assessment = quality(c, WorkerQualityReview.Kind.EDIT, reviewPayload);
+        } catch (IllegalArgumentException invalid) {
+            return rejectEdit(c, task, "QUALITY_EVIDENCE_INVALID");
+        }
         if (review.review().verdict() != EditReview.Verdict.PASS) {
             return rejectEdit(c, task, review.review().reason(
                     mapper.engine(c.kind(), c.jobId(), c.attempt(), c.epoch(), "CODEX")));
@@ -692,6 +756,7 @@ public class LocalWorkerHub {
                 guardAdoption(c);
             }
         }, () -> {
+            recordQuality(c, assessment, planSha256);
             for (String role : c.roles()) {
                 if (move(c, role, "EXITED", "PUBLISHED", null) != 1
                         || move(c, role, "PUBLISHED", "ADOPTED", null) != 1) {
@@ -710,6 +775,42 @@ public class LocalWorkerHub {
         lastAdoptedEdit.put(c.instance(), c.token());
         log.info("Edit plan revision {} of request {} applied after Codex review", task.revision(), task.requestId());
         return "ADOPTED";
+    }
+
+    private Map<String, Object> quality(Claimed c, WorkerQualityReview.Kind kind, String result) {
+        if (!real() || !approvals.scoredRequest(c.requestId())) {
+            return Map.of();
+        }
+        try {
+            var file = exchange.resolve("workerQuality").resolve(c.kind() + "-" + c.name());
+            var evidence = strict.readTree(readResult(file));
+            String hash = com.aistudio.content.command.CanonicalJson.sha256Hex(result);
+            if (evidence.size() != 2 || !hash.equals(evidence.path("resultSha256").asString())) {
+                throw new IllegalArgumentException("Quality assessment does not match the result");
+            }
+            var wrapper = strict.createObjectNode();
+            wrapper.set("result", strict.readTree(result));
+            wrapper.set("quality", evidence.path("assessment"));
+            var scored = WorkerQualityReview.read(kind, wrapper.toString());
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("kind", kind.name());
+            detail.put("resultSha256", hash);
+            detail.put("assessment", strict.readTree(scored.assessment()));
+            detail.put("score", scored.score());
+            return detail;
+        } catch (IOException invalid) {
+            throw new IllegalArgumentException("Unable to read quality assessment", invalid);
+        }
+    }
+
+    private void recordQuality(Claimed c, Map<String, Object> detail, String subjectSha256) {
+        if (!detail.isEmpty()) {
+            detail.put("job", c.jobId());
+            detail.put("attempt", c.attempt());
+            detail.put("epoch", c.epoch());
+            detail.put("subjectSha256", subjectSha256);
+            approvals.recordQuality(c.requestId(), detail);
+        }
     }
 
     private static byte[] readResult(Path file) throws IOException {

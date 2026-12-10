@@ -106,7 +106,7 @@ public class VisionTasks {
             attachments.add(new Attachment(name, LocalWorkerProtocol.sha256(bytes), image.atMs()));
             files.put(name, bytes);
         }
-        String policy = approvals.feature().policySha256();
+        String policy = approvals.feature(context.owner().requestId()).policySha256();
         var scoped = new LinkedHashMap<>(evidence);
         scoped.put("executionPolicySha256", policy);
         var request = new Input(SCHEMA, inputModel(), context.stage().name(), kind, mediaSha256,
@@ -127,7 +127,7 @@ public class VisionTasks {
             worker.lock(id);
             if (worker.leaseHeld(id, context.owner().leaseOwner(), context.owner().leaseEpoch()) != 1
                     || !approvals.permitted(id, KIND, null, null, null, null)
-                    || !java.util.Objects.equals(policy, approvals.feature().policySha256())) {
+                    || !java.util.Objects.equals(policy, approvals.feature(id).policySha256())) {
                 throw new IllegalStateException("Vision request lease or approval changed");
             }
             if (worker.task(id, KIND) == null) {
@@ -185,7 +185,7 @@ public class VisionTasks {
         }
         var input = json.readValue(task.input(), Input.class);
         return java.util.Objects.equals(inputModel(), input.model())
-                && java.util.Objects.equals(approvals.feature().policySha256(), input.evidence().get("executionPolicySha256"));
+                && java.util.Objects.equals(approvals.feature(task.requestId()).policySha256(), input.evidence().get("executionPolicySha256"));
     }
 
     boolean adopt(Task task, String raw) throws IOException {

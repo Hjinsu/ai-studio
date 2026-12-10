@@ -50,6 +50,7 @@ public class RealWorkerApprovals {
     private final BooleanSupplier environmentReady;
     private final java.util.function.Predicate<String> engineReady;
     private java.util.function.Supplier<RealCliGate.Report> automaticBoot;
+    private boolean automaticV8Policy;
     private static final java.util.regex.Pattern MODEL = java.util.regex.Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}");
     private String visionModel = "";
     private String claudeVisionModel = "";
@@ -71,6 +72,8 @@ public class RealWorkerApprovals {
                     config.getProperty("ai-studio.local-worker.claude-vision-evidence-sha256", ""));
         }
         withReadinessDocument(config.getProperty("ai-studio.local-worker.readiness-evidence-path", ""));
+        automaticV8Policy = config.getProperty("ai-studio.production.worker.v8-prompts", Boolean.class, false)
+                && config.getProperty("ai-studio.local-worker.v8-automatic-boot-check", Boolean.class, false);
         if (config.getProperty("ai-studio.local-worker.v8-automatic-boot-check", Boolean.class, false)) {
             automaticBoot = () -> RealCliGate.evaluate(
                     RealCliFacts.read(jdbc, config, operating.automaticallyVerifiedLocked()));
@@ -96,6 +99,12 @@ public class RealWorkerApprovals {
         this.audit = audit;
         this.json = json;
         this.environmentReady = environmentReady;
+    }
+
+    RealWorkerApprovals withAutomaticPolicy(java.util.function.Supplier<RealCliGate.Report> evidence) {
+        automaticV8Policy = true;
+        automaticBoot = evidence;
+        return this;
     }
 
     RealWorkerApprovals withVisionModel(String approvedModel) {
@@ -157,6 +166,11 @@ public class RealWorkerApprovals {
         return AiEngines.CLAUDE.equals(engine) && com.aistudio.production.content.ExpertPrompts.VERSION_8.equals(expertVersion(requestId)) ? null : visionModel(engine);
     }
 
+    Feature feature(long requestId) {
+        var policy = readPolicy();
+        return automaticRequest(requestId) ? automaticFeature(policy) : policy.feature();
+    }
+
     public Feature feature() {
         return readPolicy().feature();
     }
@@ -211,7 +225,7 @@ public class RealWorkerApprovals {
                 Boolean.class, requestId))) {
             throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND);
         }
-        var f = readPolicy().feature();
+        var f = feature(requestId);
         String current = mapper.editWaiting(requestId) ? "EDIT" : jdbc.query("""
                 SELECT stage FROM production_step WHERE production_request_id = ? AND status <> 'SUCCEEDED'
                 ORDER BY id LIMIT 1
@@ -341,6 +355,16 @@ public class RealWorkerApprovals {
     void grantUserStart(long requestId, long actorId) {
         var policy = readPolicy();
         var feature = policy.feature();
+        if (automaticRequest(requestId)) {
+            Feature checked = automaticFeature(policy);
+            if (!checked.active()) {
+                throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "V8 Worker safety checks did not pass.");
+            }
+            insertGrant(Actor.admin(actorId), requestId, checked, null, checked.expiresAt());
+            audit.record(Actor.system(), "V8_WORKER_POLICY_CHECKED", "production_request", requestId,
+                    Map.of("policySha256", checked.policySha256(), "expiresAt", checked.expiresAt().toString()));
+            return;
+        }
         if (feature.level() == Level.L2 && usableForRequest(policy, requestId)) {
             insertGrant(Actor.admin(actorId), requestId, feature, null, feature.expiresAt());
         }
@@ -400,8 +424,41 @@ public class RealWorkerApprovals {
         return transactions.execute(() -> {
             control.shared();
             var policy = readPolicy();
-            return usable(policy) || automaticReady(policy);
+            return usable(policy) || automaticReady(policy) || automaticV8Policy && automaticFeature(policy).active();
         });
+    }
+
+    boolean scoredRequest(long requestId) {
+        return com.aistudio.production.content.ExpertPrompts.VERSION_8_1.equals(expertVersion(requestId));
+    }
+
+    void recordQuality(long requestId, Map<String, ?> details) {
+        audit.record(Actor.system(), "V8_WORKER_QUALITY_RECORDED", "production_request", requestId, details);
+    }
+
+    private boolean automaticRequest(long requestId) {
+        return automaticV8Policy && scoredRequest(requestId);
+    }
+
+    /** Request-scoped policy. The global level and existing grants are left intact. */
+    private Feature automaticFeature(Policy policy) {
+        String evidenceHash = policy.readinessSha256();
+        var engines = List.of(AiEngines.CLAUDE, AiEngines.CODEX);
+        if (automaticBoot == null || evidenceHash == null || evidence(evidenceHash).state() != EvidenceState.MATCHES) {
+            return new Feature(Level.OFF, policy.feature().version(), null, null, false, engines);
+        }
+        String environmentPolicy = policyHash(evidenceHash, storedEngines(engines));
+        var expiry = jdbc.query("""
+                SELECT r.expires_at FROM operating_pc_registration r JOIN app_installation i
+                    ON i.id = 1 AND i.installation_id = r.installation_id
+                WHERE r.revoked_at IS NULL AND r.expires_at > UTC_TIMESTAMP(6)
+                  AND r.environment_sha256 IS NOT NULL AND i.environment = 'PRODUCTION'
+                """, (rs, n) -> instant(rs.getTimestamp(1))).stream().findFirst().orElse(null);
+        boolean active = !environmentPolicy.isEmpty() && expiry != null && automaticBoot.get().allowed();
+        String hash = environmentPolicy.isEmpty() ? null : CanonicalJson.sha256(Map.of(
+                "contract", "v8-automatic-worker-policy-1", "environmentPolicy", environmentPolicy,
+                "featureVersion", policy.feature().version()));
+        return new Feature(Level.L2, policy.feature().version(), hash, expiry, active, engines);
     }
 
     private boolean usableForRequest(Policy policy, long requestId) {
@@ -442,6 +499,10 @@ public class RealWorkerApprovals {
     }
 
     boolean engineUsable(long requestId, String engine) {
+        if (automaticRequest(requestId)) {
+            var checked = automaticFeature(readPolicy());
+            return checked.active() && checked.engines().contains(engine) && automaticBoot.get().engineReady(engine);
+        }
         if (engineUsable(engine)) {
             return true;
         }
@@ -510,7 +571,8 @@ public class RealWorkerApprovals {
         var grant = mapper.read(requestId);
         var scope = scope(requestId);
         var policy = readPolicy();
-        var feature = policy.feature();
+        boolean automatic = automaticRequest(requestId);
+        var feature = automatic ? automaticFeature(policy) : policy.feature();
         if (grant == null || !"ACTIVE".equals(grant.state()) || scope == null
                 || (version != null && scope.version() != version) || !future(scope.expiry())
                 || scope.featureVersion() != feature.version() || scope.level() != feature.level()
@@ -525,7 +587,7 @@ public class RealWorkerApprovals {
             return false;
         }
         var profile = profiles.find(requestId);
-        return profile != null && scope.profileSha().equals(profile.hash()) && usableForRequest(policy, requestId);
+        return profile != null && scope.profileSha().equals(profile.hash()) && (automatic ? feature.active() : usableForRequest(policy, requestId));
     }
 
     boolean bindSingle(long requestId, int version, long job, int attempt, long epoch) {

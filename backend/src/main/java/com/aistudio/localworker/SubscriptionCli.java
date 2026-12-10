@@ -265,6 +265,7 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         }
         try {
             String output = read(onClaude, result.output());
+            String assessment = null;
             if (!json.readTree(output).isObject()) {
                 throw new IllegalArgumentException("Expected one JSON object");
             }
@@ -277,6 +278,7 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
                         ((String) job.get("request")).getBytes(StandardCharsets.UTF_8)));
                 record.put("resultSha256", LocalWorkerProtocol.sha256(output.getBytes(StandardCharsets.UTF_8)));
                 record.set("assessment", json.readTree(quality.assessment()));
+                assessment = quality.assessment();
                 record.put("score", quality.score());
                 keep("QUALITY", engine, job, json.writeValueAsString(record));
             }
@@ -284,7 +286,7 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
                 output = WorkerV8Planning.assemble(planningStage(v8Request), author, v8Request, output,
                         (String) job.get("draft"), engine);
             }
-            return new CliRunner.Result(CliRunner.Exit.OK, output, result.pid());
+            return new CliRunner.Result(CliRunner.Exit.OK, output, result.pid(), assessment);
         } catch (RuntimeException malformed) {
             CliDiagnostics.unreadable(engine, result.output(), malformed);
             return new CliRunner.Result(CliRunner.Exit.FAILED, null, result.pid());

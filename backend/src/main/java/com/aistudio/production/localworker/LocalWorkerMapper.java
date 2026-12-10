@@ -192,6 +192,29 @@ interface LocalWorkerMapper {
             """)
     int unconfirm(long requestId);
 
+    record Recoverable(String kind, long requestId, long jobId, int attempt, long epoch) {}
+
+    @Select("""
+            SELECT w.exchange_kind AS kind, w.production_request_id AS request_id, w.job_id,
+                   w.exchange_attempt AS attempt, w.lease_epoch AS epoch
+            FROM worker_run w JOIN request_automation_grant g ON g.production_request_id = w.production_request_id
+            WHERE g.mode = 'REAL' AND g.state = 'ACTIVE' AND w.role = 'CODEX'
+              AND w.exit_class = 'OK' AND w.state = 'EXITED'
+              AND NOT EXISTS (SELECT 1 FROM worker_run u WHERE u.production_request_id = w.production_request_id
+                              AND u.state IN ('STARTING', 'RUNNING', 'UNCONFIRMED'))
+              AND ((w.exchange_kind = 'VISION' AND EXISTS (
+                     SELECT 1 FROM production_vision_task t WHERE t.id = w.job_id
+                         AND t.production_request_id = w.production_request_id AND t.result_json IS NULL))
+                OR (w.exchange_kind = 'EDIT' AND EXISTS (
+                     SELECT 1 FROM production_edit_task t WHERE t.id = w.job_id
+                         AND t.production_request_id = w.production_request_id AND t.state = 'ISSUED')
+                    AND EXISTS (SELECT 1 FROM worker_run a WHERE a.exchange_kind = w.exchange_kind
+                         AND a.job_id = w.job_id AND a.exchange_attempt = w.exchange_attempt AND a.lease_epoch = w.lease_epoch
+                         AND a.role = 'CLAUDE' AND a.state = 'EXITED' AND a.exit_class = 'OK')))
+            ORDER BY w.id DESC
+            """)
+    List<Recoverable> recoverableResults();
+
     /** The AUTHORIZED slot starts on the chosen AI; the AI is recorded with the start, once. */
     @Update("""
             UPDATE worker_run SET state = 'STARTING', engine = #{engine}, updated_at = UTC_TIMESTAMP(6)
