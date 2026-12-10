@@ -673,6 +673,46 @@ class SubscriptionCliTest {
         assertThat(pin("claude.exe").matches()).isTrue();
     }
 
+    @Test
+    void structuredPlanningUsesPinnedCliArgumentsAndPreservesTheExistingWireShape() throws Exception {
+        var mapper = JsonMapper.builder().build();
+        var request = mapper.createObjectNode();
+        request.set("expertPrompts", mapper.valueToTree(ExpertPrompts.forVersion(ExpertPrompts.VERSION_7)));
+        request.put("instructionsVersion", ExpertPrompts.VERSION_7);
+        request.putObject("identity").put("stage", "SCENES");
+        var job = Map.of("request", request.toString(), "draft", "{}");
+
+        var child = new SubscriptionCli.Child() {
+            @Override
+            public CliRunner.Result run(List<String> args, byte[] prompt, java.util.function.BooleanSupplier cancelled) {
+                assertThat(args).contains("--json-schema");
+                var schema = mapper.readTree(args.get(args.indexOf("--json-schema") + 1));
+                assertThat(schema.path("properties").properties().stream().map(Map.Entry::getKey).toList())
+                        .containsExactlyInAnyOrder("visualStyle", "scenes", "dynamicPlan", "spec");
+                return new CliRunner.Result(CliRunner.Exit.OK, """
+                        {"type":"result","subtype":"success","is_error":false,"structured_output":{"ok":true}}
+                        """, 1);
+            }
+
+            @Override
+            public CliRunner.Result run(List<String> args, byte[] prompt, Map<String, byte[]> files,
+                    java.util.function.BooleanSupplier cancelled) {
+                assertThat(args).endsWith("--output-schema", CliRunner.OUTPUT_SCHEMA, "-");
+                assertThat(files).containsOnlyKeys(CliRunner.OUTPUT_SCHEMA);
+                var schema = mapper.readTree(files.get(CliRunner.OUTPUT_SCHEMA));
+                assertThat(schema.path("additionalProperties").asBoolean()).isFalse();
+                assertThat(schema.path("properties").properties().stream().map(Map.Entry::getKey).toList())
+                        .containsExactlyInAnyOrder("visualStyle", "scenes", "dynamicPlan", "spec");
+                String event = mapper.writeValueAsString(Map.of("type", "item.completed", "item",
+                        Map.of("type", "agent_message", "text", "{\"ok\":true}")));
+                return new CliRunner.Result(CliRunner.Exit.OK, event + "\n{\"type\":\"turn.completed\"}", 2);
+            }
+        };
+        var cli = new SubscriptionCli(mapper, pin("claude.exe"), pin("codex.exe"), pin("node.exe"), child, null, true);
+        assertThat(cli.run("CLAUDE", "CLAUDE", job, () -> false).exit()).isEqualTo(CliRunner.Exit.OK);
+        assertThat(cli.run("CODEX", "CODEX", job, () -> false).exit()).isEqualTo(CliRunner.Exit.OK);
+    }
+
     private SubscriptionCli.Pin pin(String name) throws Exception {
         Path file = Files.writeString(root.resolve(name), name).toRealPath();
         return new SubscriptionCli.Pin(file, LocalWorkerProtocol.sha256(Files.readAllBytes(file)));

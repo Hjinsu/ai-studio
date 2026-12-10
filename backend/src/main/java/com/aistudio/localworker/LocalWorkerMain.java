@@ -123,7 +123,8 @@ public final class LocalWorkerMain {
             // every answer is kept as received under the exchange folder before it is read (2026-12-10)
             return new SubscriptionCli(codec, cliPin(options, "claude"), cliPin(options, "codex"),
                     cliPin(options, "codex-node"), SubscriptionCli.Child.of(runner),
-                    options.containsKey("exchange-root") ? Path.of(options.get("exchange-root")).resolve(ANSWERS) : null);
+                    options.containsKey("exchange-root") ? Path.of(options.get("exchange-root")).resolve(ANSWERS) : null,
+                    "true".equals(options.get("structured-output")));
         }
         if (!"FAKE".equals(requestedMode)) {
             throw new IllegalStateException("Unsupported Worker role mode");

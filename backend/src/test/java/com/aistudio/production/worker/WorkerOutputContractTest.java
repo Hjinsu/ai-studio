@@ -81,6 +81,21 @@ class WorkerOutputContractTest {
     }
 
     @Test
+    void planningOutputSchemasAreClosedAndScriptReviewUsesItsOwnRequiredFields() {
+        for (var stage : java.util.List.of(ProductionStage.DISCOVER, ProductionStage.RESEARCH,
+                ProductionStage.SCRIPT, ProductionStage.SCENES)) {
+            for (boolean author : new boolean[] {true, false}) {
+                var schema = WorkerOutputContract.planningSchema(stage, author);
+                assertThat(schema).containsEntry("type", "object").containsEntry("additionalProperties", false);
+            }
+        }
+        assertThat(WorkerOutputContract.planningSchema(ProductionStage.SCRIPT, false).get("required"))
+                .asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.list(String.class))
+                .contains("criteriaScores", "suggestions", "reviewedScriptHash", "evidenceHash")
+                .doesNotContain("segments");
+    }
+
+    @Test
     void theRejectedDiscoverShapeIsRejectedWithItsPathAndEachDefectIsNamed() {
         String rejected = rejectedDiscover();
         assertThatThrownBy(() -> WorkerOutputContract.canonical(ProductionStage.DISCOVER, rejected))

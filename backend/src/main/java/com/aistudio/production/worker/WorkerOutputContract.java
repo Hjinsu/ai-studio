@@ -117,6 +117,66 @@ public final class WorkerOutputContract {
         return automated ? withoutManualRun(describeSpecScenes()) : describeSpecScenes();
     }
 
+    /** Structural JSON Schema for the existing planning wire shape. Semantic review still runs on adoption. */
+    public static Map<String, Object> planningSchema(ProductionStage stage, boolean author) {
+        if (stage == ProductionStage.SCRIPT && !author) {
+            return recordSchema(com.aistudio.production.script.ScriptVerdict.class, Set.of(),
+                    Map.of("criteriaScores", com.aistudio.production.script.ScriptVerdict.MAXIMUM.keySet()));
+        }
+        Stage contract = stage == ProductionStage.SCENES ? SPEC_SCENES : stage(stage);
+        return recordSchema(contract.type(), contract.nullable(), Map.of());
+    }
+
+    /** Strict object schemas used by both CLI transports. Maps have closed, explicitly supplied keys. */
+    public static Map<String, Object> recordSchema(Class<?> record, Set<String> nullable,
+            Map<String, Set<String>> mapKeys) {
+        return schema(record, "", nullable, mapKeys);
+    }
+
+    private static Map<String, Object> schema(Type type, String path, Set<String> nullable,
+            Map<String, Set<String>> mapKeys) {
+        Class<?> raw = raw(type);
+        Map<String, Object> shape;
+        if (raw.isRecord()) {
+            Map<String, Object> properties = new LinkedHashMap<>();
+            for (RecordComponent component : raw.getRecordComponents()) {
+                String name = component.getName();
+                String field = path.isEmpty() ? name : path + "." + name;
+                properties.put(name, schema(component.getGenericType(), field, nullable, mapKeys));
+            }
+            shape = objectSchema(properties);
+        } else if (raw == List.class) {
+            Type element = ((ParameterizedType) type).getActualTypeArguments()[0];
+            shape = Map.of("type", "array", "items", schema(element, path + "[]", nullable, mapKeys));
+        } else if (raw == Map.class) {
+            Set<String> keys = mapKeys.get(path);
+            if (keys == null || keys.isEmpty()) {
+                throw new IllegalArgumentException("No allowed keys for " + path);
+            }
+            Type value = ((ParameterizedType) type).getActualTypeArguments()[1];
+            Map<String, Object> properties = new LinkedHashMap<>();
+            keys.stream().sorted().forEach(key -> properties.put(key, schema(value, path + "." + key, nullable, mapKeys)));
+            shape = objectSchema(properties);
+        } else if (raw.isEnum()) {
+            shape = Map.of("type", "string", "enum", Arrays.stream(raw.getEnumConstants())
+                    .map(value -> ((Enum<?>) value).name()).toList());
+        } else if (raw == int.class || raw == Integer.class || raw == long.class || raw == Long.class) {
+            shape = Map.of("type", "integer");
+        } else if (raw == boolean.class || raw == Boolean.class) {
+            shape = Map.of("type", "boolean");
+        } else if (raw == String.class) {
+            shape = Map.of("type", "string");
+        } else {
+            throw new IllegalArgumentException("Unsupported schema type: " + type);
+        }
+        return nullable.contains(path) ? Map.of("anyOf", List.of(shape, Map.of("type", "null"))) : shape;
+    }
+
+    private static Map<String, Object> objectSchema(Map<String, Object> properties) {
+        return Map.of("type", "object", "properties", properties, "additionalProperties", false,
+                "required", List.copyOf(properties.keySet()));
+    }
+
     /** The result record of a Worker stage. */
     public static Class<?> type(ProductionStage stage) {
         return stage(stage).type();

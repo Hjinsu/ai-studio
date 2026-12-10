@@ -1,5 +1,13 @@
 # 작업 상태
 
+## 2026-12-10 · V2-05C V8 · 구조화 출력 호환성 작업
+
+- 상태 **부분 구현**. 운영 기준 `28c7fb2`, 격리 작업 트리 `C:/AI-Studio/app-v8`, 브랜치 `feat/v2-05c-v8-automation`. 별도 PR #38의 진단 문구 변경은 이 브랜치에 포함하지 않았다.
+- `WorkerOutputContract`에서 현행 DISCOVER·RESEARCH·SCRIPT·SCENES의 구조를 생성한다. `SubscriptionCli`는 실험 옵션 `ai-studio.local-worker.cli.structured-output=true`와 V7 계약이 함께 선택된 경우 Claude에는 `--json-schema`, Codex에는 작업 디렉터리의 고정 파일과 `--output-schema`를 전달한다. EDIT 및 Vision도 기존 타입과 검사 목록으로 스키마를 구성한다. 옵션 기본값은 OFF다. 원본 보존 및 서버 의미 검증은 기존 경로를 사용한다.
+- Java 21 `:backend:test --tests '*SubscriptionCliTest' --tests '*WorkerOutputContractTest' --tests '*AiJsonTest' :backend:bootJar` 성공, 54건 통과. 빌드는 격리 작업 트리에서 실행했다. CLI의 실제 스키마 지원과 모델 출력은 미검증이다.
+- #11 원본은 저장소 밖 작업 트리 변경으로 보존한다. 원문 23,493자 위치에서 JSON 파싱에 실패했다. 재처리로 채택하지 않았으며 요청·시도·산출물·DB·비용을 변경하지 않았다. 신규 migration 및 운영 적용 없음.
+- 남은 범위는 V8의 간결한 단계별 스키마 및 Java 변환, 13개 역할의 승인 원문 연결, 후보·점수 보존과 자동 채택, 운영 승인 및 재시도 흐름 교체, 버전 이력과 단계 재개다. V8 원문 도착 전 V7 및 기존 동결 요청에서 해당 새 동작을 활성화하지 않는다.
+
 ## 2026-12-10 오후 · CLI 응답 JSON 처리·원본 보존·프롬프트 v7 (브랜치 `fix/v2-05c-cli-json-output`)
 
 - 배경: 요청 #11(v6, 비용 0) RESEARCH가 Claude 출력 형식 때문에 2회 실패. 1차(14:31~14:36)는 JSON 대신 도구 호출 흉내 텍스트(`<invoke …>`, 34,790자), 2차(14:38~14:40)는 ```json 코드 블록으로 감싼 결과(22,217자)를 당시 단일 래퍼 규칙이 읽지 못함. 두 번 모두 Codex 검수는 취소. 단계 시도 2/3 사용, 마지막 1회는 사용자 승인 대기로 보존.

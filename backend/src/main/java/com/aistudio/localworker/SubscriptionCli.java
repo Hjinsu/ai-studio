@@ -11,10 +11,16 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 import com.aistudio.production.content.ExpertPrompts;
 import com.aistudio.production.contract.ProductionStage;
+import com.aistudio.production.edit.EditPlan;
+import com.aistudio.production.edit.EditReview;
+import com.aistudio.production.localworker.VisionTasks;
+import com.aistudio.production.worker.WorkerOutputContract;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -84,13 +90,23 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
     private final Child child;
     /** Where every CLI answer is kept as received, before it is read; null keeps none. */
     private final Path answers;
+    private final boolean structuredOutput;
 
     SubscriptionCli(JsonMapper json, Pin claude, Pin codex, Pin node, Child child) {
         this(json, claude, codex, node, child, null);
     }
 
     SubscriptionCli(JsonMapper json, Pin claude, Pin codex, Pin node, Child child, Path answers) {
-        this.json = json.rebuild().enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+        this(json, claude, codex, node, child, answers, false);
+    }
+
+    SubscriptionCli(JsonMapper json, Pin claude, Pin codex, Pin node, Child child, Path answers,
+            boolean structuredOutput) {
+        this.structuredOutput = structuredOutput;
+        this.json = json.rebuild()
+                .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                .enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .build();
         this.claude = claude;
         this.codex = codex;
         this.node = node;
@@ -182,6 +198,22 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         }
         byte[] prompt;
         try {
+            if (structuredOutput && job.get("request") instanceof String raw && raw.stripLeading().startsWith("{")) {
+                var schema = schema(json.readTree(raw), author, edit, vision);
+                if (schema != null) {
+                    byte[] bytes = json.writeValueAsBytes(schema);
+                    var args = new java.util.ArrayList<>(arguments);
+                    if (onClaude) {
+                        args.addAll(List.of("--json-schema", new String(bytes, StandardCharsets.UTF_8)));
+                    } else {
+                        args.addAll(args.size() - 1, List.of("--output-schema", CliRunner.OUTPUT_SCHEMA));
+                        var inputs = new java.util.LinkedHashMap<>(files);
+                        inputs.put(CliRunner.OUTPUT_SCHEMA, bytes);
+                        files = Map.copyOf(inputs);
+                    }
+                    arguments = args;
+                }
+            }
             prompt = prompt(author, edit, vision, promptJob, engine);
         } catch (RuntimeException invalid) {
             return new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1);
@@ -208,6 +240,27 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
             CliDiagnostics.unreadable(engine, result.output(), malformed);
             return new CliRunner.Result(CliRunner.Exit.FAILED, null, result.pid());
         }
+    }
+
+    private Map<String, Object> schema(JsonNode request, boolean author, boolean edit, boolean vision) {
+        var expert = ExpertPrompts.fromEnvelope(request);
+        String version = edit ? request.path("guidanceVersion").asString("") : expert == null ? "" : expert.version();
+        if (!ExpertPrompts.automated(version)) {
+            return null;
+        }
+        if (vision) {
+            var input = json.treeToValue(request, VisionTasks.Input.class);
+            return WorkerOutputContract.recordSchema(VisionTasks.Result.class, Set.of(), Map.of("checks", Set.copyOf(input.checks())));
+        }
+        if (edit) {
+            return author
+                    ? WorkerOutputContract.recordSchema(EditPlan.class, Set.of("sounds[].eventId", "sounds[].anchor"), Map.of())
+                    : WorkerOutputContract.recordSchema(EditReview.class, Set.of(),
+                            Map.of("checks", java.util.Arrays.stream(EditReview.Check.values()).map(Enum::name)
+                                    .collect(java.util.stream.Collectors.toUnmodifiableSet())));
+        }
+        var stage = ProductionStage.valueOf(request.path("identity").path("stage").asString(""));
+        return WorkerOutputContract.planningSchema(stage, author);
     }
 
     private static boolean matches(Pin pin) throws IOException {
@@ -375,8 +428,8 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
             throw new IllegalArgumentException("Claude did not complete");
         }
         JsonNode structured = result.path("structured_output");
-        return structured.isObject() ? json.writeValueAsString(structured)
-                : AiJson.object(result.path("result").asString());
+        return AiJson.object(structured.isObject() ? json.writeValueAsString(structured)
+                : result.path("result").asString());
     }
 
     /** The one JSON object of a CLI's standard output, read exactly as during the run (also for a kept answer). */
