@@ -95,8 +95,9 @@ public final class GeminiTtsSupplier implements ProductionMediaSupplier {
         return result == null ? new Unknown() : new Completed(result);
     }
 
+    /** Google issues keys with a dot as well (for example {@code AQ.}); whitespace and other characters stay refused. */
     String credential() {
-        return SupplierChecks.key(key, "[A-Za-z0-9_-]{20,128}");
+        return SupplierChecks.key(key, "[A-Za-z0-9._-]{20,128}");
     }
 
     Map<String, Object> requestBody() {

@@ -1,5 +1,13 @@
 # 작업 상태
 
+## 2026-12-10 오전 · 회사 PC 제작 준비: Gemini 키 형식·Nano Text SKU (브랜치 `fix/gemini-key-dot`)
+
+- 회사 PC에 PR #32(`c2af544`)까지 반영(신규 migration 없음, 진행 중 작업·예약 0, health UP·화면 200). 점검 중 차단 원인 2건 발견.
+- 원인 1: 회사 `gemini.key`가 `AQ.`로 시작하는 점(`.`) 포함 키인데 `GeminiTtsSupplier`가 `[A-Za-z0-9_-]{20,128}`만 허용 → TTS가 호출 전 `PROVIDER_CREDENTIAL_UNAVAILABLE`(집 PC 음성 오류와 같은 원인으로 판단). 사용자 승인 최소 수정: 허용 문자에 `.`만 추가(길이 20~128·공백/콜론/슬래시 등 거부 유지). 회귀 테스트 `SupplierContractTest.ttsAcceptsADottedGoogleKeyAndStillRefusesMalformedKeys`, `SupplierContractTest` 24/24 통과.
+- 원인 2: 회사 설정에 Nano Banana 2 Text-to-Image SKU가 없어 캐릭터 없는 샷이 `MEDIA_REFERENCE_REQUIRED`로 보류. 사용자 승인: 백업 `.pre-nano-text-20261210` 후 `skus[4]`(`fal-ai/nano-banana-2`, USD 0.08/IMAGE, price-version·valid-until·권리 조건은 Edit SKU와 같음) 추가. 청구 대조는 같은 fal 계정·엔드포인트·SKU·가격인 12-10 집 PC Billing Events 근거를 재사용(기존 Gemini·Wan 근거 재사용과 같은 방식). PC별 운영 승인 기록(L1/L2·기동 확인 등)은 복제하지 않음.
+- fal 미디어 키: 집 PC의 새 키(Text-to-Image 권한)를 사용자가 `C:\AI-Studio\config\secrets\fal.key`에 직접 넣는다(청구 조회 키 `fal-billing.key`는 유지). 키 원문은 기록하지 않는다.
+- 남은 순서: 사용자가 지출 스위치 OFF·fal 키 교체 → PR 병합·배포(정지 → bootJar → 기동) → 무료 조회로 서버 프로세스의 Gemini·fal·청구 조회 인증 확인 → 사용자가 기동 확인 후 제작 시작. 비용 상한·프롬프트 v5·일일 한도 1 불변. 환율 만료 12-10 14:26 KST.
+
 ## 2026-12-10 새벽 · Nano Banana 2 Text-to-Image 청구 검증 (집 PC)
 
 - 사용자 승인: 실제 유료 검증 호출 1건(1K·1장·$0.08), 청구 대조 성공 시 `billing-reconciled=true`. 추가 호출·자동 재시도·코드 수정·신규 요청 금지. 1차 승인 호출은 기존 fal 키가 모델 권한 없음(HTTP 403 `resource_restricted`, 청구 0건 확인)으로 거부 → 사용자가 새 fal 미디어 키 발급·교체(`fal.key`, 청구 조회 키 유지) 후 1건 재승인.

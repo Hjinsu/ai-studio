@@ -275,6 +275,20 @@ class SupplierContractTest {
     }
 
     @Test
+    void ttsAcceptsADottedGoogleKeyAndStillRefusesMalformedKeys() {
+        var http = new ScriptedHttp();
+        String dotted = "AQ." + "Ab8RN6" + "x".repeat(44);
+        assertThat(gemini(tts(true, true), http, dotted).credential()).isEqualTo(dotted);
+        for (String bad : new String[] {"AQ.short", "AQ." + "x".repeat(20) + " y", "AQ." + "x".repeat(20) + "\n",
+                "AQ:" + "x".repeat(30), "AQ." + "x".repeat(20) + "/", "x".repeat(129), ""}) {
+            assertThatThrownBy(() -> gemini(tts(true, true), http, bad).credential()).as(bad)
+                    .isInstanceOfSatisfying(ProviderBlocked.class,
+                            e -> assertThat(e.code()).isEqualTo("PROVIDER_CREDENTIAL_UNAVAILABLE"));
+        }
+        assertThat(http.calls).isEmpty();
+    }
+
+    @Test
     void narrationInputBoundsRejectAnUnderstatedInputTokenCap() {
         var parts = List.of(new ProviderInputs.Part("seg-1", "가".repeat(100), "deadpan"));
         assertThatThrownBy(() -> new ProviderInputs.Narration(1, "gemini", "gemini-3.8-flash-tts", "v", "Puck", "ko-KR",
