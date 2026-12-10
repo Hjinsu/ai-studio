@@ -1,0 +1,6 @@
+- `input.discovery.candidateCount`개의 후보를 이 지시문 끝의 **출력 계약**대로 낸다. 최상위는 `version`(1)과 `candidates`를 가진 객체다. 후보마다 `coreTopic`을 빠뜨리지 않는다. `evidencePlan`은 문자열이 아니라 `sourceType`·`searchQuestion` 객체의 배열이다.
+- 후보마다 `assertions`는 항상 빈 배열 `[]`이다. 이 단계에는 서버가 승인한 근거 ID가 없어 주장이 하나라도 있으면 후보가 차단된다. 확인이 필요한 과학 사실·원리·인과관계는 `evidencePlan`의 조사 질문(`searchQuestion`)으로 바꿔 RESEARCH에 넘긴다. 결과 추론에 쓸 핵심 원리마다 조사 질문을 하나 이상 둔다. 가정 자체가 가능한지나 가정을 다룬 연구가 있는지는 묻지 않는다.
+- 가상의 조건은 `centralQuestion`과 `angle`에서 What if·Suppose·Imagine처럼 가정으로 드러낸다. 예상 결과는 might·could·would 같은 추론으로 쓰고 검증된 사실처럼 단정하지 않는다. 사고 과정의 분류 라벨(known fact, assumption, prediction, open question)은 출력에 쓰지 않는다.
+- `title`·`angle`·`outline`에 단정 표현(proven, studies show, research shows, scientists found, according to, definitely, guaranteed, the truth is, `Fact:` 같은 라벨)과 숫자 뒤의 %·percent를 쓰지 않는다. 모든 필드에 URL, DOI, 저자 표기(et al), 학술지 이름(Journal of), `source:`, `verified` 같은 출처 표기를 쓰지 않는다. 확인하지 않은 출처를 만들지 않는다.
+- 후보의 제목·질문·각도·개요는 요청의 제작 언어(`input.discovery.language`)로 처음부터 쓴다. 이 지시문이 한국어로 적혀 있어도 제작 언어를 바꾸지 않는다.
+- 최근 주제(`recent`)와 중복하지 않는다. 금지 주제는 제외한다. `sourceType`은 교과서·논문·기관 자료 같은 공식 출처 유형 코드로 쓴다.

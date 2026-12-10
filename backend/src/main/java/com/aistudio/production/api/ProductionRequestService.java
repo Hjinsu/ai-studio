@@ -359,7 +359,7 @@ class ProductionRequestService {
         return new ProductionRequestController.Hold(hold.stage(), hold.code(), hold.subject(), hold.subjectSha256(),
                 hold.approvable(), script == null ? null : json.readTree(script.scriptJson()),
                 script == null || script.verdictJson() == null ? null : json.readTree(script.verdictJson()),
-                hold.assetIds().stream().map(String::valueOf).toList());
+                hold.assetIds().stream().map(String::valueOf).toList(), hold.requiredChecks());
     }
 
     ProductionRequestController.Detail decideHold(long actorId, long id, String code, String subjectSha256,

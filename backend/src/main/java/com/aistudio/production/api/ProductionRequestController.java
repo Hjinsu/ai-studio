@@ -117,8 +117,9 @@ class ProductionRequestController {
                 body.sceneId(), body.reason().strip());
     }
 
+    /** @param requiredChecks required server checks the held script fails; while any is listed it cannot be approved */
     record Hold(ProductionStage stage, String code, String subject, String subjectSha256, boolean approvable,
-            Object script, Object verdict, List<String> assetIds) {}
+            Object script, Object verdict, List<String> assetIds, List<String> requiredChecks) {}
 
     record HoldDecision(@NotNull @Pattern(regexp = "[A-Z_]{1,64}") String code,
             @NotNull @Pattern(regexp = "[0-9a-f]{64}") String subjectSha256, @NotNull Boolean approve,

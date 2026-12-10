@@ -32,10 +32,16 @@ public class ScriptApprovalService {
     public record Latest(int revisionNo, String state, String scriptHash, String scriptJson, String verdictJson,
             String exchange) {}
 
+    private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
+
     private final ScriptApprovalMapper mapper;
     private final BudgetControlLock control;
     private final LockRetryingTransactions transactions;
     private final int maxRevisions;
+    /**
+     * {@code script-verdict-2}: at most one automatic revision, including for a failed server check.
+     */
+    static final int MAX_REVISIONS_2 = 1;
 
     ScriptApprovalService(ScriptApprovalMapper mapper, BudgetControlLock control, LockRetryingTransactions transactions,
             @Value("${ai-studio.production.script.max-revisions:2}") int maxRevisions) {
@@ -123,6 +129,9 @@ public class ScriptApprovalService {
         if (held == null || !"HOLD_HUMAN".equals(held.state()) || !held.bodySha256().equals(scriptHash)) {
             throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The script is not waiting for a person.");
         }
+        if (approve && !heldReviewFailures(held).isEmpty()) {
+            throw new ApiException(ErrorCode.POLICY_VIOLATION, "The script has unresolved required review findings.");
+        }
         Decision decision = approve ? Decision.APPROVED : Decision.BLOCKED;
         var payload = PlanningJson.encode(java.util.Map.of("decision", decision.name(), "scriptHash", scriptHash));
         String reviewer = "human:" + actorId;
@@ -133,6 +142,26 @@ public class ScriptApprovalService {
         if (approve) {
             mapper.approve(requestId, held.id(), mapper.verdict(held.id(), "human-review-1", reviewer).id(), scriptHash);
         }
+    }
+
+    public List<String> heldReviewFailures(long requestId) {
+        Revision held = mapper.latest(requestId);
+        return held == null ? List.of() : heldReviewFailures(held);
+    }
+
+    private List<String> heldReviewFailures(Revision held) {
+        if (!ScriptVerdict.POLICY_2.equals(held.policyVersion())) {
+            return List.of();
+        }
+        String body = mapper.decidingVerdict(held.id());
+        if (body == null) {
+            return List.of("The script has no completed review.");
+        }
+        var verdict = JSON.readValue(body, ScriptVerdict.class);
+        if (!verdict.wellFormed() || verdict.verdict() == ScriptVerdict.Word.UNCERTAIN) {
+            return List.of("The review did not establish that the required checks passed.");
+        }
+        return verdict.revisionRequests();
     }
 
     /** Gate of SCENES, TTS and every paid stage: the exact approved script, or nothing is started. */
@@ -208,8 +237,9 @@ public class ScriptApprovalService {
                     payload.json(), payload.hash());
             return Decision.NOT_APPLIED;
         }
-        Decision decision = verdict.decide(serverPassed,
-                attemptsLeft && mapper.revisions(requestId) < maxRevisions);
+        Decision decision = ScriptVerdict.POLICY_2.equals(policy)
+                ? verdict.decideSecond(serverPassed, attemptsLeft && mapper.revisions(requestId) < MAX_REVISIONS_2)
+                : verdict.decide(serverPassed, attemptsLeft && mapper.revisions(requestId) < maxRevisions);
         mapper.insertVerdict(current.id(), policy, reviewer, decision.name(), verdict.boundedScore(), payload.json(),
                 payload.hash());
         if (mapper.move(current.id(), "CANDIDATE", decision.name()) != 1) {

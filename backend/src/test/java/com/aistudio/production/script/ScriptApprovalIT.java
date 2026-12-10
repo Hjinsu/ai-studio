@@ -131,6 +131,73 @@ class ScriptApprovalIT {
         assertThat(count("production_script_approval", last)).isZero();
     }
 
+    /**
+     * 2026-12-10 (V6, script-verdict-2): 80 points without a required fix pass on their own; one creative revision,
+     * then a person decides, and a person may approve a low creative score; a failed server check is never approved.
+     */
+    @Test
+    void theSecondPolicyPassesEightyNineAllowsOneRevisionAndLetsAPersonDecideTheRest() throws Exception {
+        StepOwner owner = owner();
+        var one = scripts.submit(owner, script("one"), EVIDENCE, issued2("v2a"));
+        assertThat(scripts.review(owner, issued2("v2a"), verdict2(Word.PASS, 89, List.of(), one.scriptHash()), true))
+                .isEqualTo(Decision.APPROVED);
+        scripts.requireApproved(owner.requestId(), one.scriptHash());
+
+        StepOwner second = owner();
+        var first = scripts.submit(second, script("one"), EVIDENCE, issued2("v2b"));
+        assertThat(scripts.review(second, issued2("v2b"),
+                verdict2(Word.REVISE, 70, List.of("Tighten the opening"), first.scriptHash()), true))
+                .isEqualTo(Decision.REVISION_REQUIRED);
+        var rewritten = scripts.submit(second, script("two"), EVIDENCE, issued2("v2c"));
+        assertThat(scripts.review(second, issued2("v2c"),
+                verdict2(Word.REVISE, 60, List.of(), rewritten.scriptHash()), true))
+                .isEqualTo(Decision.HOLD_HUMAN); // the one creative revision is used
+        transactions.execute(() -> {
+            scripts.decideHeld(second.requestId(), 1, rewritten.scriptHash(), true);
+            return null;
+        });
+        scripts.requireApproved(second.requestId(), rewritten.scriptHash()); // a person approved a low score
+
+        StepOwner required = owner();
+        var pending = scripts.submit(required, script("one"), EVIDENCE, issued2("v2-required"));
+        var mandatoryFixes = List.of("s1: unsupported causal claim");
+        assertThat(scripts.review(required, issued2("v2-required"),
+                verdict2(Word.REVISE, 60, mandatoryFixes, pending.scriptHash()), true))
+                .isEqualTo(Decision.REVISION_REQUIRED);
+        var unresolved = scripts.submit(required, script("two"), EVIDENCE, issued2("v2-unresolved"));
+        assertThat(scripts.review(required, issued2("v2-unresolved"),
+                verdict2(Word.REVISE, 60, mandatoryFixes, unresolved.scriptHash()), true))
+                .isEqualTo(Decision.HOLD_HUMAN);
+        assertThat(scripts.heldReviewFailures(required.requestId())).containsExactlyElementsOf(mandatoryFixes);
+        assertThatThrownBy(() -> transactions.execute(() -> {
+            scripts.decideHeld(required.requestId(), 1, unresolved.scriptHash(), true);
+            return null;
+        })).isInstanceOf(ApiException.class);
+        assertThat(count("production_script_approval", required)).isZero();
+
+        StepOwner failed = owner();
+        var bad = scripts.submit(failed, script("one"), EVIDENCE, issued2("v2d"));
+        assertThat(scripts.review(failed, issued2("v2d"), verdict2(Word.PASS, 95, List.of(), bad.scriptHash()), false))
+                .isEqualTo(Decision.REVISION_REQUIRED); // the server check fails: rewrite, not approve
+        var stillInvalid = scripts.submit(failed, script("two"), EVIDENCE, issued2("v2e"));
+        assertThat(scripts.review(failed, issued2("v2e"),
+                verdict2(Word.PASS, 95, List.of(), stillInvalid.scriptHash()), false))
+                .isEqualTo(Decision.BLOCKED);
+        assertThat(count("production_script_approval", failed)).isZero();
+        var policy = jdbc.queryForObject("SELECT policy_version FROM production_script_revision "
+                + "WHERE production_request_id = ? AND revision_no = 2", String.class, failed.requestId());
+        assertThat(policy).isEqualTo(ScriptVerdict.POLICY_2);
+    }
+
+    private static ScriptVerdict.Issued issued2(String exchange) {
+        return new ScriptVerdict.Issued(exchange, "reviewer", ScriptVerdict.POLICY_2);
+    }
+
+    private static ScriptVerdict verdict2(Word word, int score, List<String> required, String hash) {
+        return new ScriptVerdict(word, score, scores(score), List.of(), required, List.of("Optional polish"),
+                "reviewer", ScriptVerdict.POLICY_2, hash, EVIDENCE);
+    }
+
     /** I-RV-03: A, then B, then A again. What was issued for an earlier A says nothing about the new A. */
     @Test
     void aVerdictOfAnEarlierRevisionNeverCountsForALaterOneWithTheSameText() throws Exception {

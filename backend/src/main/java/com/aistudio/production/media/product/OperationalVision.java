@@ -60,8 +60,7 @@ final class OperationalVision {
             tools.write("vision.mp4", candidate);
             images.addAll(frames(tools, "vision.mp4", media.frames(context, result)));
         }
-        var checks = image ? List.of("CHARACTER_IDENTITY", "SCENE_MATCH", "DEFORMATION", "TEXT_OR_LOGOS", "COMPOSITION")
-                : List.of("START_IMAGE_MATCH", "CHARACTER_CONSISTENCY", "SAMPLED_ACTION", "SAMPLED_ARTIFACTS");
+        var checks = checks(image, !shot.characters().isEmpty());
         var pending = image ? List.<String>of() : List.of("CONTINUOUS_MOTION", "AUDIO", "UNSAMPLED_FRAMES");
         String originalSha = media.stored(context, ProductionStage.IMAGE, result.target(),
                 image ? Role.SOURCE_IMAGE : Role.SOURCE_VIDEO).identity().sha256();
@@ -71,6 +70,19 @@ final class OperationalVision {
                         "generationPrompt", image ? NanoBananaSceneImages.prompt(shot) : shot.videoPrompt(),
                         "mediaOperationId", result.operationId(), "referenceAttachmentCount", input.references().size()),
                 images);
+    }
+
+    /**
+     * The named checks of a shot. A shot without a character has no reference to compare against, so it is judged on
+     * the scene, objects, composition and generation quality only (2026-12-10); a character shot keeps every check.
+     */
+    static List<String> checks(boolean image, boolean character) {
+        if (image) {
+            return character ? List.of("CHARACTER_IDENTITY", "SCENE_MATCH", "DEFORMATION", "TEXT_OR_LOGOS", "COMPOSITION")
+                    : List.of("SCENE_MATCH", "DEFORMATION", "TEXT_OR_LOGOS", "COMPOSITION");
+        }
+        return character ? List.of("START_IMAGE_MATCH", "CHARACTER_CONSISTENCY", "SAMPLED_ACTION", "SAMPLED_ARTIFACTS")
+                : List.of("START_IMAGE_MATCH", "SAMPLED_ACTION", "SAMPLED_ARTIFACTS");
     }
 
     VisionTasks.Review finalVideo(Context context, MediaTools tools, String mediaSha256, int frameCount,

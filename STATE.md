@@ -1,5 +1,24 @@
 # 작업 상태
 
+## 2026-12-10 · V2-05C V6 Codex 인수인계 및 독립 리뷰
+
+- 상태 **IMPLEMENTED**. 작업 브랜치 `feat/v2-05c-expert-prompts-6`, Claude 기준 `5271d82`, PR 대상 `feat/v2-05c-local-worker`(`55b5506`). 아래 Claude 기록의 테스트는 당시 결과다.
+- 대본 승인: `ScriptApprovalService`와 `ScriptVerdict`에서 V6 자동 수정 횟수를 필수 검사 실패에도 1회로 제한했다. 낮은 창작 점수는 직접 승인할 수 있다. 필수 수정이 남거나 검수 결과가 근거 부족을 알리면 승인 API가 거절하며, `WorkerStageAdoption`과 `ProductionHoldReview.tsx`에서 사유를 표시한다. 기존의 해시 대조, 서버 재검증 및 유료 단계의 승인·권리·가격·한도 검사를 확인했다.
+- 영상 길이: `WorkerStageAdoption`의 V6 서버 추정치 상한 작업을 마무리하고 `WorkerOutputContract`에 제출값과 추정값의 상한을 명시했다. `ShotTimeline`, `AttemptRender`, `RealQc`에서 짧은 영상의 길이 하한을 제거하고, 180초 상한은 실제 낭독 샘플과 렌더 결과에서 확인한다. 40~60초 검사는 이전 제작 파이프라인에 남아 있다. V5 이하 동결 프롬프트 및 대본 판정 버전은 유지했다.
+- 로컬 Worker: `FakeCli`와 `FakeWorkerAuthor`가 V6 동결 요청의 `script-verdict-2`를 생성한다. 변경 작업은 추적 파일만 포함한다. 기존 미추적 작업은 보존했다.
+- 로컬 검증: Java 21 `:backend:test` 대상 단위 56건, 임시 MariaDB `:backend:integrationTest --tests '*ScriptApprovalIT'` 8건, `:backend:bootJar` 통과. 프런트 `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd test -- src/pages/ProductionRequest.test.tsx` 23건, `npm.cmd run build` 통과. gitleaks 검사 통과.
+- 코드 커밋 `4c0be3b`를 푸시했다. [PR #35](https://github.com/Hjinsu/ai-studio/pull/35)의 [코드 변경 CI](https://github.com/Hjinsu/ai-studio/actions/runs/48470040025) 7/7 통과. 상태 기록 커밋을 포함한 최신 검사는 [PR Checks](https://github.com/Hjinsu/ai-studio/pull/35/checks)에서 확인한다.
+- 이 작업의 신규 Flyway migration 및 운영 DB 적용 없음. 다음 단계는 별도 세션의 Codex 수정분 리뷰, ChatGPT 최종 검토 및 사용자 병합 승인이다.
+
+## 2026-12-10 오후 · V6 전문가 프롬프트·프로그램 정합성 (브랜치 `feat/v2-05c-expert-prompts-6`)
+
+- 범위(사용자 지시): 13개 역할·Skill 9종·공통/계약·Vision·편집 프롬프트를 서버 검사·렌더러·채택 경로와 맞춘 `ifnova-expert-prompts-6`, Skill 팩 `ifnova-expert-skills-4`. 신규 요청만 v6을 고정하고, 기존 요청(v5 이하)은 고정된 프롬프트·해시·검수 정책(script-verdict-1)을 그대로 쓴다.
+- 프롬프트: 대본 작성자에게 서버 필수 검사(가정 표현 목록 = `Statements.HEDGE`, couldn't 불인정)와 100점 기준표 제공, 최소 길이 제거·180초 최대. 검수자는 필수 수정(`revisionRequests`)과 선택 권고(`suggestions`)를 구분하고 장면·카메라·사운드 문제는 대본 사유에서 제외. YouTube Agent 지침 대신 IFNOVA용 `script-opening`(출처 표기). DISCOVER·RESEARCH·SCENES 검수자는 채택되는 최종본을 쓰는 역할로 수정(기존 문구는 의견 보고). SCENES: NOVA 없는 샷 허용(characters 빈 배열 → 기존 text-to-image), imagePrompt=시작 상태·구도, videoPrompt=행동·카메라·종료 상태. Vision: 심각한 결함만 REJECT(`vision-contract`). 편집: 렌더러 지원 값 목록, 다듬기 수준은 실패 아님. TTS 낭독 스타일은 ifnova 전략 팩 해시에 묶여 있어 불변.
+- 프로그램: `ScriptVerdict` script-verdict-2(`suggestions`, 80점·필수 수정 없음 → 자동 승인, 창작 자동 수정 1회 후 사람 검토, 서버 검사 실패는 승인 불가). 정책은 요청 프로필의 고정 프롬프트 버전으로 결정(`WorkerStageAdoption.verdictPolicy`). v6 출력 계약은 최소 길이 문구 없음. 대본 보류 화면은 서버 필수 검사 실패를 `requiredChecks`로 보여주고 승인 불가(OpenAPI `ProductionHold.requiredChecks`, 생성 타입 갱신). Vision 캐릭터 검사는 캐릭터 샷만(`OperationalVision.checks`). DB migration 없음(`policy_version` VARCHAR, V30 전이 그대로). 숫자 규칙·HEDGE·비용 상한·공급자·렌더러 불변.
+- 테스트: 백엔드 단위 662(실패 0, 건너뜀 12). 신규 `ScriptVerdictPolicyTest`, `ProductionHoldsScriptTest`, `SubscriptionCliExpertSixTest`, `OperationalVisionChecksTest`, `ScriptContractHedgeAlignmentTest`, `WorkerOutputContractTest.theVariableLengthScriptContractDropsOnlyTheMinimum`, `ExpertPromptsTest` v6 2건, `ScriptApprovalIT` v2 흐름 1건. 통합 테스트(임시 MariaDB 3307, 작업 DB 미사용): 410건 중 실패 1(신규 v2 IT의 입력이 REVISE였음 — v2 규칙은 PASS·80점 이상·필수 수정 없음일 때 자동 승인이므로 입력을 PASS로 정정) → `ScriptApprovalIT` 8/8 재실행 통과, 나머지 409 통과·건너뜀 7. 프런트 lint·typecheck·vitest 129/129·build 통과.
+- 기존 요청 영향: #10(v5)은 script-verdict-1 유지. 보류 화면이 서버 필수 검사 실패 사유를 보여주고 승인 버튼이 없어진다(이전에도 승인 시 같은 검사로 거부됨).
+- 미결: Codex 독립 리뷰 미실시(연기). PR 병합·배포 미승인. Fake 작성자는 v2 판정을 만들지 않는다(FAKE 경로는 v1 정책 문구 기준). 서버 검사 실패로 시도가 소진된 v2 대본은 보류되지만 승인 불가로 표시된다(종료만 가능). 첫 영상 후 일일 한도 1 복구.
+
 ## 2026-12-10 오전 · 대본 시도 소진 시 사람 검토(V30) (브랜치 `fix/script-hold-after-attempts`)
 
 - 회사 PC 요청 #9(L2, 비용 0): SCRIPT 1차 교환이 `Worker payload must match its canonical stage schema`로 거부(시도 1 소모, 원인 상세 미조사) → 2·3차가 수정본 1·2(REVISE 75·86, 차단 사유 없음). 수정본 2가 `REVISION_REQUIRED`인데 단계 시도 3/3 소진 → 재작성도 사람 검토도 불가(#7과 같은 빈틈).

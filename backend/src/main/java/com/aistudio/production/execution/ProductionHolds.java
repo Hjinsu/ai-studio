@@ -35,9 +35,10 @@ public class ProductionHolds implements AttemptApprovals {
      * @param approvable a person may continue; otherwise the only decision is to end the request
      * @param script the held script and the verdict that held it, or null
      * @param assetIds stored files of the held operation
+     * @param requiredChecks required server checks the held script fails; a person cannot approve past them
      */
     public record View(ProductionStage stage, String code, String subject, String subjectSha256, boolean approvable,
-            ScriptApprovalService.Latest script, List<Long> assetIds) {}
+            ScriptApprovalService.Latest script, List<Long> assetIds, List<String> requiredChecks) {}
 
     private final ProductionHoldMapper mapper;
     private final ScriptApprovalService scripts;
@@ -83,9 +84,12 @@ public class ProductionHolds implements AttemptApprovals {
             return null;
         }
         boolean script = SCRIPT.equals(hold.code());
+        // a person decides creative quality; a failed required server check stays a block for every approval
+        List<String> failures = script ? adoption.heldScriptFailures(requestId, hold.stepId(),
+                hold.subjectRef().substring("script:".length())) : List.of();
         return new View(hold.stage(), hold.code(), hold.subjectRef(), hold.subjectSha256(),
-                script || SUBJECT.contains(hold.code()) || RETRY.contains(hold.code()),
-                script ? scripts.latest(requestId) : null, assets(requestId, hold.subjectRef()));
+                script ? failures.isEmpty() : SUBJECT.contains(hold.code()) || RETRY.contains(hold.code()),
+                script ? scripts.latest(requestId) : null, assets(requestId, hold.subjectRef()), failures);
     }
 
     private List<Long> assets(long requestId, String subject) {

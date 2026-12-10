@@ -70,22 +70,28 @@ public final class FakeWorkerAuthor {
      */
     public String review(ProductionStage stage, String input, String instructions, String draft,
             ScriptVerdict.Word word) {
-        if (stage == ProductionStage.SCRIPT && instructions.contains(ScriptVerdict.POLICY)) {
-            return PlanningJson.encode(verdict(json.readValue(input, ProductionPlanning.ScriptInput.class),
-                    CanonicalJson.sha256Hex(draft), word)).json();
+        if (stage != ProductionStage.SCRIPT) {
+            return draft;
         }
-        return draft;
+        boolean second = instructions.contains(ScriptVerdict.POLICY_2);
+        if (!second && !instructions.contains(ScriptVerdict.POLICY)) {
+            return draft;
+        }
+        return PlanningJson.encode(verdict(json.readValue(input, ProductionPlanning.ScriptInput.class),
+                CanonicalJson.sha256Hex(draft), word, second)).json();
     }
 
-    static ScriptVerdict verdict(ProductionPlanning.ScriptInput input, String scriptHash, ScriptVerdict.Word word) {
+    private static ScriptVerdict verdict(ProductionPlanning.ScriptInput input, String scriptHash,
+            ScriptVerdict.Word word, boolean second) {
         boolean pass = word == ScriptVerdict.Word.PASS;
         var scores = new java.util.HashMap<>(ScriptVerdict.MAXIMUM);
         if (!pass) {
             scores.put("facts", 5);
         }
         return new ScriptVerdict(word, scores.values().stream().mapToInt(i -> i).sum(), scores, List.of(),
-                pass ? List.of() : List.of("A person should read the ending."), ScriptVerdict.REVIEWER,
-                ScriptVerdict.POLICY, scriptHash, input.researchRef().bodyHash());
+                pass || second ? List.of() : List.of("A person should read the ending."),
+                second ? List.of() : null, ScriptVerdict.REVIEWER,
+                second ? ScriptVerdict.POLICY_2 : ScriptVerdict.POLICY, scriptHash, input.researchRef().bodyHash());
     }
 
     /** v2-media-3: one or two shots per segment; every shot shows the first listed character, its view by composition. */

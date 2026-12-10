@@ -262,7 +262,7 @@ public class AttemptRender {
             return blocked("MEDIA_RENDER_INPUT_CHANGED");
         }
         tools.copy(RealComposer.OUTPUT, support.open(context, video));
-        var qc = RealQc.check(tools, composer, RealComposer.OUTPUT, ms(plan.frames()), 1_000,
+        var qc = RealQc.check(tools, composer, RealComposer.OUTPUT, ms(plan.frames()), ms(1),
                 ms(ShotTimeline.MAX_FRAMES), evidence, cues, approvals);
         if (!qc.pass()) {
             return blocked("MEDIA_QC_FAILED");
@@ -408,7 +408,7 @@ public class AttemptRender {
         }
         tools.copy(RealComposer.OUTPUT, support.open(context, video));
         var none = CueSheet.resolve(List.of(), Map.of(), null, Set.of());
-        var qc = RealQc.check(tools, composer, RealComposer.OUTPUT, ms(plan.frames()), 1_000,
+        var qc = RealQc.check(tools, composer, RealComposer.OUTPUT, ms(plan.frames()), ms(1),
                 ms(ShotTimeline.MAX_FRAMES), evidence, none, motion.approvals());
         if (!qc.pass()) {
             return blocked("MEDIA_QC_FAILED");

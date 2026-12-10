@@ -227,6 +227,18 @@ public final class WorkerOutputContract {
         return describe(stage(stage));
     }
 
+    /** SCRIPT of v2-media-3 with the length rule it is reviewed under (no minimum, 180 s maximum). */
+    private static final Stage VARIABLE_SCRIPT = new Stage(ProductionPlanning.Script.class,
+            ProductionPlanning.MAX_BODY_BYTES, STAGES.get(ProductionStage.SCRIPT).nullable(), scriptNotes(true));
+
+    /**
+     * @param variableLength the request is reviewed under the v2-media-3 length rule; requests frozen before
+     *        {@code ifnova-expert-prompts-6} keep the text they received
+     */
+    public static String describe(ProductionStage stage, boolean variableLength) {
+        return variableLength && stage == ProductionStage.SCRIPT ? describe(VARIABLE_SCRIPT) : describe(stage);
+    }
+
     private static String describe(Stage contract) {
         StringBuilder text = new StringBuilder();
         text.append("## 출력 계약 (").append(VERSION).append(", 서버 결과 스키마에서 생성)\n\n")
@@ -408,6 +420,11 @@ public final class WorkerOutputContract {
     }
 
     private static Map<String, String> scriptNotes() {
+        return scriptNotes(false);
+    }
+
+    /** @param variableLength the v2-media-3 rule: no minimum length, blocked above 180 seconds */
+    private static Map<String, String> scriptNotes(boolean variableLength) {
         Map<String, String> n = new LinkedHashMap<>();
         n.put("language", "`input.snapshot.language`와 정확히 같은 값");
         n.put("segments", "1~" + ScriptReview.MAX_SEGMENTS + "개");
@@ -417,7 +434,8 @@ public final class WorkerOutputContract {
         n.put("hookSegmentIds", "맨 앞 segment ID부터 순서대로(전체 segment 수보다 적게)");
         n.put("estimatedDurationMs", "서버 추정(" + SpeechTiming.RULE_VERSION + ")과 "
                 + Math.round(ScriptReview.ESTIMATE_TOLERANCE * 100) + "% 이내의 제출값. "
-                + "35000~65000ms 제한과 40000~60000ms 목표는 서버가 낭독을 바탕으로 계산한 추정값에 적용한다");
+                + (variableLength ? "최소 길이는 없고, 제출값 또는 서버의 낭독 추정값이 180000ms를 넘으면 차단된다"
+                        : "35000~65000ms 제한과 40000~60000ms 목표는 서버가 낭독을 바탕으로 계산한 추정값에 적용한다"));
         n.put("timingRuleVersion", "반드시 \"" + SpeechTiming.RULE_VERSION + "\"");
         n.put("editorialIntent", "이 설명의 차별점과 결말 의도(비우지 않기를 권장)");
         return n;

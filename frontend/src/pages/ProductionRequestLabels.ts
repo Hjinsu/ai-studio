@@ -79,7 +79,7 @@ export const HOLD_CODES: ReadonlySet<string> = new Set(['SCRIPT_HUMAN_REVIEW_REQ
 
 /** 단계 마지막 오류 코드(`lastErrorCode`). 모르는 코드는 원문을 보여준다. */
 export const STEP_ERROR: Record<string, string> = {
-  SCRIPT_HUMAN_REVIEW_REQUIRED: '대본 검수 판정이 확실하지 않습니다. 대본을 읽고 결정해 주세요.',
+  SCRIPT_HUMAN_REVIEW_REQUIRED: '자동 검수가 대본을 통과시키지 않았습니다. 대본과 판정을 읽고 승인하거나 종료해 주세요.',
   SCRIPT_REJECTED: '사용자가 대본을 승인하지 않아 종료했습니다.',
   MEDIA_SPEC_REVIEW_REQUIRED: '제작 명세에 사람의 확인이 필요한 항목이 있습니다.',
   MEDIA_SPEC_BLOCKED: '제작 명세가 검사를 통과하지 못했습니다.',
