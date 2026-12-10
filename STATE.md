@@ -6,8 +6,9 @@
 - 대본 승인: `ScriptApprovalService`와 `ScriptVerdict`에서 V6 자동 수정 횟수를 필수 검사 실패에도 1회로 제한했다. 낮은 창작 점수는 직접 승인할 수 있다. 필수 수정이 남거나 검수 결과가 근거 부족을 알리면 승인 API가 거절하며, `WorkerStageAdoption`과 `ProductionHoldReview.tsx`에서 사유를 표시한다. 기존의 해시 대조, 서버 재검증 및 유료 단계의 승인·권리·가격·한도 검사를 확인했다.
 - 영상 길이: `WorkerStageAdoption`의 V6 서버 추정치 상한 작업을 마무리하고 `WorkerOutputContract`에 제출값과 추정값의 상한을 명시했다. `ShotTimeline`, `AttemptRender`, `RealQc`에서 짧은 영상의 길이 하한을 제거하고, 180초 상한은 실제 낭독 샘플과 렌더 결과에서 확인한다. 40~60초 검사는 이전 제작 파이프라인에 남아 있다. V5 이하 동결 프롬프트 및 대본 판정 버전은 유지했다.
 - 로컬 Worker: `FakeCli`와 `FakeWorkerAuthor`가 V6 동결 요청의 `script-verdict-2`를 생성한다. 변경 작업은 추적 파일만 포함한다. 기존 미추적 작업은 보존했다.
-- 검증: Java 21 `:backend:test` 대상 단위 56건, 임시 MariaDB `:backend:integrationTest --tests '*ScriptApprovalIT'` 8건 통과. 프런트 `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd test -- src/pages/ProductionRequest.test.tsx` 23건, `npm.cmd run build` 통과. 백엔드 빌드는 `:backend:bootJar`로 검증한다. PR의 최종 HEAD CI는 GitHub Checks에서 확인한다.
-- 이 작업의 신규 Flyway migration 및 운영 DB 적용 없음. 다음 단계는 PR CI, 별도 세션의 Codex 수정분 리뷰, ChatGPT 최종 검토 및 사용자 병합 승인이다.
+- 로컬 검증: Java 21 `:backend:test` 대상 단위 56건, 임시 MariaDB `:backend:integrationTest --tests '*ScriptApprovalIT'` 8건, `:backend:bootJar` 통과. 프런트 `npm.cmd run lint`, `npm.cmd run typecheck`, `npm.cmd test -- src/pages/ProductionRequest.test.tsx` 23건, `npm.cmd run build` 통과. gitleaks 검사 통과.
+- 코드 커밋 `4c0be3b`를 푸시했다. [PR #35](https://github.com/Hjinsu/ai-studio/pull/35)의 [코드 변경 CI](https://github.com/Hjinsu/ai-studio/actions/runs/48470040025) 7/7 통과. 상태 기록 커밋을 포함한 최신 검사는 [PR Checks](https://github.com/Hjinsu/ai-studio/pull/35/checks)에서 확인한다.
+- 이 작업의 신규 Flyway migration 및 운영 DB 적용 없음. 다음 단계는 별도 세션의 Codex 수정분 리뷰, ChatGPT 최종 검토 및 사용자 병합 승인이다.
 
 ## 2026-12-10 오후 · V6 전문가 프롬프트·프로그램 정합성 (브랜치 `feat/v2-05c-expert-prompts-6`)
 
