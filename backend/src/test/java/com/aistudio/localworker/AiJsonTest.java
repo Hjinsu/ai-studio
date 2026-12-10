@@ -73,6 +73,19 @@ class AiJsonTest {
                 .isInstanceOf(AiJson.Unusable.class);
     }
 
+    /** Request #11 SCENES: a mismatched bracket inside the object; the refusal names the syntax error, not an array. */
+    @Test
+    void aSyntaxErrorInsideTheObjectIsReportedAsSuch() {
+        // as in the answer: the first scene list reads, a later bracket breaks the outer object
+        String broken = "{\"dynamicPlan\":[{\"id\":\"s1\"}],\"spec\":{\"scenes\":[{\"id\":\"s1\"}]]}";
+        assertThatThrownBy(() -> AiJson.object(broken)).isInstanceOf(AiJson.Unusable.class)
+                .hasMessageContaining("syntax error");
+        assertThatThrownBy(() -> AiJson.object("[{\"a\":1}]")).isInstanceOf(AiJson.Unusable.class)
+                .hasMessageContaining("JSON array");
+        assertThatThrownBy(() -> AiJson.object("Fields {see below}: [{\"a\":1}]")).isInstanceOf(AiJson.Unusable.class)
+                .hasMessageContaining("JSON array");
+    }
+
     @Test
     void nestedObjectsAreOneResult() {
         String nested = "{\"a\":{\"b\":{\"c\":[{\"d\":1}]}}}";
