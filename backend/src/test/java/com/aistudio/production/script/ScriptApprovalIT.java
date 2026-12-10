@@ -109,6 +109,28 @@ class ScriptApprovalIT {
         assertThat(count("production_script_approval", owner)).isZero();
     }
 
+    /** 2026-12-10 (V30): with no SCRIPT attempt left, a script that still needs a revision goes to a person. */
+    @Test
+    void aScriptThatCanNoLongerBeRewrittenGoesToAPerson() throws Exception {
+        StepOwner owner = owner();
+        var one = scripts.submit(owner, script("one"), EVIDENCE, E1);
+        assertThat(scripts.review(owner, E1, verdict(Word.REVISE, 80, one.scriptHash()), true))
+                .isEqualTo(Decision.REVISION_REQUIRED);
+        assertThat(transactions.execute(() -> scripts.holdUnrewritable(owner.requestId()))).isEqualTo(one.scriptHash());
+        assertThat(jdbc.queryForObject("SELECT state FROM production_script_revision WHERE production_request_id = ?",
+                String.class, owner.requestId())).isEqualTo("HOLD_HUMAN");
+        assertThat(transactions.execute(() -> scripts.holdUnrewritable(owner.requestId()))).isNull();
+        assertThatThrownBy(() -> scripts.submit(owner, script("two"), EVIDENCE, E2)).isInstanceOf(ApiException.class);
+        assertThat(count("production_script_approval", owner)).isZero();
+
+        StepOwner last = owner();
+        Script script = script("last");
+        String hash = com.aistudio.production.contract.PlanningJson.body(script).hash();
+        assertThat(transactions.execute(() -> scripts.decide(last, script, EVIDENCE, E1,
+                verdict(Word.REVISE, 86, hash), true, false))).isEqualTo(Decision.HOLD_HUMAN);
+        assertThat(count("production_script_approval", last)).isZero();
+    }
+
     /** I-RV-03: A, then B, then A again. What was issued for an earlier A says nothing about the new A. */
     @Test
     void aVerdictOfAnEarlierRevisionNeverCountsForALaterOneWithTheSameText() throws Exception {

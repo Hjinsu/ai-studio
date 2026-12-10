@@ -67,6 +67,11 @@ public class ProductionHolds implements AttemptApprovals {
         }
     }
 
+    /** See {@link WorkerStageAdoption#holdUnrewritableScript}; the request lock is held. */
+    boolean holdUnrewritableScript(long requestId, long stepId) {
+        return adoption.holdUnrewritableScript(requestId, stepId);
+    }
+
     @Override
     public Long approval(long requestId, String code, String subject) {
         return mapper.approval(requestId, code, CanonicalJson.sha256Hex(subject));

@@ -222,6 +222,11 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
             }
             StepRow step = mapper.steps(requestId).stream()
                     .filter(row -> row.status() != StepStatus.SUCCEEDED).findFirst().orElse(null);
+            if (step != null && step.stage() == ProductionStage.SCRIPT && step.status() == StepStatus.RUNNING
+                    && step.attempts() >= ExecutionProperties.MAX_ATTEMPTS && holds != null
+                    && holds.holdUnrewritableScript(requestId, step.id())) {
+                return Optional.empty(); // the script that still needs a rewrite now waits for a person (2026-12-10)
+            }
             if (step == null || !step.retryDue() || (request.attempts() && step.held()) || step.attempts() >= ExecutionProperties.MAX_ATTEMPTS
                     || (step.status() != StepStatus.PENDING && step.status() != StepStatus.RUNNING
                             && step.status() != StepStatus.RETRY_WAIT)) {

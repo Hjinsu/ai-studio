@@ -190,7 +190,7 @@ public class WorkerStageAdoption {
         }
         var validation = scriptValidation(input, script);
         var decision = scripts.decide(owner, script, input.researchRef().bodyHash(),
-                issued(identity), verdict, !validation.blocked());
+                issued(identity), verdict, !validation.blocked(), identity.attempt() < ExecutionProperties.MAX_ATTEMPTS);
         int changed = switch (decision) {
             case APPROVED -> {
                 planning.applyWorker(owner, identity.jobId(), ProductionStage.SCRIPT, fixedInput, draft, validation);
@@ -208,6 +208,23 @@ public class WorkerStageAdoption {
         if (changed != 1) {
             throw new IllegalStateException("Worker stage could not finish");
         }
+    }
+
+    /**
+     * A SCRIPT step with no attempt left whose latest revision still waits for a rewrite: the revision and the step are
+     * held for a person, as a review on the last attempt would have held them (2026-12-10). The request lock is held.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public boolean holdUnrewritableScript(long requestId, long stepId) {
+        String hash = scripts.holdUnrewritable(requestId);
+        if (hash == null) {
+            return false;
+        }
+        if (requests.holdMedia(requestId, stepId, ProductionHolds.SCRIPT) != 1) {
+            throw new IllegalStateException("Worker stage could not be held");
+        }
+        ProductionHolds.record(holds, requestId, stepId, ProductionHolds.SCRIPT, "script:" + hash);
+        return true;
     }
 
     /** U17: the new pipeline has no minimum length and stops at 180 seconds; every other script rule is unchanged. */

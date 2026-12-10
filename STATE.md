@@ -1,5 +1,12 @@
 # 작업 상태
 
+## 2026-12-10 오전 · 대본 시도 소진 시 사람 검토(V30) (브랜치 `fix/script-hold-after-attempts`)
+
+- 회사 PC 요청 #9(L2, 비용 0): SCRIPT 1차 교환이 `Worker payload must match its canonical stage schema`로 거부(시도 1 소모, 원인 상세 미조사) → 2·3차가 수정본 1·2(REVISE 75·86, 차단 사유 없음). 수정본 2가 `REVISION_REQUIRED`인데 단계 시도 3/3 소진 → 재작성도 사람 검토도 불가(#7과 같은 빈틈).
+- 사용자 승인(2번안): 시도 소진 후 REVISE는 사람 검토로. 변경: `ScriptApprovalService.decide`에 `attemptsLeft`(마지막 시도의 REVISE는 CANDIDATE→HOLD_HUMAN, 마이그레이션 불필요), `holdUnrewritable`(이미 REVISION_REQUIRED인 최신 수정본 → HOLD_HUMAN), `WorkerStageAdoption.holdUnrewritableScript`(단계 `RETRY_WAIT`·`SCRIPT_HUMAN_REVIEW_REQUIRED` 보류 기록, 기존 HOLD_HUMAN 처리와 동일), `ProductionExecutor.openWorker`에서 SCRIPT RUNNING·시도 소진 시 한 번 보류. V30: `trg_psv_update`에 REVISION_REQUIRED→HOLD_HUMAN만 추가. 자동 승인·검수 결과 변경 없음, 사람 승인 시 기존대로 서버 검사 재실행.
+- 테스트: `ScriptApprovalIT.aScriptThatCanNoLongerBeRewrittenGoesToAPerson`(신규, CI), `MigrationConventionTest`(V30 고정), `DatabaseBootstrapIT`·`DatabaseUpgradeIT` 버전 30. 로컬 `production.execution.*`·`production.script.*`·`MigrationConventionTest` 통과.
+- 배포: 진행 작업·예약 0 확인 → 백업 → 정지 → bootJar → Flyway V30 1회(마이그레이션 계정) → 기동. 기동 후 Worker가 #9을 열려 할 때 대본이 사람 검토로 바뀐다.
+
 ## 2026-12-10 오전 · 회사 PC 제작 준비: Gemini 키 형식·Nano Text SKU (브랜치 `fix/gemini-key-dot`)
 
 - 회사 PC에 PR #32(`c2af544`)까지 반영(신규 migration 없음, 진행 중 작업·예약 0, health UP·화면 200). 점검 중 차단 원인 2건 발견.
