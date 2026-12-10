@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 
+import com.aistudio.production.content.ExpertPrompts;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.script.ScriptVerdict;
 import com.aistudio.production.stage.fake.FakeWorkerAuthor;
@@ -55,6 +56,10 @@ public final class FakeCli {
         ProductionStage stage = ProductionStage.valueOf(request.path("identity").path("stage").asString());
         String input = request.path("input").asString();
         String instructions = request.path("instructions").asString();
+        var expert = ExpertPrompts.fromEnvelope(request);
+        if (stage == ProductionStage.SCRIPT && expert != null && ExpertPrompts.aligned(expert.version())) {
+            instructions += "\n" + ScriptVerdict.POLICY_2;
+        }
         var author = new FakeWorkerAuthor(json);
         String out = switch (job.path("role").asString()) {
             case "CLAUDE" -> author.draft(stage, input, instructions);

@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 
 import com.aistudio.audit.AuditService;
 import com.aistudio.content.command.CanonicalJson;
+import com.aistudio.production.contract.ProductionPlanning;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.script.ScriptApprovalService;
 import com.aistudio.shared.api.ApiException;
@@ -41,6 +42,15 @@ class ProductionHoldsScriptTest {
     private final WorkerStageAdoption adoption = mock(WorkerStageAdoption.class);
     private final LockRetryingTransactions transactions = mock(LockRetryingTransactions.class);
     private ProductionHolds holds;
+
+    @Test
+    void v6ChecksTheServerEstimateEvenWhenTheDeclaredLengthIsUnderTheCap() {
+        var segments = List.of(new ProductionPlanning.Segment("s1", "word ".repeat(480), List.of()));
+        var script = new ProductionPlanning.Script("en", segments, List.of("s1"), 179_000, "speech-estimate-1", "");
+        var validation = new ProductionPlanning.Validation(List.of());
+        assertThat(WorkerStageAdoption.variableLength(validation, script, true).blocked()).isTrue();
+        assertThat(WorkerStageAdoption.variableLength(validation, script, false).blocked()).isFalse();
+    }
 
     @BeforeEach
     void setUp() {

@@ -426,7 +426,7 @@ describe('Production hold', () => {
     mockApi(...base, on('GET', '/api/v1/production-requests/42/hold', 200,
       { ...held, approvable: false, requiredChecks: [check] }))
     renderApp('/production/42')
-    expect(await screen.findByText('필수 서버 검사를 통과하지 못해 승인할 수 없습니다.')).toBeInTheDocument()
+    expect(await screen.findByText('필수 검토 항목이 해결되지 않아 승인할 수 없습니다.')).toBeInTheDocument()
     expect(screen.getByText(check)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '확인하고 계속…' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '제작 종료…' })).toBeInTheDocument()

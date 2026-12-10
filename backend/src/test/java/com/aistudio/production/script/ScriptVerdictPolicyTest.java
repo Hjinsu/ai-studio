@@ -23,9 +23,9 @@ class ScriptVerdictPolicyTest {
 
     @Test
     void anEightyNinePointPassWithoutRequiredFixesIsApprovedUnderVersionTwoOnly() {
-        assertThat(second(Word.PASS, 89, List.of(), List.of("A sharper last line.")).decide(true, true, true))
+        assertThat(second(Word.PASS, 89, List.of(), List.of("A sharper last line.")).decideSecond(true, true))
                 .isEqualTo(Decision.APPROVED);
-        assertThat(second(Word.PASS, 80, List.of(), List.of()).decide(true, false, false)).isEqualTo(Decision.APPROVED);
+        assertThat(second(Word.PASS, 80, List.of(), List.of()).decideSecond(true, false)).isEqualTo(Decision.APPROVED);
         // version 1 keeps 90
         assertThat(first(Word.PASS, 89).decide(true, true)).isEqualTo(Decision.REVISION_REQUIRED);
         assertThat(first(Word.PASS, 90).decide(true, true)).isEqualTo(Decision.APPROVED);
@@ -34,23 +34,23 @@ class ScriptVerdictPolicyTest {
     @Test
     void creativeQualityGetsOneRevisionAndThenAPerson() {
         var low = second(Word.REVISE, 72, List.of("s2: the ending answers nothing."), List.of());
-        assertThat(low.decide(true, true, true)).isEqualTo(Decision.REVISION_REQUIRED);
-        assertThat(low.decide(true, false, true)).isEqualTo(Decision.HOLD_HUMAN);
-        assertThat(second(Word.PASS, 79, List.of(), List.of()).decide(true, false, true)).isEqualTo(Decision.HOLD_HUMAN);
+        assertThat(low.decideSecond(true, true)).isEqualTo(Decision.REVISION_REQUIRED);
+        assertThat(low.decideSecond(true, false)).isEqualTo(Decision.HOLD_HUMAN);
+        assertThat(second(Word.PASS, 79, List.of(), List.of()).decideSecond(true, false)).isEqualTo(Decision.HOLD_HUMAN);
         // a PASS that still names a required fix is not a pass
         assertThat(second(Word.PASS, 95, List.of("s3: a number without a claim."), List.of())
-                .decide(true, false, true)).isEqualTo(Decision.HOLD_HUMAN);
+                .decideSecond(true, false)).isEqualTo(Decision.HOLD_HUMAN);
         // suggestions never hold a script
-        assertThat(second(Word.PASS, 85, List.of(), List.of("Try a callback.", "Shorter hook.")).decide(true, false, true))
+        assertThat(second(Word.PASS, 85, List.of(), List.of("Try a callback.", "Shorter hook.")).decideSecond(true, false))
                 .isEqualTo(Decision.APPROVED);
     }
 
     @Test
-    void aFailedServerCheckIsRewrittenWhileAttemptsLastAndOtherwiseBlockedNeverHeld() {
+    void aFailedServerCheckIsRewrittenOnceAndThenBlocked() {
         var perfect = second(Word.PASS, 100, List.of(), List.of());
-        assertThat(perfect.decide(false, false, true)).isEqualTo(Decision.REVISION_REQUIRED);
-        assertThat(perfect.decide(false, false, false)).isEqualTo(Decision.BLOCKED);
-        assertThat(second(Word.UNCERTAIN, 60, List.of(), List.of()).decide(false, true, false))
+        assertThat(perfect.decideSecond(false, true)).isEqualTo(Decision.REVISION_REQUIRED);
+        assertThat(perfect.decideSecond(false, false)).isEqualTo(Decision.BLOCKED);
+        assertThat(second(Word.UNCERTAIN, 60, List.of(), List.of()).decideSecond(false, false))
                 .isEqualTo(Decision.BLOCKED);
         // version 1 still holds it for a person, whose approval the server check then refuses
         assertThat(first(Word.PASS, 100).decide(false, false)).isEqualTo(Decision.HOLD_HUMAN);
@@ -60,8 +60,8 @@ class ScriptVerdictPolicyTest {
     void blockingIssuesAndUncertainVerdictsKeepTheirMeaning() {
         var blocked = new ScriptVerdict(Word.REVISE, 90, scores(90), List.of("Names a real person falsely."), List.of(),
                 List.of(), "codex", ScriptVerdict.POLICY_2, HASH, HASH);
-        assertThat(blocked.decide(true, true, true)).isEqualTo(Decision.BLOCKED);
-        assertThat(second(Word.UNCERTAIN, 85, List.of(), List.of()).decide(true, true, true))
+        assertThat(blocked.decideSecond(true, true)).isEqualTo(Decision.BLOCKED);
+        assertThat(second(Word.UNCERTAIN, 85, List.of(), List.of()).decideSecond(true, true))
                 .isEqualTo(Decision.HOLD_HUMAN);
     }
 
@@ -70,14 +70,14 @@ class ScriptVerdictPolicyTest {
         // version 2 needs the suggestions list, version 1 must not carry it
         var missing = new ScriptVerdict(Word.PASS, 90, scores(90), List.of(), List.of(), null, "codex",
                 ScriptVerdict.POLICY_2, HASH, HASH);
-        assertThat(missing.decide(true, true, true)).isEqualTo(Decision.HOLD_HUMAN);
+        assertThat(missing.decideSecond(true, true)).isEqualTo(Decision.HOLD_HUMAN);
         var extra = new ScriptVerdict(Word.PASS, 95, scores(95), List.of(), List.of(), List.of(), "codex",
                 ScriptVerdict.POLICY, HASH, HASH);
         assertThat(extra.decide(true, true)).isEqualTo(Decision.HOLD_HUMAN);
         // a score that is not the sum of its criteria is not a review
         var arithmetic = new ScriptVerdict(Word.PASS, 99, scores(90), List.of(), List.of(), List.of(), "codex",
                 ScriptVerdict.POLICY_2, HASH, HASH);
-        assertThat(arithmetic.decide(true, true, true)).isEqualTo(Decision.HOLD_HUMAN);
+        assertThat(arithmetic.decideSecond(true, true)).isEqualTo(Decision.HOLD_HUMAN);
         // the canonical text of a version 1 verdict is unchanged: no suggestions key
         assertThat(PlanningJson.encode(first(Word.PASS, 90)).json()).doesNotContain("suggestions");
         assertThat(PlanningJson.encode(second(Word.PASS, 90, List.of(), List.of())).json()).contains("\"suggestions\":[]");

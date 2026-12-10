@@ -12,8 +12,8 @@ import java.util.Map;
  * <p>{@code script-verdict-2} (requests frozen with {@code ifnova-expert-prompts-6}, 2026-12-10, user-approved) keeps
  * the same 100-point criteria and adds {@code suggestions}: {@code revisionRequests} are required fixes only, and
  * suggestions never hold a script. A PASS of at least {@link #PASS_SCORE_2} without required fixes is approved when the
- * server checks pass. A failed server check is never a creative matter: it asks for a rewrite while the step has an
- * attempt left and otherwise blocks, because a person cannot approve it either. Version 1 keeps its rules.
+ * server checks pass. A failed server check asks for a rewrite while the automatic revision is available and otherwise
+ * blocks. Version 1 keeps its rules.
  */
 public record ScriptVerdict(Word verdict, int score, Map<String, Integer> criteriaScores, List<String> blockingIssues,
         List<String> revisionRequests,
@@ -132,16 +132,15 @@ public record ScriptVerdict(Word verdict, int score, Map<String, Integer> criter
      * script-verdict-2.
      *
      * @param serverPassed the deterministic server review of the same script
-     * @param creativeRevisionLeft the one automatic revision for creative quality is unused and an attempt is left
-     * @param attemptsLeft the SCRIPT step can run another Worker attempt
+     * @param revisionLeft the one automatic revision is unused and the step has an attempt left
      */
-    Decision decide(boolean serverPassed, boolean creativeRevisionLeft, boolean attemptsLeft) {
+    Decision decideSecond(boolean serverPassed, boolean revisionLeft) {
         if (verdict == Word.BLOCK || !blockingIssues.isEmpty()) {
             return Decision.BLOCKED;
         }
         if (!serverPassed) {
             // a required server check: only a rewrite can pass it, a person cannot approve it
-            return attemptsLeft ? Decision.REVISION_REQUIRED : Decision.BLOCKED;
+            return revisionLeft ? Decision.REVISION_REQUIRED : Decision.BLOCKED;
         }
         if (!wellFormed() || verdict == Word.UNCERTAIN) {
             return Decision.HOLD_HUMAN;
@@ -149,6 +148,6 @@ public record ScriptVerdict(Word verdict, int score, Map<String, Integer> criter
         if (verdict == Word.PASS && score >= PASS_SCORE_2 && revisionRequests.isEmpty()) {
             return Decision.APPROVED;
         }
-        return creativeRevisionLeft ? Decision.REVISION_REQUIRED : Decision.HOLD_HUMAN;
+        return revisionLeft ? Decision.REVISION_REQUIRED : Decision.HOLD_HUMAN;
     }
 }

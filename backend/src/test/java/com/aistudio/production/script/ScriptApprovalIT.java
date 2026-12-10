@@ -150,7 +150,7 @@ class ScriptApprovalIT {
                 .isEqualTo(Decision.REVISION_REQUIRED);
         var rewritten = scripts.submit(second, script("two"), EVIDENCE, issued2("v2c"));
         assertThat(scripts.review(second, issued2("v2c"),
-                verdict2(Word.REVISE, 60, List.of("Still flat"), rewritten.scriptHash()), true))
+                verdict2(Word.REVISE, 60, List.of(), rewritten.scriptHash()), true))
                 .isEqualTo(Decision.HOLD_HUMAN); // the one creative revision is used
         transactions.execute(() -> {
             scripts.decideHeld(second.requestId(), 1, rewritten.scriptHash(), true);
@@ -158,13 +158,34 @@ class ScriptApprovalIT {
         });
         scripts.requireApproved(second.requestId(), rewritten.scriptHash()); // a person approved a low score
 
+        StepOwner required = owner();
+        var pending = scripts.submit(required, script("one"), EVIDENCE, issued2("v2-required"));
+        var mandatoryFixes = List.of("s1: unsupported causal claim");
+        assertThat(scripts.review(required, issued2("v2-required"),
+                verdict2(Word.REVISE, 60, mandatoryFixes, pending.scriptHash()), true))
+                .isEqualTo(Decision.REVISION_REQUIRED);
+        var unresolved = scripts.submit(required, script("two"), EVIDENCE, issued2("v2-unresolved"));
+        assertThat(scripts.review(required, issued2("v2-unresolved"),
+                verdict2(Word.REVISE, 60, mandatoryFixes, unresolved.scriptHash()), true))
+                .isEqualTo(Decision.HOLD_HUMAN);
+        assertThat(scripts.heldReviewFailures(required.requestId())).containsExactlyElementsOf(mandatoryFixes);
+        assertThatThrownBy(() -> transactions.execute(() -> {
+            scripts.decideHeld(required.requestId(), 1, unresolved.scriptHash(), true);
+            return null;
+        })).isInstanceOf(ApiException.class);
+        assertThat(count("production_script_approval", required)).isZero();
+
         StepOwner failed = owner();
         var bad = scripts.submit(failed, script("one"), EVIDENCE, issued2("v2d"));
         assertThat(scripts.review(failed, issued2("v2d"), verdict2(Word.PASS, 95, List.of(), bad.scriptHash()), false))
                 .isEqualTo(Decision.REVISION_REQUIRED); // the server check fails: rewrite, not approve
+        var stillInvalid = scripts.submit(failed, script("two"), EVIDENCE, issued2("v2e"));
+        assertThat(scripts.review(failed, issued2("v2e"),
+                verdict2(Word.PASS, 95, List.of(), stillInvalid.scriptHash()), false))
+                .isEqualTo(Decision.BLOCKED);
         assertThat(count("production_script_approval", failed)).isZero();
         var policy = jdbc.queryForObject("SELECT policy_version FROM production_script_revision "
-                + "WHERE production_request_id = ?", String.class, failed.requestId());
+                + "WHERE production_request_id = ? AND revision_no = 2", String.class, failed.requestId());
         assertThat(policy).isEqualTo(ScriptVerdict.POLICY_2);
     }
 

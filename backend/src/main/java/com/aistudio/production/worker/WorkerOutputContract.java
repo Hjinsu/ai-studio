@@ -434,7 +434,7 @@ public final class WorkerOutputContract {
         n.put("hookSegmentIds", "맨 앞 segment ID부터 순서대로(전체 segment 수보다 적게)");
         n.put("estimatedDurationMs", "서버 추정(" + SpeechTiming.RULE_VERSION + ")과 "
                 + Math.round(ScriptReview.ESTIMATE_TOLERANCE * 100) + "% 이내의 제출값. "
-                + (variableLength ? "최소 길이는 없고, 서버가 낭독을 바탕으로 계산한 추정값이 180000ms를 넘으면 차단된다"
+                + (variableLength ? "최소 길이는 없고, 제출값 또는 서버의 낭독 추정값이 180000ms를 넘으면 차단된다"
                         : "35000~65000ms 제한과 40000~60000ms 목표는 서버가 낭독을 바탕으로 계산한 추정값에 적용한다"));
         n.put("timingRuleVersion", "반드시 \"" + SpeechTiming.RULE_VERSION + "\"");
         n.put("editorialIntent", "이 설명의 차별점과 결말 의도(비우지 않기를 권장)");

@@ -188,7 +188,7 @@ public class WorkerStageAdoption {
         if (!hash.equals(verdict.reviewedScriptHash()) || !input.researchRef().bodyHash().equals(verdict.evidenceHash())) {
             throw new IllegalArgumentException("The verdict reviews a different script or evidence");
         }
-        var validation = scriptValidation(input, script);
+        var validation = scriptValidation(owner.requestId(), input, script);
         var decision = scripts.decide(owner, script, input.researchRef().bodyHash(),
                 issued(identity), verdict, !validation.blocked(), identity.attempt() < ExecutionProperties.MAX_ATTEMPTS);
         int changed = switch (decision) {
@@ -227,16 +227,33 @@ public class WorkerStageAdoption {
         return true;
     }
 
-    /** U17: the new pipeline has no minimum length and stops at 180 seconds; every other script rule is unchanged. */
-    private ProductionPlanning.Validation scriptValidation(ProductionPlanning.ScriptInput input, Script script) {
-        var findings = new java.util.ArrayList<>(review.getObject().review(ProductionStage.SCRIPT, input, script).findings());
+    private ProductionPlanning.Validation scriptValidation(long requestId, ProductionPlanning.ScriptInput input,
+            Script script) {
+        return variableLength(review.getObject().review(ProductionStage.SCRIPT, input, script), script,
+                com.aistudio.production.script.ScriptVerdict.POLICY_2.equals(verdictPolicy(requestId)));
+    }
+
+    /**
+     * U17: the new pipeline has no minimum or target length and stops at 180 seconds; every other script rule is
+     * unchanged. The maximum applies to the larger of the declared length and the server estimate (2026-12-10), as
+     * the declared length may differ from the estimate by up to {@code ScriptReview.ESTIMATE_TOLERANCE}.
+     */
+    static ProductionPlanning.Validation variableLength(ProductionPlanning.Validation server, Script script,
+            boolean checkServerEstimate) {
+        var findings = new java.util.ArrayList<>(server.findings());
         findings.removeIf(f -> f.code().equals("DURATION_UNSUITABLE") || f.code().equals("DURATION_ADJUSTMENT"));
-        if (script.estimatedDurationMs() > 180_000) {
+        int estimate = checkServerEstimate ? com.aistudio.production.stage.SpeechTiming.estimateMs(script.segments())
+                : script.estimatedDurationMs();
+        if (Math.max(script.estimatedDurationMs(), estimate) > MAX_SCRIPT_MS) {
             findings.add(new ProductionPlanning.Finding(ProductionPlanning.Severity.BLOCK, "DURATION_UNSUITABLE",
-                    "script.estimatedDurationMs", java.util.List.of(), "Estimated speech must not exceed 180 seconds."));
+                    "script.estimatedDurationMs", java.util.List.of(Integer.toString(estimate)),
+                    "Estimated speech must not exceed 180 seconds."));
         }
         return new ProductionPlanning.Validation(findings);
     }
+
+    /** The longest script the new pipeline takes; the rendered narration is capped at the same length. */
+    private static final int MAX_SCRIPT_MS = 180_000;
 
     /** Stores the script a person approved; returns the step result reference. The request lock is held. */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
@@ -248,7 +265,7 @@ public class WorkerStageAdoption {
             throw new IllegalStateException("The approved script has no Worker exchange");
         }
         var input = json.readValue(job.inputJson(), ProductionPlanning.ScriptInput.class);
-        var validation = scriptValidation(input, json.readValue(latest.scriptJson(), Script.class));
+        var validation = scriptValidation(requestId, input, json.readValue(latest.scriptJson(), Script.class));
         if (validation.blocked()) {
             throw new com.aistudio.shared.api.ApiException(com.aistudio.shared.api.ErrorCode.POLICY_VIOLATION,
                     "The script fails a required server check.");
@@ -271,7 +288,7 @@ public class WorkerStageAdoption {
         var script = json.readValue(latest.scriptJson(), Script.class);
         return json.writeValueAsString(java.util.Map.of("previousScript", json.readTree(latest.scriptJson()),
                 "verdict", json.readTree(latest.verdictJson()), "serverFindings",
-                scriptValidation(planning.scriptInput(owner.requestId()), script).findings()));
+                scriptValidation(owner.requestId(), planning.scriptInput(owner.requestId()), script).findings()));
     }
 
     /** State of a v2-media-3 script that was reviewed but did not finish its step, or null. */
@@ -324,9 +341,11 @@ public class WorkerStageAdoption {
             return java.util.List.of("The held script has no Worker exchange.");
         }
         var input = json.readValue(job.inputJson(), ProductionPlanning.ScriptInput.class);
-        return scriptValidation(input, json.readValue(latest.scriptJson(), Script.class)).findings().stream()
+        var failures = new java.util.ArrayList<>(scripts.heldReviewFailures(requestId));
+        scriptValidation(requestId, input, json.readValue(latest.scriptJson(), Script.class)).findings().stream()
                 .filter(f -> f.severity() == ProductionPlanning.Severity.BLOCK)
-                .map(f -> f.code() + ": " + f.correction()).toList();
+                .map(f -> f.code() + ": " + f.correction()).forEach(failures::add);
+        return java.util.List.copyOf(failures);
     }
 
     private Scenes workerScenes(String body) {

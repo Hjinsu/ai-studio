@@ -83,7 +83,7 @@ function Decision({ requestId, hold }: { requestId: string; hold: ProductionHold
       )}
       {hold.requiredChecks.length > 0 && (
         <InlineNotice tone="danger">
-          <span className="font-medium">필수 서버 검사를 통과하지 못해 승인할 수 없습니다.</span>
+          <span className="font-medium">필수 검토 항목이 해결되지 않아 승인할 수 없습니다.</span>
           <ul className="mt-1 list-disc pl-5">
             {hold.requiredChecks.map((check, index) => <li key={index} className="break-words">{check}</li>)}
           </ul>
