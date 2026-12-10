@@ -117,7 +117,7 @@ class DatabaseUpgradeIT {
 
         var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
                 .cleanDisabled(true).load();
-        assertThat(latest.migrate().migrationsExecuted).isEqualTo(9);
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(10);
         latest.validate();
         assertThat(revisions).hasSize(6);
         assertThat(jdbc.queryForList(columns)).isEqualTo(revisions);
@@ -181,7 +181,7 @@ class DatabaseUpgradeIT {
 
         var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
                 .cleanDisabled(true).load();
-        assertThat(latest.migrate().migrationsExecuted).isEqualTo(7);
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(8);
         latest.validate();
         assertThat(jdbc.queryForList(grants)).isEqualTo(grantRows);
         assertThat(jdbc.queryForList(tasks)).isEqualTo(taskRows);
@@ -251,7 +251,7 @@ class DatabaseUpgradeIT {
 
         var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
                 .cleanDisabled(true).load();
-        assertThat(latest.migrate().migrationsExecuted).isEqualTo(2);
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(3);
         latest.validate();
         assertThat(jdbc.queryForList(grants)).isEqualTo(grantRows);
         assertThat(jdbc.queryForList(tasks)).isEqualTo(taskRows);
@@ -303,7 +303,7 @@ class DatabaseUpgradeIT {
 
         var latest = Flyway.configure().dataSource(old.dataSource()).locations("classpath:db/migration")
                 .cleanDisabled(true).load();
-        assertThat(latest.migrate().migrationsExecuted).isEqualTo(1);
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(2);
         latest.validate();
         assertThat(jdbc.queryForMap("SELECT * FROM production_request WHERE id = ?", request)).isEqualTo(before);
         for (String table : List.of("research_document", "request_evidence_pack", "request_evidence_item",
