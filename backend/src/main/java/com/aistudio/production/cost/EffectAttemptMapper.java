@@ -202,7 +202,7 @@ interface EffectAttemptMapper {
     @Select("""
             SELECT EXISTS(SELECT 1 FROM production_media_item WHERE production_request_id = #{requestId}
                 AND kind = 'PROFILE' AND BINARY input_sha256 = BINARY SHA2(input_json,256)
-                AND BINARY JSON_VALUE(input_json,'$.prompts.expertPrompts.version') = BINARY 'ifnova-expert-prompts-8-1')
+                AND BINARY JSON_VALUE(input_json,'$.prompts.expertPrompts.version') IN (BINARY 'ifnova-expert-prompts-8-1', BINARY 'ifnova-expert-prompts-8-2'))
             """)
     boolean scoredV8(long requestId);
 

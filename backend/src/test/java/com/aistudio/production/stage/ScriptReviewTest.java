@@ -111,6 +111,36 @@ class ScriptReviewTest {
                 .containsExactly("UNKNOWN_CLAIM_REFERENCE");
     }
 
+    @Test
+    void untimedContractIgnoresDurationButRetainsScientificBlocksAndLegacyRules() {
+        var untimed = new ScriptReview();
+        var input = PlanningTestSupport.scriptInput(neutron.research(), List.of());
+        var differentLength = new Script(base.language(), base.segments(), base.hookSegmentIds(), 181_000,
+                base.timingRuleVersion(), base.editorialIntent());
+        assertThat(blocks(untimed.reviewUntimed(input, differentLength))).isEmpty();
+        assertThat(blocks(review(differentLength))).contains("DURATION_ESTIMATE_MISMATCH");
+        assertThat(blocks(untimed.reviewUntimed(input, replaceSegment("s6",
+                "Deeper inside, the matter breaks down into free quarks.", List.of("c5")))))
+                .contains("HYPOTHESIS_AS_FACT");
+        assertThat(blocks(untimed.reviewUntimed(input, replaceSegment("s3",
+                "Now squeeze about two times the mass of our Sun into a ball only twenty kilometers across.", List.of("c2")))))
+                .contains("NUMBER_MISMATCH");
+        assertThat(blocks(untimed.reviewUntimed(input, replaceSegment("s6",
+                "NOVA stops. Squints. Pedals again.", List.of("c5"))))).doesNotContain("HYPOTHESIS_AS_FACT");
+    }
+
+    @Test
+    void spokenQuantitiesMatchDigitsWithoutTreatingTheirComponentsAsSeparateClaims() {
+        assertThat(SpokenNumbers.normalize("twenty-seven; twenty-nine point nine seven; a hundred sixteen"))
+                .containsExactly("27", "29.97", "116");
+        assertThat(SpokenNumbers.normalize("200 watts, thirty-six seconds, and one thousand two hundred"))
+                .containsExactly("200", "36", "1200");
+        assertThat(SpokenNumbers.normalize("The deadline would run on that one.")).isEmpty();
+        assertThat(SpokenNumbers.normalize("That one thousand meters matters.")).containsExactly("1000");
+        assertThat(Statements.sentences("The watch would show 116 seconds. The lobby clock, about two hundred sixty-seven.", true))
+                .allMatch(Statements.Sentence::hedged);
+    }
+
     // ------------------------------------------------------------------ structure and timing
 
     @Test

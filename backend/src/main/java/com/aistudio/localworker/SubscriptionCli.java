@@ -225,7 +225,7 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
             }
             if (structuredOutput && job.get("request") instanceof String raw && raw.stripLeading().startsWith("{")) {
                 var schema = v8Request == null ? schema(json.readTree(raw), author, edit, vision)
-                        : WorkerV8Planning.schema(planningStage(v8Request), author);
+                        : WorkerV8Planning.schema(planningStage(v8Request), author, v8Request.path("instructionsVersion").asString());
                 if (schema != null) {
                     byte[] bytes = json.writeValueAsBytes(qualityKind == null ? schema
                             : WorkerQualityReview.schema(schema));
@@ -296,10 +296,10 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
     private static WorkerQualityReview.Kind qualityKind(JsonNode request, boolean edit, boolean vision) {
         String version = request.path(ExpertPrompts.FIELD).path("version").asString("");
         if (edit) {
-            return ExpertPrompts.VERSION_8_1.equals(request.path("guidanceVersion").asString(""))
+            return ExpertPrompts.scoredV8(request.path("guidanceVersion").asString(""))
                     ? WorkerQualityReview.Kind.EDIT : null;
         }
-        if (!ExpertPrompts.VERSION_8_1.equals(version)) {
+        if (!ExpertPrompts.scoredV8(version)) {
             return null;
         }
         if (vision) {
@@ -383,6 +383,27 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         }
         if (vision && "CLAUDE".equals(engine)) {
             header += CLAUDE_VISION_READER;
+        }
+        if (!edit && !vision && ExpertPrompts.VERSION_8_2.equals(instructionsVersion)
+                && planningStage(request) == ProductionStage.SCRIPT) {
+            var visible = new java.util.LinkedHashMap<String, Object>(job);
+            var promptRequest = (tools.jackson.databind.node.ObjectNode) request.deepCopy();
+            var fixedInput = (tools.jackson.databind.node.ObjectNode) json.readTree(request.path("input").asString());
+            if (fixedInput.path("snapshot") instanceof tools.jackson.databind.node.ObjectNode snapshot) {
+                snapshot.remove("targetSeconds");
+            }
+            promptRequest.put("input", fixedInput.toString());
+            if (promptRequest.path("revision").path("previousScript")
+                    instanceof tools.jackson.databind.node.ObjectNode previousScript) {
+                previousScript.remove("estimatedDurationMs");
+            }
+            visible.put("request", promptRequest.toString());
+            if (!author && job.get("draft") instanceof String draft) {
+                var visibleDraft = (tools.jackson.databind.node.ObjectNode) json.readTree(draft);
+                visibleDraft.remove("estimatedDurationMs");
+                visible.put("draft", visibleDraft.toString());
+            }
+            job = visible;
         }
         return (header + json.writeValueAsString(job)).getBytes(StandardCharsets.UTF_8);
     }

@@ -986,7 +986,7 @@ public class LocalWorkerHub {
 
     private boolean scored(Claimed c) {
         return approvals.scoredRequest(c.requestId()) || c.prepared() != null
-                && com.aistudio.production.content.ExpertPrompts.VERSION_8_1.equals(c.prepared().instructionsVersion());
+                && com.aistudio.production.content.ExpertPrompts.scoredV8(c.prepared().instructionsVersion());
     }
 
     private Map<String, Object> quality(Claimed c, WorkerQualityReview.Kind kind, String result) {

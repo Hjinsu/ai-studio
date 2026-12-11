@@ -153,7 +153,7 @@ public class VisionTasks {
                 throw new IllegalStateException("Stored Vision verdict failed input validation");
             }
             Integer score = null;
-            if (request.expertPrompts() != null && ExpertPrompts.VERSION_8_1.equals(request.expertPrompts().version())) {
+            if (request.expertPrompts() != null && ExpertPrompts.scoredV8(request.expertPrompts().version())) {
                 score = jdbc.query("""
                         SELECT CAST(JSON_VALUE(a.details_json, '$.score') AS SIGNED)
                         FROM audit_event a JOIN production_vision_task t

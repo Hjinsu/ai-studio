@@ -1,5 +1,15 @@
 # 작업 상태
 
+## 2026-12-11 · V2-05C V8 · #12 SCRIPT_BLOCKED 수정
+
+- 상태 **IMPLEMENTED**. Codex, `C:/AI-Studio/app-v8`, `fix/v8-script-contract`, 운영 병합 기준 `c657562`. 새 요청은 `ifnova-expert-prompts-8-2`를 동결한다. 기존 V8/V8-1 리소스와 요청 호환은 보존한다.
+- 새 SCRIPT 작성 스키마에서 `estimatedDurationMs`를 제거했다. Worker가 Java 추정치를 내부 제작 계획 형식에 채운다. AI 입력에는 목표 시간과 계산된 길이 값이 노출되지 않는다. 새 계약의 대본 길이 규칙과 오차 차단을 제거하고, 실제 TTS 샘플 기준의 최종 Shorts 길이 제한·비용 검사를 유지했다.
+- 사용자 승인 문구를 새 `script-author.md`, `script-review.md`에 반영하고 충돌하는 시간 및 필수 수정 문구를 교체했다. V8 점수·자동 수정 1회·후보 채택 조건, AI 전환, IMAGE/VIDEO/EDIT 점수 채택, MYBOX 경로를 유지한다.
+- 새 SCRIPT 서버 검증에서 영어 복합 수치를 근거의 숫자와 같은 방식으로 정규화한다. 비수량 지시대명사와 근거 수치가 있는 제한된 가정의 생략 표현, 단순 허구 행동을 과학 단정으로 오판하던 사례를 보완했다. 새로운 수치와 검증되지 않은 과학적 결론은 차단한다.
+- #12의 저장 입력·대본 해시를 대조해 오프라인 재검증했다. 최초본은 차단 9→3건, 수정본의 `DURATION_ESTIMATE_MISMATCH`는 새 계약에서 해소됐다. 수정본의 기존 검수 판정은 84점 `REVISE` 및 필수 수정 2건이므로 자동 채택할 근거가 없고, #12는 V8-1 동결 계약과 실패 기록을 유지해 새 계약으로 직접 재개할 수 없다.
+- Java 21 `gradlew.bat :backend:test --tests '*ScriptReviewTest' --tests '*WorkerV8PlanningTest' --tests '*ContentStrategyPromptTest' --tests '*WorkerStageAdoptionContractTest' --tests '*SubscriptionCliTest' --tests '*ShotTimelineTest' :backend:bootJar` 관련 단위 73건 통과. 추가 과학 오탐 수정 뒤 `gradlew.bat :backend:test --tests '*ScriptReviewTest' :backend:bootJar` 27건 통과. 점수 기반 미디어 후보 통합 테스트는 V8-1과 V8-2를 모두 검증하도록 구성했다. 최신 HEAD 검사 결과는 Draft PR의 Checks 참조.
+- 변경 범위는 Worker·프롬프트 매니페스트·대본 검증·V8 점수 정책 버전 분기와 관련 회귀 테스트 및 계약 문서다. 신규 DB migration, 운영 적용, AI 재호출 및 실제 유료 호출 없음. 다음 단계는 리뷰 후 제품 배포와 신규 요청이다.
+
 ## 2026-12-11 · V2-05C V8 · PR #39 독립 리뷰 HIGH 3건 수정
 
 - 상태 **IMPLEMENTED**. Codex, `C:/AI-Studio/app-v8`, `feat/v2-05c-v8-automation`, 기준 `cc9cab7`. 이 항목이 포함된 커밋이 수정 인수점이다.

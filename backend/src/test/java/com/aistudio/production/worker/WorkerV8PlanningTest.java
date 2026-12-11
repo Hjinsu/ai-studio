@@ -37,6 +37,29 @@ class WorkerV8PlanningTest {
     }
 
     @Test
+    void onlyTheNewAuthorOmitsDurationAndUsesAProgramCalculatedPlanEstimate() {
+        var stage = ProductionStage.SCRIPT;
+        var version = com.aistudio.production.content.ExpertPrompts.VERSION_8_2;
+        assertThat(WorkerV8Planning.schema(stage, true, version).get("required").toString())
+                .doesNotContain("estimatedDurationMs");
+        assertThat(WorkerV8Planning.schema(stage, true).get("required").toString())
+                .contains("estimatedDurationMs");
+        var request = JSON.createObjectNode().put("instructionsVersion", version);
+        var segment = new com.aistudio.production.contract.ProductionPlanning.Segment("s1", "What if light slowed?", List.of());
+        String rule = com.aistudio.production.stage.SpeechTiming.RULE_VERSION;
+        var answer = new WorkerV8Planning.ScriptAnswer("en-US", List.of(segment), List.of("s1"), rule, "A scenario");
+        var submitted = PlanningJson.encode(answer).json();
+        String assembled = WorkerV8Planning.assemble(stage, true, request, submitted, null, "CLAUDE");
+        WorkerOutputContract.requireCanonical(stage, assembled);
+        var script = JSON.readValue(assembled, com.aistudio.production.contract.ProductionPlanning.Script.class);
+        assertThat(script.estimatedDurationMs()).isEqualTo(com.aistudio.production.stage.SpeechTiming.estimateMs(List.of(segment)));
+        var unexpected = JSON.valueToTree(answer);
+        ((tools.jackson.databind.node.ObjectNode) unexpected).put("estimatedDurationMs", 88_000);
+        assertThatThrownBy(() -> WorkerV8Planning.assemble(stage, true, request, unexpected.toString(), null, "CLAUDE"))
+                .isInstanceOf(WorkerOutputContract.Violation.class);
+    }
+
+    @Test
     void rejectsOutOfRangeCriteriaAndSuppliedMetadata() {
         assertThatThrownBy(() -> WorkerV8Planning.assemble(ProductionStage.SCRIPT, false,
                 request(), REVIEW.replace("25", "26"), DRAFT, "CODEX"))

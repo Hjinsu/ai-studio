@@ -59,6 +59,10 @@ final class Statements {
     }
 
     static List<Sentence> sentences(String text) {
+        return sentences(text, false);
+    }
+
+    static List<Sentence> sentences(String text, boolean spoken) {
         List<Sentence> result = new ArrayList<>();
         if (text == null) {
             return result;
@@ -69,11 +73,22 @@ final class Statements {
                 continue;
             }
             String lower = raw.toLowerCase(Locale.ROOT);
-            result.add(new Sentence(raw, raw.endsWith("?"), HEDGE.matcher(lower).find(), !numbers(raw).isEmpty(),
+            boolean hypotheticalContinuation = spoken && !result.isEmpty() && result.getLast().hedged()
+                    && lower.matches("the \\p{L}+(?: \\p{L}+)? (?:clock|watch), about [\\p{L}\\d -]+\\.");
+            result.add(new Sentence(raw, raw.endsWith("?"), HEDGE.matcher(lower).find()
+                    || spoken && lower.startsWith("so say ") || hypotheticalContinuation,
+                    !(spoken ? SpokenNumbers.normalize(raw) : numbers(raw)).isEmpty(),
                     COMPARISON.matcher(lower).find(), CAUSAL.matcher(lower).find(),
                     ABSOLUTE.matcher(lower).find()));
         }
         return result;
+    }
+
+    /** Only short, non-quantified story actions. Scientific outcomes still require explicit framing. */
+    static boolean fictionalAction(String text) {
+        return text.matches("(?i)(?:(?:NOVA |The boss )?(?:stops|squints|nods|shrugs|pedals again)"
+                + "|(?:NOVA|The boss) (?:rolls in and )?(?:holds up|points at) the (?:watch|clock|lobby clock)"
+                + "|NOVA wants [\\p{L}\\d -]+|The deadline runs on (?:this|that) one)\\.");
     }
 
     static boolean causal(String text) {

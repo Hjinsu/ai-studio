@@ -460,7 +460,7 @@ public class RealWorkerApprovals {
     }
 
     boolean scoredRequest(long requestId) {
-        return com.aistudio.production.content.ExpertPrompts.VERSION_8_1.equals(expertVersion(requestId));
+        return com.aistudio.production.content.ExpertPrompts.scoredV8(expertVersion(requestId));
     }
 
     PlanningCandidates planningCandidates() {
