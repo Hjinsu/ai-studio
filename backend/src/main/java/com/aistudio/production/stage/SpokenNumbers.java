@@ -30,6 +30,10 @@ final class SpokenNumbers {
 
     private SpokenNumbers() {}
 
+    static boolean isCardinal(String text) {
+        return CARDINAL.matcher(text).matches() || text.matches("\\d+(?:\\.\\d+)?");
+    }
+
     static Set<String> normalize(String text) {
         if (text == null) {
             return Set.of();

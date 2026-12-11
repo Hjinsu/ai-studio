@@ -47,6 +47,10 @@ final class Statements {
                     + "likely|unlikely|probably|if|suggests?|think|thinks|unknown|unclear|nobody\\s+knows|"
                     + "not\\s+sure|still\\s+debated|one\\s+idea|one\\s+theory|hypothesis)\\b");
 
+    private static final Pattern CLOCK_ELLIPSIS = Pattern.compile(
+            "the \\p{L}+(?: \\p{L}+)? (?:clock|watch), about (.+?)(?: seconds?| minutes?)?\\.");
+    private static final Pattern WANT_SPEED = Pattern.compile("(?i)NOVA wants (.+)\\.");
+
     private Statements() {}
 
     record Sentence(String text, boolean question, boolean hedged, boolean numeric, boolean comparison,
@@ -73,8 +77,9 @@ final class Statements {
                 continue;
             }
             String lower = raw.toLowerCase(Locale.ROOT);
+            var clock = CLOCK_ELLIPSIS.matcher(lower);
             boolean hypotheticalContinuation = spoken && !result.isEmpty() && result.getLast().hedged()
-                    && lower.matches("the \\p{L}+(?: \\p{L}+)? (?:clock|watch), about [\\p{L}\\d -]+\\.");
+                    && clock.matches() && SpokenNumbers.isCardinal(clock.group(1));
             result.add(new Sentence(raw, raw.endsWith("?"), HEDGE.matcher(lower).find()
                     || spoken && lower.startsWith("so say ") || hypotheticalContinuation,
                     !(spoken ? SpokenNumbers.normalize(raw) : numbers(raw)).isEmpty(),
@@ -86,9 +91,11 @@ final class Statements {
 
     /** Only short, non-quantified story actions. Scientific outcomes still require explicit framing. */
     static boolean fictionalAction(String text) {
-        return text.matches("(?i)(?:(?:NOVA |The boss )?(?:stops|squints|nods|shrugs|pedals again)"
-                + "|(?:NOVA|The boss) (?:rolls in and )?(?:holds up|points at) the (?:watch|clock|lobby clock)"
-                + "|NOVA wants [\\p{L}\\d -]+|The deadline runs on (?:this|that) one)\\.");
+        var want = WANT_SPEED.matcher(text);
+        return want.matches() && SpokenNumbers.isCardinal(want.group(1).toLowerCase(Locale.ROOT))
+                || text.matches("(?i)(?:(?:NOVA |The boss )?(?:stops|squints|nods|shrugs|pedals again)"
+                    + "|(?:NOVA|The boss) (?:rolls in and )?(?:holds up|points at) the (?:watch|clock|lobby clock)"
+                    + "|The deadline runs on (?:this|that) one)\\.");
     }
 
     static boolean causal(String text) {

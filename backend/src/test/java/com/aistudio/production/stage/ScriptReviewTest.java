@@ -139,6 +139,9 @@ class ScriptReviewTest {
         assertThat(SpokenNumbers.normalize("That one thousand meters matters.")).containsExactly("1000");
         assertThat(Statements.sentences("The watch would show 116 seconds. The lobby clock, about two hundred sixty-seven.", true))
                 .allMatch(Statements.Sentence::hedged);
+        assertThat(Statements.fictionalAction("NOVA wants thirty because the mass vanishes.")).isFalse();
+        assertThat(Statements.sentences("The watch would show 116 seconds. The lobby clock, about two hundred sixty-seven because gravity vanished.", true)
+                .getLast().hedged()).isFalse();
     }
 
     // ------------------------------------------------------------------ structure and timing
