@@ -373,7 +373,7 @@ public final class AttemptMediaWork implements AttemptStageWork {
                     var selected = attempts.bestScored(owner, target, input);
                     if (selected == null) {
                         var expert = evidence.operational().input().expertPrompts();
-                        boolean v8 = expert != null && com.aistudio.production.content.ExpertPrompts.VERSION_8_1.equals(expert.version());
+                        boolean v8 = expert != null && com.aistudio.production.content.ExpertPrompts.scoredV8(expert.version());
                         throw new Stop(v8 ? State.FAILED : State.HOLD, limit.errorCode() == ErrorCode.BUDGET_EXCEEDED
                                 ? "MEDIA_BUDGET_EXCEEDED" : "MEDIA_QUALITY_LIMIT");
                     }

@@ -286,6 +286,10 @@ public class WorkerStageAdoption {
 
     private ProductionPlanning.Validation scriptValidation(long requestId, ProductionPlanning.ScriptInput input,
             Script script) {
+        var expert = expertProfile(requestId);
+        if (expert != null && com.aistudio.production.content.ExpertPrompts.VERSION_8_2.equals(expert.version())) {
+            return new com.aistudio.production.stage.ScriptReview().reviewUntimed(input, script);
+        }
         return variableLength(review.getObject().review(ProductionStage.SCRIPT, input, script), script,
                 com.aistudio.production.script.ScriptVerdict.usesRequiredFixes(verdictPolicy(requestId)));
     }
@@ -376,10 +380,14 @@ public class WorkerStageAdoption {
     }
 
     /** {@code script-verdict-2} for requests frozen with {@code ifnova-expert-prompts-6}; every other one keeps version 1. */
-    String verdictPolicy(long requestId) {
+    private com.aistudio.production.content.ExpertPrompts.Selection expertProfile(long requestId) {
         var profile = profiles.find(requestId);
-        var expert = profile == null ? null
+        return profile == null ? null
                 : com.aistudio.production.content.ExpertPrompts.fromProfile(profile.json(), profile.hash(), json);
+    }
+
+    String verdictPolicy(long requestId) {
+        var expert = expertProfile(requestId);
         if (expert != null && com.aistudio.production.content.ExpertPrompts.v8(expert.version())) {
             return com.aistudio.production.script.ScriptVerdict.POLICY_3;
         }

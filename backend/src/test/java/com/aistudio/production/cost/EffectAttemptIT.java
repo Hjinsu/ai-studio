@@ -156,11 +156,12 @@ class EffectAttemptIT {
         assertThat(count("production_effect_authorization", passed)).isZero();
     }
 
-    @Test
-    void v8RetainsLowPassingMediaAndRanksEqualScoresByFirstAttempt() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"ifnova-expert-prompts-8-1", "ifnova-expert-prompts-8-2"})
+    void v8RetainsLowPassingMediaAndRanksEqualScoresByFirstAttempt(String version) throws Exception {
         StepOwner owner = owner();
         var profile = com.aistudio.production.contract.PlanningJson.encode(Map.of("prompts", Map.of("expertPrompts",
-                Map.of("version", "ifnova-expert-prompts-8-1"))));
+                Map.of("version", version))));
         jdbc.update("""
                 INSERT INTO production_media_item (production_request_id, production_step_id, target_key, generation,
                     ordinal, kind, input_json, input_sha256, state, lease_epoch, created_at, updated_at)

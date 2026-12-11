@@ -27,9 +27,23 @@ public final class WorkerV8Planning {
     record ScriptReview(ScriptVerdict.Word verdict, Criteria criteriaScores, List<String> blockingIssues,
             List<String> revisionRequests, List<String> suggestions) {}
 
+    static final Set<String> SCRIPT_NULLABLE = Set.of("segments[].claimIds", "segments[].claimIds[]",
+            "hookSegmentIds[]", "editorialIntent");
+
+    record ScriptAnswer(String language, List<ProductionPlanning.Segment> segments, List<String> hookSegmentIds,
+            String timingRuleVersion, String editorialIntent) {}
+
     private WorkerV8Planning() {}
 
     public static Map<String, Object> schema(ProductionStage stage, boolean author) {
+        return schema(stage, author, "");
+    }
+
+    public static Map<String, Object> schema(ProductionStage stage, boolean author, String version) {
+        if (stage == ProductionStage.SCRIPT && author
+                && com.aistudio.production.content.ExpertPrompts.VERSION_8_2.equals(version)) {
+            return WorkerOutputContract.recordSchema(ScriptAnswer.class, SCRIPT_NULLABLE, Map.of());
+        }
         if (stage == ProductionStage.SCENES) {
             return WorkerScenesAnswer.schema();
         }
@@ -48,6 +62,14 @@ public final class WorkerV8Planning {
             }
             var input = JSON.readValue(request.path("input").asString(), ProductionPlanning.ScenesInput.class);
             return PlanningJson.body(WorkerScenesAnswer.assemble(input, payload)).json();
+        }
+        if (stage == ProductionStage.SCRIPT && author && com.aistudio.production.content.ExpertPrompts.VERSION_8_2
+                .equals(request.path("instructionsVersion").asString())) {
+            var answer = JSON.readValue(WorkerOutputContract.canonicalRecord(ScriptAnswer.class, SCRIPT_NULLABLE, payload),
+                    ScriptAnswer.class);
+            int estimate = com.aistudio.production.stage.SpeechTiming.estimateMs(answer.segments());
+            return PlanningJson.body(new ProductionPlanning.Script(answer.language(), answer.segments(),
+                    answer.hookSegmentIds(), estimate, answer.timingRuleVersion(), answer.editorialIntent())).json();
         }
         if (stage == ProductionStage.SCRIPT && !author) {
             var input = JSON.readValue(request.path("input").asString(), ProductionPlanning.ScriptInput.class);

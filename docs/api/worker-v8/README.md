@@ -9,7 +9,9 @@
 - Java가 동결 대본에서 대본 해시, 낭독 문장, 자막을 복사한다. 승인 대본의 전체 길이를 SpeechTiming에서 구한 장면별 비중으로 배분한다.
 - Java는 단일 목록에서 기존 SpecScenes의 장면 목록, DynamicScenePlan, ProductionSpec을 조립한다. 응답 원문은 기존 Worker 원본 보존 경로에 남긴다.
 
-## SCRIPT 검수
+## SCRIPT 작성과 검수
+
+신규 요청의 `ifnova-expert-prompts-8-2` SCRIPT 작성 스키마에는 `estimatedDurationMs`가 없다. Worker가 낭독문에서 제작 계획용 추정치를 계산해 기존 저장 형식에 넣는다. 작성과 검수 입력에서 목표 시간과 작성자가 입력할 길이 값은 제외한다. 이 계약의 대본 검증에는 길이 하한·목표·상한과 신고 길이 오차 규칙을 적용하지 않는다. 제작 단계는 실제 정규화 TTS 샘플로 길이를 계산하며 기존 최종 Shorts 한도와 비용 검사를 적용한다.
 
 [SCRIPT 검수 JSON Schema](script-review.schema.json)의 criteriaScores는 facts 25, hook 20, storytelling 15, retention 15, delivery 10, originality 10, channelFit 5점을 상한으로 한다. 각 항목은 0 이상의 정수이며 Java가 범위를 검사한 뒤 총점을 합산한다.
 
@@ -21,7 +23,7 @@ blockingIssues에는 차단 사유, revisionRequests에는 필수 수정, sugges
 
 IFNOVA 신규 요청에서 `ai-studio.production.worker.v8-prompts`를 명시적으로 활성화하면 공통·역할·TTS 원문의 16개 파일을 검증한 V8 매니페스트를 동결한다. 서버의 연구 근거 수집과 `ai-studio.local-worker.cli.structured-output`이 전제다. 이전 요청의 동결 계약은 해당 버전으로 재생한다.
 
-신규 요청은 V8 개정판 ifnova-expert-prompts-8-1을 동결한다. Vision 원문이 허용하는 읽기 전용 첨부 열람을 Claude가 사용할 수 있으며, 기존 엔진 준비 상태와 전환 정책을 적용한다. 기존 V8 동결 요청에는 원래 공통 문구 및 Codex 제한이 적용된다.
+신규 요청은 V8 개정판 `ifnova-expert-prompts-8-2`를 동결한다. V8 및 V8-1에 동결된 요청은 당시 SCRIPT 계약을 계속 사용한다. Vision 원문이 허용하는 읽기 전용 첨부 열람을 Claude가 사용할 수 있으며, 기존 엔진 준비 상태와 전환 정책을 적용한다. 기존 V8 동결 요청에는 원래 공통 문구 및 Codex 제한이 적용된다.
 
 ## 품질 점수 봉투
 

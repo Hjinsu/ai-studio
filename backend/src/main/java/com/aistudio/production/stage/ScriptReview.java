@@ -42,6 +42,14 @@ public final class ScriptReview {
             "(?i)[^.!?]*\\b(follow|subscribe|like and share)\\b[^.!?]*[.!?]?");
 
     public Validation review(ScriptInput input, Script script) {
+        return review(input, script, false);
+    }
+
+    public Validation reviewUntimed(ScriptInput input, Script script) {
+        return review(input, script, true);
+    }
+
+    private Validation review(ScriptInput input, Script script, boolean untimed) {
         Findings findings = new Findings();
         if (script == null) {
             findings.block("SCRIPT_STRUCTURE", "script", List.of(), "Return a script.");
@@ -60,7 +68,7 @@ public final class ScriptReview {
         }
         Set<String> used = new HashSet<>();
         for (Segment segment : segments) {
-            segment(segment, claims, core, used, findings);
+            segment(segment, claims, core, used, findings, untimed);
         }
         for (String id : core) {
             if (!used.contains(id)) {
@@ -68,8 +76,11 @@ public final class ScriptReview {
                         "A researched claim is not used; check the explanation is complete.");
             }
         }
-        timing(script, segments, findings);
-        hookAndEnding(script, segments, findings);
+        timingRule(script, findings);
+        if (!untimed) {
+            timing(script, segments, findings);
+        }
+        hookAndEnding(script, segments, findings, untimed);
         repeats(input, script, segments, findings);
         if (blank(script.editorialIntent())) {
             findings.recommend("EDITORIAL_INTENT_MISSING", "script.editorialIntent", List.of(),
@@ -103,7 +114,7 @@ public final class ScriptReview {
     }
 
     private static void segment(Segment segment, Map<String, Claim> claims, Set<String> core, Set<String> used,
-            Findings findings) {
+            Findings findings, boolean untimed) {
         String location = "script.segments[" + segment.id() + "]";
         List<Claim> linked = new ArrayList<>();
         for (String id : list(segment.claimIds())) {
@@ -120,22 +131,24 @@ public final class ScriptReview {
         }
         boolean fact = linked.stream().anyMatch(claim -> claim.kind() == ClaimKind.FACT);
         Set<String> allowedNumbers = new HashSet<>();
-        linked.forEach(claim -> allowedNumbers.addAll(Statements.numbers(claim.text())));
+        linked.forEach(claim -> allowedNumbers.addAll(numbers(claim.text(), untimed)));
         boolean causalClaim = linked.stream().anyMatch(claim -> Statements.causal(claim.text()));
         List<String> refs = linked.stream().map(Claim::id).toList();
-        for (Statements.Sentence sentence : Statements.sentences(segment.narration())) {
+        String narration = untimed ? segment.narration().replaceAll("(?i)<(?:short|long) pause>", "") : segment.narration();
+        for (Statements.Sentence sentence : Statements.sentences(narration, untimed)) {
             if (linked.isEmpty() && sentence.assertsFact()) {
                 findings.block("UNSUPPORTED_ASSERTION", location, List.of(),
                         "States a fact without a researched claim: \"" + sentence.text() + "\"");
                 continue;
             }
-            if (!linked.isEmpty() && !fact && !sentence.question() && !sentence.hedged()) {
+            if (!linked.isEmpty() && !fact && !sentence.question() && !sentence.hedged()
+                    && !(untimed && Statements.fictionalAction(sentence.text()))) {
                 // only hypotheses or scenarios back this segment: every statement must stay framed as uncertain
                 findings.block("HYPOTHESIS_AS_FACT", location, refs,
                         "Frame the hypothesis or scenario as uncertain: \"" + sentence.text() + "\"");
                 continue;
             }
-            Set<String> numbers = new LinkedHashSet<>(Statements.numbers(sentence.text()));
+            Set<String> numbers = new LinkedHashSet<>(numbers(sentence.text(), untimed));
             numbers.removeAll(allowedNumbers);
             if (!linked.isEmpty() && !numbers.isEmpty()) {
                 findings.block("NUMBER_MISMATCH", location, refs,
@@ -148,12 +161,19 @@ public final class ScriptReview {
         }
     }
 
-    private static void timing(Script script, List<Segment> segments, Findings findings) {
-        int estimate = SpeechTiming.estimateMs(segments);
+    private static Set<String> numbers(String text, boolean untimed) {
+        return untimed ? SpokenNumbers.normalize(text) : Statements.numbers(text);
+    }
+
+    private static void timingRule(Script script, Findings findings) {
         if (!SpeechTiming.RULE_VERSION.equals(script.timingRuleVersion())) {
             findings.block("TIMING_RULE_MISMATCH", "script.timingRuleVersion",
                     List.of(String.valueOf(script.timingRuleVersion())), "Use " + SpeechTiming.RULE_VERSION + ".");
         }
+    }
+
+    private static void timing(Script script, List<Segment> segments, Findings findings) {
+        int estimate = SpeechTiming.estimateMs(segments);
         if (Math.abs(script.estimatedDurationMs() - estimate) > estimate * ESTIMATE_TOLERANCE) {
             findings.block("DURATION_ESTIMATE_MISMATCH", "script.estimatedDurationMs",
                     List.of(Integer.toString(script.estimatedDurationMs()), Integer.toString(estimate)),
@@ -175,11 +195,11 @@ public final class ScriptReview {
         }
     }
 
-    private static void hookAndEnding(Script script, List<Segment> segments, Findings findings) {
+    private static void hookAndEnding(Script script, List<Segment> segments, Findings findings, boolean untimed) {
         List<Segment> hook = segments.stream().filter(segment -> list(script.hookSegmentIds())
                 .contains(segment.id())).toList();
         String hookText = hook.stream().map(Segment::narration).collect(Collectors.joining(" "));
-        if (SpeechTiming.estimateMs(hook) > HOOK_MS) {
+        if (!untimed && SpeechTiming.estimateMs(hook) > HOOK_MS) {
             findings.recommend("HOOK_TOO_LONG", "script.hookSegmentIds", list(script.hookSegmentIds()),
                     "Land the hook within the first 3 seconds.");
         }

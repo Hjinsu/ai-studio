@@ -126,6 +126,16 @@ public final class WorkerOutputContract {
                 + "TEXT_TO_VIDEO is disabled. Sound anchors of type SEGMENT or SCREEN_EVENT require a reference.\n";
     }
 
+    static String describeUntimedScript() {
+        var current = stage(ProductionStage.SCRIPT);
+        var notes = new LinkedHashMap<>(current.notes());
+        notes.remove("estimatedDurationMs");
+        return withoutManualRun(describe(new Stage(WorkerV8Planning.ScriptAnswer.class,
+                current.maxBytes(), current.nullable(), notes)))
+                .replace("Claude 초안과 Codex 최종본은 모두 아래 계약을 그대로 따른다. 서버는 이 계약과 다른 결과를 채택하지 않는다.",
+                        "작성 역할은 아래 계약을 따른다. 검수 역할은 검수 지침의 출력 계약을 따른다.");
+    }
+
     /** Structural JSON Schema for the existing planning wire shape. Semantic review still runs on adoption. */
     public static Map<String, Object> planningSchema(ProductionStage stage, boolean author) {
         if (stage == ProductionStage.SCRIPT && !author) {

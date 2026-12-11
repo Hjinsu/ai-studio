@@ -75,7 +75,7 @@ public final class WorkerInstructions {
         }
         if (ContentStrategies.find(profile.contentStrategy(), profile.contentStrategySha256())
                 .filter(pack -> "ifnova-strategy-2".equals(pack.version())).isPresent()) {
-            return freezeExpert(profile, v8 ? ExpertPrompts.forVersion(ExpertPrompts.VERSION_8_1)
+            return freezeExpert(profile, v8 ? ExpertPrompts.forVersion(ExpertPrompts.VERSION_8_2)
                     : ExpertPrompts.current(researchEvidence));
         }
         return freezeLegacyAttempts(profile);
@@ -124,6 +124,8 @@ public final class WorkerInstructions {
                     text.append(WorkerOutputContract.describeSpecScenes(ExpertPrompts.automated(selection.version())))
                             .append('\n');
                 }
+            } else if (stage == ProductionStage.SCRIPT && ExpertPrompts.VERSION_8_2.equals(selection.version())) {
+                text.append(WorkerOutputContract.describeUntimedScript());
             } else {
                 text.append(WorkerOutputContract.describe(stage, ExpertPrompts.aligned(selection.version()),
                         ExpertPrompts.automated(selection.version())));
