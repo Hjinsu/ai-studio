@@ -63,6 +63,8 @@ GRANT SELECT, INSERT ON @DB@.request_automation_grant TO '@APP_USER@'@'@APP_HOST
 GRANT UPDATE (state, reason, version, updated_at) ON @DB@.request_automation_grant TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT, INSERT ON @DB@.worker_task TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (failure_no, wait_no, version) ON @DB@.worker_task TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.v8_planning_candidate TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (selected_by_run_id) ON @DB@.v8_planning_candidate TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT, INSERT ON @DB@.worker_run TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (state, exit_class, updated_at) ON @DB@.worker_run TO '@APP_USER@'@'@APP_HOST@';
 -- V23 (V2-05C): edit director and person-approved resume

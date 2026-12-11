@@ -189,6 +189,23 @@ public class UserWorkerFlow {
                 draftFile, reviewFile, guard, onAdopted);
     }
 
+    public boolean selectScenes(Prepared prepared, Runnable guard,
+            java.util.function.Function<WorkerExchange.Review, WorkerStageAdoption.ScenesCandidate> choose,
+            Runnable onAdopted) throws IOException {
+        var identity = prepared.identity();
+        var draft = WorkerEnvelopes.draft(files.read(Kind.DRAFT, identity), json);
+        var review = WorkerEnvelopes.review(files.read(Kind.RESULT, identity), json);
+        return adoption.selectScenes(prepared.session().owner(), prepared.canonicalInput(), identity, draft,
+                review, guard, choose, onAdopted);
+    }
+
+    public boolean selectSavedScenes(Prepared prepared, Runnable guard,
+            java.util.function.Function<WorkerExchange.Review, WorkerStageAdoption.ScenesCandidate> choose,
+            Runnable onAdopted) {
+        return adoption.selectScenes(prepared.session().owner(), prepared.canonicalInput(), prepared.identity(), null,
+                null, guard, choose, onAdopted);
+    }
+
     /** A result whose lease ended before it arrived is kept as evidence and never adopted. */
     private void recordLate(Session session) {
         for (WorkerExchange.Identity earlier : exchanges.earlier(session.owner(), session.stage())) {

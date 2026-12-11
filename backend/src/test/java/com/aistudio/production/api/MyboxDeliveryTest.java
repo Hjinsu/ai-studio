@@ -52,7 +52,8 @@ class MyboxDeliveryTest {
 
     @Test
     void scheduledDeliverySavesTheVerifiedMediaOnceToAMockedMybox(@TempDir Path scratch) throws Exception {
-        var store = new WorkspaceMediaStore(scratch);
+        Path storageRoot = scratch.toRealPath();
+        var store = new WorkspaceMediaStore(storageRoot);
         var target = new MyboxDelivery.Target(11, 12, 13, 14, 15, "a".repeat(64), "2026-12");
         byte[] bytes = new byte[] {0, 0, 0, 12, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'};
         var video = asset(store, 16, Role.MP4, "video/mp4", bytes);
@@ -80,7 +81,7 @@ class MyboxDeliveryTest {
             return 1;
         });
         var token = Files.writeString(scratch.resolve("fixture-token"), "mbx_pat_" + "fixture");
-        var delivery = new MyboxDelivery(jdbc, media, json, scratch.toString(), token.toString(), "root",
+        var delivery = new MyboxDelivery(jdbc, media, json, storageRoot.toString(), token.toString(), "root",
                 "2026-01-01T00:00:00Z");
         var upload = mock(java.net.http.HttpRequest.class);
         var uploaded = new AtomicBoolean();

@@ -429,10 +429,15 @@ public class AttemptRender {
         return publishQc(context, plan, profile, tools, video, qc, manifest, base);
     }
 
+    boolean operationalFinalVision(Context context, RealMediaProfile profile) {
+        return profile.supplierMode() == RealMediaProfile.SupplierMode.REAL;
+    }
+
     private Result publishQc(Context context, Plan plan, RealMediaProfile profile, MediaTools tools, Stored video,
             RealQc.Report qc, Map<String, Object> manifest, Map<String, Object> base) throws IOException {
         Object report = qc;
-        if (plan.quality() != null && profile.supplierMode() == RealMediaProfile.SupplierMode.FAKE) {
+        boolean operational = operationalFinalVision(context, profile);
+        if (!operational && plan.quality() != null && profile.supplierMode() == RealMediaProfile.SupplierMode.FAKE) {
             String qcHash = FixtureCatalog.sha256(support.encode(qc));
             String inputHash = PlanningJson.encode(Map.of("renderPlan", base.get("planSha256"),
                     "technicalQc", qcHash, "edit", FixtureCatalog.sha256(
@@ -447,7 +452,7 @@ public class AttemptRender {
             manifest.put("finalVision", vision);
             report = Map.of("pass", qc.pass(), "failures", qc.failures(), "measurements", qc.measurements(),
                     "vision", vision);
-        } else if (profile.supplierMode() == RealMediaProfile.SupplierMode.REAL) {
+        } else if (operational) {
             if (!vision.ready(context)) {
                 return new Result(Outcome.HOLD, RealAttemptSuppliers.VISION_UNAPPROVED);
             }

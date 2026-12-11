@@ -381,7 +381,8 @@ public class LocalWorkerHub {
         java.util.Optional<WorkerPorts.Session> opened;
         try {
             opened = real() ? executor.openWorker(requestId, holder, stage ->
-                    approvals.permitted(requestId, stage.name(), null, null, null, null))
+                    approvals.permitted(requestId, stage.name(), null, null, null, null)
+                    && (stage != ProductionStage.SCENES || slotsCovered(requestId, STAGE, List.of("CLAUDE", "CODEX"))))
                     : sessions.open(requestId, holder);
         } catch (WorkerInstructions.StrategyChanged unavailable) {
             mapper.pause(requestId, "INSTRUCTIONS_UNAVAILABLE");
@@ -583,20 +584,31 @@ public class LocalWorkerHub {
             case "CANCELLED" -> "FAILED";
             default -> throw new IllegalArgumentException("exit");
         };
-        boolean finishedWithFailure = transactions.execute(() -> {
+        String result = transactions.execute(() -> {
             lockRequest(c.requestId());
             if (move(c, role, "STARTING", "EXITED", exitClass) != 1 || "OK".equals(exitClass)) {
-                return false;
+                return null;
+            }
+            if (real() && (scoredScenes(c) || EDIT.equals(c.kind()) && scored(c)) && runnableLocked(c)) {
+                if (scoredScenes(c) && selectSavedScenes(c)) {
+                    return "ADOPTED";
+                }
+                if (real() && EDIT.equals(c.kind()) && scored(c)) {
+                    String selected = selectEditLocked(c, edits.read(c.jobId()), null, null, Map.of());
+                    if (selected != null) {
+                        return selected;
+                    }
+                }
             }
             boolean paused = countFailure(c);
             if (real() && !paused && STAGE.equals(c.kind()) && "FAILED".equals(exit)) {
                 approvals.recordContractRetry(c.requestId(), c.prepared().session().owner().stepId(),
                         c.jobId(), c.attempt(), c.epoch());
             }
-            return true;
+            return "REJECTED";
         });
-        if (finishedWithFailure) {
-            release(c);
+        if (result != null) {
+            finishPlanningSubmission(c, result);
         }
     }
 
@@ -689,11 +701,16 @@ public class LocalWorkerHub {
         Outcome outcome;
         if (!real()) {
             outcome = flow.adoptPublished(c.prepared());
-        } else if (c.prepared().session().stage() == ProductionStage.SCENES && scored(c)) {
-            outcome = flow.adoptPublishedWithReview(c.prepared(), () -> guardAdoption(c), review -> {
-                recordQuality(c, quality(c, WorkerQualityReview.Kind.SCENES, review.payload()), review.identity().inputSha256());
-                recordAdopted(c);
-            });
+        } else if (scoredScenes(c)) {
+            try {
+                boolean adopted = flow.selectScenes(c.prepared(), () -> guardAdoption(c),
+                        reviewed -> chooseScenes(c, reviewed), () -> approvals.completeSingle(
+                                c.requestId(), c.approvalVersion(), c.task()));
+                release(c);
+                return adopted ? "ADOPTED" : "REVISION_REQUIRED";
+            } catch (IOException | IllegalArgumentException | tools.jackson.core.JacksonException invalid) {
+                return invalidScenes(c);
+            }
         } else {
             outcome = flow.adoptPublished(c.prepared(), () -> guardAdoption(c), () -> recordAdopted(c));
         }
@@ -722,9 +739,11 @@ public class LocalWorkerHub {
         EditTasks.Task task = edits.read(c.jobId());
         EditPlan plan;
         String planSha256;
+        String planJson;
         try {
             byte[] bytes = readResult(exchange.resolve(EDIT_RESULTS).resolve(c.name()));
             planSha256 = LocalWorkerProtocol.sha256(bytes);
+            planJson = new String(bytes, StandardCharsets.UTF_8);
             plan = strict.readValue(bytes, EditPlan.class);
         } catch (IOException | RuntimeException invalid) {
             return rejectEdit(c, task, "UNREADABLE_PLAN");
@@ -756,6 +775,13 @@ public class LocalWorkerHub {
             return rejectEdit(c, task, review.review().reason(
                     mapper.engine(c.kind(), c.jobId(), c.attempt(), c.epoch(), "CODEX")));
         }
+        if (real() && scored(c)) {
+            if (!com.aistudio.production.contract.PlanningJson.matches(
+                    planJson, planSha256)) {
+                return rejectEdit(c, task, "INVALID_PLAN_ENCODING");
+            }
+            return selectEdit(c, task, planJson, review, assessment);
+        }
         if (!edits.apply(task.id(), plan, () -> {
             if (real()) {
                 guardAdoption(c);
@@ -780,6 +806,173 @@ public class LocalWorkerHub {
         lastAdoptedEdit.put(c.instance(), c.token());
         log.info("Edit plan revision {} of request {} applied after Codex review", task.revision(), task.requestId());
         return "ADOPTED";
+    }
+
+    private boolean scoredScenes(Claimed c) {
+        return real() && c.prepared() != null && c.prepared().session().stage() == ProductionStage.SCENES && scored(c);
+    }
+
+    private PlanningCandidates.Scope candidateScope(Claimed c, long id, String inputHash, String contract) {
+        var scope = approvals.scope(c.requestId());
+        String policy = com.aistudio.content.command.CanonicalJson.sha256(Map.of(
+                "policy", scope.policySha(), "profile", scope.profileSha(), "contract", contract));
+        return new PlanningCandidates.Scope(c.requestId(), c.kind(), id, inputHash, policy);
+    }
+
+    private static PlanningCandidates.Run candidateRun(Claimed c) {
+        return new PlanningCandidates.Run(c.jobId(), c.attempt(), c.epoch());
+    }
+
+    private boolean canRetryCandidate(Claimed c) {
+        var task = mapper.task(c.requestId(), c.task());
+        return approvals.scope(c.requestId()).level() == RealWorkerApprovals.Level.L2
+                && task != null && task.failureNo() < task.failureLimit() + task.approvedRetries()
+                && (!STAGE.equals(c.kind()) || c.attempt()
+                    < com.aistudio.production.execution.ExecutionProperties.MAX_ATTEMPTS);
+    }
+
+    private void spendCandidateRetry(Claimed c) {
+        var task = mapper.task(c.requestId(), c.task());
+        if (mapper.countFailure(task.id(), task.version()) != 1) {
+            throw new IllegalStateException("Planning retry allowance changed");
+        }
+    }
+
+    private void publishCandidate(Claimed c) {
+        for (String role : c.roles()) {
+            if (move(c, role, "EXITED", "PUBLISHED", null) != 1) {
+                throw new IllegalStateException("Planning result is no longer eligible");
+            }
+        }
+    }
+
+    private void selectCandidate(Claimed c, PlanningCandidates candidates, PlanningCandidates.Scope scope,
+            PlanningCandidates.Candidate selected) {
+        candidates.select(scope, selected, candidateRun(c));
+        var run = selected.run();
+        for (String role : c.roles()) {
+            if (mapper.move(c.kind(), run.job(), run.attempt(), run.epoch(), role, "PUBLISHED", "ADOPTED", null) != 1) {
+                throw new IllegalStateException("Selected planning review is no longer available");
+            }
+        }
+    }
+
+    private boolean selectSavedScenes(Claimed c) {
+        return flow.selectSavedScenes(c.prepared(), () -> guardAdoption(c), reviewed -> chooseScenes(c, reviewed),
+                () -> approvals.completeSingle(c.requestId(), c.approvalVersion(), c.task()));
+    }
+
+    private com.aistudio.production.execution.WorkerStageAdoption.ScenesCandidate chooseScenes(Claimed c,
+            com.aistudio.production.contract.WorkerExchange.Review reviewed) {
+        var identity = c.prepared().identity();
+        var scope = candidateScope(c, identity.stepId(), identity.inputSha256(), c.prepared().instructionsVersion());
+        var candidates = approvals.planningCandidates();
+        if (reviewed != null) {
+            var assessment = quality(c, WorkerQualityReview.Kind.SCENES, reviewed.payload());
+            Integer score = (Integer) assessment.get("score");
+            candidates.save(scope, candidateRun(c), reviewed.draftSha256(), reviewed.payload(), reviewed.payload(), score);
+            recordQuality(c, assessment, identity.inputSha256());
+            publishCandidate(c);
+            if (score != null && score < PlanningCandidates.TARGET_SCORE && canRetryCandidate(c)) {
+                spendCandidateRetry(c);
+                return null;
+            }
+        } else if (canRetryCandidate(c)) {
+            return null;
+        }
+        var selected = candidates.best(scope);
+        if (selected == null) {
+            return null;
+        }
+        if (reviewed == null) {
+            mark(c, "AUTHORIZED", "CANCELLED");
+            mark(c, "EXITED", "REJECTED");
+        }
+        selectCandidate(c, candidates, scope, selected);
+        return new com.aistudio.production.execution.WorkerStageAdoption.ScenesCandidate(selected.run().job(),
+                selected.authorHash(), selected.reviewHash(), selected.body());
+    }
+
+    private String invalidScenes(Claimed c) {
+        try {
+            if (selectSavedScenes(c)) {
+                release(c);
+                return "ADOPTED";
+            }
+        } catch (IllegalArgumentException invalid) {
+            log.warn("Stored scenes could not be selected for request {}", c.requestId());
+        }
+        fail(c, Failure.RESULT_INVALID);
+        return "RESULT_INVALID";
+    }
+
+    private String selectEdit(Claimed c, EditTasks.Task task, String plan, EditReview.Envelope review,
+            Map<String, Object> assessment) {
+        String status = transactions.execute(() -> {
+            guardAdoption(c);
+            return selectEditLocked(c, task, plan, review, assessment);
+        });
+        if (status != null) {
+            finishPlanningSubmission(c, status);
+        }
+        return status;
+    }
+
+    private String selectEditLocked(Claimed c, EditTasks.Task task, String plan, EditReview.Envelope review,
+            Map<String, Object> assessment) {
+        var scope = candidateScope(c, task.id(), task.inputSha256(), "edit-plan-1");
+        var candidates = approvals.planningCandidates();
+        if (plan != null) {
+            Integer score = (Integer) assessment.get("score");
+            candidates.save(scope, candidateRun(c), review.planSha256(),
+                    com.aistudio.production.contract.PlanningJson.encode(review).json(),
+                    plan, score);
+            recordQuality(c, assessment, review.planSha256());
+            publishCandidate(c);
+            if (score != null && score < PlanningCandidates.TARGET_SCORE && canRetryCandidate(c)) {
+                spendCandidateRetry(c);
+                return "REVISION_REQUIRED";
+            }
+        }
+        var selected = candidates.best(scope);
+        if (selected == null) {
+            return null;
+        }
+        if (plan == null && canRetryCandidate(c)) {
+            spendCandidateRetry(c);
+            mark(c, "AUTHORIZED", "CANCELLED");
+            mark(c, "EXITED", "REJECTED");
+            return "REVISION_REQUIRED";
+        }
+        var selectedPlan = strict.readValue(selected.body(), EditPlan.class);
+        var selectedReview = strict.readValue(selected.review(), EditReview.Envelope.class);
+        if (!com.aistudio.production.contract.PlanningJson.matches(selected.review(), selected.reviewHash())
+                || !EditReview.problems(selectedReview, task, selected.authorHash()).isEmpty()
+                || selectedReview.review().verdict() != EditReview.Verdict.PASS
+                || !com.aistudio.production.contract.PlanningJson.matches(selected.body(), selected.authorHash())
+                || !EditPlanValidator.validate(EditTasks.input(task, json), task.requestId(), task.revision(),
+                        selectedPlan).isEmpty()) {
+            throw new IllegalArgumentException("Stored edit plan is no longer valid");
+        }
+        if (plan == null) {
+            mark(c, "AUTHORIZED", "CANCELLED");
+            mark(c, "EXITED", "REJECTED");
+        }
+        var encoded = new com.aistudio.production.contract.PlanningJson.Encoded(selected.body(), selected.authorHash());
+        if (!edits.applyLocked(task.id(), encoded, () -> {
+            selectCandidate(c, candidates, scope, selected);
+            approvals.completeSingle(c.requestId(), c.approvalVersion(), c.task());
+        })) {
+            throw new IllegalStateException("Edit revision no longer eligible for selection");
+        }
+        return "ADOPTED";
+    }
+
+    private void finishPlanningSubmission(Claimed c, String status) {
+        release(c);
+        if (EDIT.equals(c.kind()) && "ADOPTED".equals(status)) {
+            lastAdoptedEdit.put(c.instance(), c.token());
+        }
     }
 
     private boolean scored(Claimed c) {
@@ -831,6 +1024,12 @@ public class LocalWorkerHub {
     }
 
     private String rejectEdit(Claimed c, EditTasks.Task task, String reason) {
+        if (real() && scored(c) && runnable(c)) {
+            String selected = selectEdit(c, task, null, null, Map.of());
+            if (selected != null) {
+                return selected;
+            }
+        }
         transactions.run(() -> {
             lockRequest(c.requestId());
             edits.reject(task.id(), reason);
@@ -879,6 +1078,8 @@ public class LocalWorkerHub {
             case "RESULT_INVALID" -> {
                 if (EDIT.equals(c.kind())) {
                     rejectEdit(c, edits.read(c.jobId()), "RESULT_INVALID");
+                } else if (scoredScenes(c) && runnable(c)) {
+                    invalidScenes(c);
                 } else {
                     fail(c, Failure.RESULT_INVALID);
                 }

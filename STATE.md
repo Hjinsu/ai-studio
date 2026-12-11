@@ -1,5 +1,23 @@
 # 작업 상태
 
+## 2026-12-11 · V2-05C V8 · SCENES·EDIT 자동 채택 및 MYBOX 모의 종단 간 검증
+
+- 상태 **IMPLEMENTED**. Codex, `C:/AI-Studio/app-v8`, `feat/v2-05c-v8-automation`, 기준 `9bcee4e`, [Draft PR #39](https://github.com/Hjinsu/ai-studio/pull/39). 이 항목이 포함된 커밋이 회사 PC 구현 인수점이다.
+- `LocalWorkerHub`, `PlanningCandidates`, `UserWorkerFlow`, `WorkerStageAdoption`, `ManualWorkerExchange`와 mapper, `EditTasks`에서 SCENES·EDIT의 검증된 결과를 저장하고, 기존 재시도 범위 내 80점 목표를 적용한다. 목표 도달 또는 한도 소진 시 최고점(동점이면 최초 저장)을 채택한다. SCENES는 현재 lease의 최종 결정이 원본 교환을 참조하고, EDIT는 동일 revision 안에서 선택된 계획 원문 해시와 PASS 검수 실행을 렌더에 연결한다.
+- `V32__v8_planning_candidates.sql`과 DB 권한 템플릿에서 원본 검수와 현재 채택 실행의 연결을 추가했다. SCENES의 이전 교환은 현재 lease·입력·선택·결과 해시를 대조하는 추가 조건을 충족해야 한다. 기존 migration 파일과 전문가 프롬프트 변경 없음. V32는 격리 MariaDB에만 적용했다.
+- `LocalWorkerE2eIT`, 모의 FINAL Vision·MYBOX 도우미, `MyboxDeliveryTest`에서 소재 발굴부터 동일 요청의 FFmpeg 합성 MP4와 모의 MYBOX 저장까지 확인했다. 운영 형식 모의 Vision은 같은 영상 해시의 샘플 입력으로 응답한다. 실제 MYBOX 전송 없이 중복 실행 시 한 번만 전달하는지 검증했다.
+- Java 21 `gradlew.bat :backend:test :backend:integrationTest :backend:bootJar`의 전체 단위 686건 중 682 통과·4 건너뜀. 초기 전체 통합 412건 중 404 통과·7 실패·1 건너뜀. 6건은 V32 기대값 및 SCENES 참조 회귀 검증을 수정했고, 1건은 구형 `ProductMediaIT` 초기화에 필요한 별도 V2-04 미디어 fixture가 회사 PC에 없어 발생했다.
+- 최종 수정 뒤 `gradlew.bat :backend:test --tests '*MigrationConventionTest' :backend:integrationTest --tests '*DatabaseUpgradeIT' --tests '*DatabaseBootstrapIT' --tests '*ContentUpgradeIT' --tests '*PlanningExecutionIT.selectsAnEarlierScenesExchangeOnlyThroughTheCurrentLease' --tests '*RealWorkerApprovalsIT' --tests '*LocalWorkerE2eIT' :backend:bootJar` 성공. 격리 MariaDB 통합 19건 통과. 변경분 비밀정보 검사와 diff 검사 통과.
+- 최신 CI는 [PR Checks](https://github.com/Hjinsu/ai-studio/pull/39/checks)에서 해당 커밋 기준으로 확인한다. 다음 단계는 별도 세션 독립 리뷰와 사용자 최종 승인이다. 운영 DB 변경·실제 제작·유료 호출·공개 게시·배포·PR 병합 없음.
+
+## 2026-12-11 · V2-05C V8 · 회사 PC 인수 및 Windows CI 수정
+
+- 상태 **부분 구현**. Codex. Draft PR #39의 원격 HEAD `9bcee4e`, `feat/v2-05c-v8-automation`. 깨끗한 `C:/AI-Studio/app-v8`을 `05ffe33`에서 fast-forward했다. 기존 운영 worktree의 로컬 변경을 보존했다.
+- 기준 HEAD CI는 7개 중 6개 성공. Windows 백엔드의 `MyboxDeliveryTest`가 임시 경로의 미디어 저장소 검증에서 IOException으로 실패했다. 테스트의 `WorkspaceMediaStore`와 `MyboxDelivery` 양쪽에 같은 실제 경로를 전달했다.
+- Java 21 `gradlew.bat :backend:test --tests '*MyboxDeliveryTest'` 성공(2건). 수정본 원격 CI 및 전체 최종 테스트는 미실행. 신규 migration 없음. 운영 DB 접근, 실제 제작 및 외부 공급자 호출 없음.
+- SCENES의 현재 lease·시도 제한과 EDIT의 현재 revision·검수 해시 제한을 유지하면서 이전 후보를 채택하려면 별도의 원본 참조가 필요하다. 제안을 DECISIONS.md에 남겼다. 승인 후 SCENES·EDIT 후보 저장 및 선택과 회귀 테스트를 구현하고, 운영 형식 모의 Vision과 모의 MYBOX를 한 제작 요청에 연결해 검증한 뒤 전체 테스트와 최신 HEAD CI를 확인한다.
+- 이 인수 변경은 worktree에 보존했다. 요청에서 커밋·푸시 시점을 작업 완료 또는 사용량 소진으로 지정했다.
+
 ## 2026-12-11 · V2-05C V8 · IMAGE·VIDEO 점수 기반 재생성과 채택
 
 - 상태 **부분 구현**. 기준 `138f502`, Draft PR #39, `feat/v2-05c-v8-automation`, 작업 트리 `C:/AI-Studio/app-v8`. 앞 세션의 계약 전환과 모의 MYBOX 전송 테스트 변경을 보존했다.

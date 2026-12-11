@@ -463,6 +463,10 @@ public class RealWorkerApprovals {
         return com.aistudio.production.content.ExpertPrompts.VERSION_8_1.equals(expertVersion(requestId));
     }
 
+    PlanningCandidates planningCandidates() {
+        return new PlanningCandidates(jdbc);
+    }
+
     void recordQuality(long requestId, Map<String, ?> details) {
         audit.record(Actor.system(), "V8_WORKER_QUALITY_RECORDED", "production_request", requestId, details);
     }

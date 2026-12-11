@@ -50,6 +50,7 @@ import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.contract.ProductionSpec;
 import com.aistudio.production.discovery.DiscoveryFixtures;
 import com.aistudio.production.execution.ProductionExecutor;
+import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.stage.fake.FakeWorkerAuthor;
 import com.aistudio.production.stage.fake.PlanningFixtures;
 import com.aistudio.security.AdminAccountService;
@@ -101,7 +102,8 @@ class LocalWorkerE2eIT {
         registry.add("spring.flyway.user", () -> DB.server().user());
         registry.add("spring.flyway.password", () -> DB.server().password());
         // resolved once: a supplier is called again for every bean that reads the property
-        String media = temp("ai-studio-lw-media-").toString();
+        storage = temp("ai-studio-lw-media-");
+        String media = storage.toString();
         String documents = documents();
         registry.add("ai-studio.production.media.storage-root", () -> media);
         registry.add("ai-studio.production.worker.exchange-root", () -> exchange().toString());
@@ -124,6 +126,7 @@ class LocalWorkerE2eIT {
     }
 
     private static Path exchange;
+    private static Path storage;
 
     private static synchronized Path exchange() {
         if (exchange == null) {
@@ -322,6 +325,11 @@ class LocalWorkerE2eIT {
     @Autowired ProductionExecutor executor;
     @Autowired LocalWorkerHub hub;
     @Autowired JsonMapper json;
+    @Autowired org.springframework.context.ApplicationContext application;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    com.aistudio.production.media.product.AttemptRender attemptRender;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean VisionTasks vision;
+    private static final String MOCK_FINAL_MODEL = "mock-final-vision";
     private final JdbcTemplate jdbc = new JdbcTemplate(DB.dataSource());
     private AdminPrincipal admin;
 
@@ -352,6 +360,9 @@ class LocalWorkerE2eIT {
 
         assumeTrue(FFMPEG != null, "real FFmpeg media environment not configured");
         // RENDER waits for Claude's edit plan from the local Worker, then renders it
+        if (!legacyEdit) {
+            mockOperationalFinalVision(id);
+        }
         Instant end = Instant.now().plus(Duration.ofMinutes(4));
         String instance = jdbc.queryForObject("SELECT DISTINCT worker_instance FROM worker_run WHERE "
                 + "production_request_id = ?", String.class, id);
@@ -413,7 +424,10 @@ class LocalWorkerE2eIT {
         assertThat(hub.submitted("another-instance", editToken)).isEqualTo("UNKNOWN");
         assertThat(hub.submitted(instance, editToken)).isEqualTo("ADOPTED");
         verifyEdit(id, content);
-        verifyQualityExchange(id, media, content);
+        verifyQualityExchange(id, media, content, legacyEdit);
+        if (!legacyEdit) {
+            com.aistudio.production.api.MockMyboxDelivery.verify(jdbc, application, json, storage, id, content);
+        }
         BigDecimal cost = new BigDecimal(body(PATH + "/" + id).path("recognizedKrw").asString());
         assertThat(cost).isLessThanOrEqualTo(new BigDecimal("3000"));
         assertThat(cost).isEqualByComparingTo(jdbc.queryForObject("SELECT SUM(r.recognized_cost_krw) FROM "
@@ -426,7 +440,34 @@ class LocalWorkerE2eIT {
                 + "production_request_id = ?", String.class, id)), Duration.ofSeconds(20), () -> describe(id));
     }
 
-    private void verifyQualityExchange(long id, JsonNode media, byte[] mp4) throws Exception {
+    private void mockOperationalFinalVision(long requestId) throws Exception {
+        org.mockito.Mockito.doReturn(true).when(vision).ready(requestId);
+        org.mockito.Mockito.doAnswer(call -> {
+            com.aistudio.production.contract.MediaStageWork.Context context = call.getArgument(0);
+            assertThat(context.owner().requestId()).isEqualTo(requestId);
+            assertThat(context.stage()).isEqualTo(ProductionStage.QC);
+            String hash = call.getArgument(2);
+            List<String> checks = call.getArgument(3);
+            List<VisionTasks.Image> samples = call.getArgument(6);
+            assertThat(samples).hasSize(6).allMatch(sample -> sample.bytes().length > 0);
+            var input = new VisionTasks.Input(VisionTasks.SCHEMA, MOCK_FINAL_MODEL, "QC", "FINAL", hash, checks,
+                    call.getArgument(4), call.getArgument(5), java.util.stream.IntStream.range(0, samples.size())
+                            .mapToObj(i -> new VisionTasks.Attachment("image-%02d.jpg".formatted(i),
+                                    sha256(samples.get(i).bytes()), samples.get(i).atMs())).toList());
+            String inputHash = com.aistudio.production.contract.PlanningJson.encode(input).hash();
+            var verdict = new VisionTasks.Result(VisionTasks.SCHEMA, inputHash, "PASS",
+                    checks.stream().collect(java.util.stream.Collectors.toMap(check -> check, check -> "PASS")),
+                    "Mock response to the sampled final video");
+            assertThat(VisionTasks.valid(input, inputHash, verdict)).isTrue();
+            return new VisionTasks.Review(input, verdict);
+        }).when(vision).request(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq("FINAL"),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyList(),
+                org.mockito.ArgumentMatchers.anyList(), org.mockito.ArgumentMatchers.anyMap(),
+                org.mockito.ArgumentMatchers.anyList());
+        com.aistudio.production.media.product.MockFinalVision.useOperational(attemptRender, requestId);
+    }
+
+    private void verifyQualityExchange(long id, JsonNode media, byte[] mp4, boolean legacyEdit) throws Exception {
         var edit = json.readTree(frozenEdit(id).get("input_json").toString());
         var quality = edit.path("quality");
         assertThat(quality.size()).isEqualTo(edit.path("shots").size() * 2);
@@ -450,8 +491,13 @@ class LocalWorkerE2eIT {
         assertThat(appliedEdit.path("codexReview").path("verdict").asString()).isEqualTo("PASS");
         assertThat(appliedEdit.path("codexReview").path("planSha256")).isEqualTo(appliedEdit.path("planSha256"));
         assertThat(manifest.path("finalVision").path("input").path("mediaSha256").asString()).isEqualTo(sha256(mp4));
-        assertThat(manifest.path("finalVision").path("semanticChecksPending").isArray()).isTrue();
-        assertThat(manifest.path("technicalQcSha256").asString()).matches("[0-9a-f]{64}");
+        if (legacyEdit) {
+            assertThat(manifest.path("finalVision").path("semanticChecksPending").isArray()).isTrue();
+            assertThat(manifest.path("technicalQcSha256").asString()).matches("[0-9a-f]{64}");
+        } else {
+            assertThat(manifest.path("finalVision").path("input").path("model").asString()).isEqualTo(MOCK_FINAL_MODEL);
+            assertThat(manifest.path("finalVision").path("result").path("verdict").asString()).isEqualTo("PASS");
+        }
     }
 
     private long draftCount() throws IOException {

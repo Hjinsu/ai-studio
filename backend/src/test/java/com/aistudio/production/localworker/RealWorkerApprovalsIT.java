@@ -272,7 +272,50 @@ class RealWorkerApprovalsIT {
         verifyVisionExchange(actor, admin.id());
         verifyAutomaticPolicy(actor);
         verifyContractRetry(actor);
+        verifyPlanningCandidates(actor);
         READY.set(false);
+    }
+
+    private void verifyPlanningCandidates(Actor actor) {
+        long request = request(actor);
+        var candidates = approvals.planningCandidates();
+        transactions.run(() -> {
+            control.shared();
+            mapper.lockRequest(request);
+            for (String stage : List.of("SCENES", "EDIT")) {
+                String kind = "EDIT".equals(stage) ? "EDIT" : "STAGE";
+                long scopeId = 5000 + request;
+                mapper.addTask(request, stage, 2);
+                long task = mapper.task(request, stage).id();
+                var scope = new PlanningCandidates.Scope(request, kind, scopeId, EVIDENCE, EVIDENCE);
+                List<Integer> scores = List.of(77, 77, 69);
+                for (int i = 0; i < scores.size(); i++) {
+                    var run = new PlanningCandidates.Run(scopeId + (kind.equals("STAGE") ? i : 0),
+                            kind.equals("STAGE") ? i + 1 : 1, i + 1);
+                    mapper.authorize(request, task, kind, run.job(), run.attempt(), run.epoch(), "CODEX", "fixture", 1);
+                    assertThat(mapper.move(kind, run.job(), run.attempt(), run.epoch(), "CODEX", "AUTHORIZED", "EXITED",
+                            "OK")).isEqualTo(1);
+                    String verdict = PlanningJson.encode(Map.of("verdict", "PASS", "attempt", i + 1)).json();
+                    candidates.save(scope, run, EVIDENCE, verdict, verdict, scores.get(i));
+                    assertThat(mapper.move(kind, run.job(), run.attempt(), run.epoch(), "CODEX", "EXITED", "PUBLISHED",
+                            null)).isEqualTo(1);
+                }
+                var winner = candidates.best(scope);
+                assertThat(winner.score()).isEqualTo(77);
+                assertThat(winner.run().epoch()).isEqualTo(1);
+                assertThat(candidates.best(new PlanningCandidates.Scope(request, kind, scopeId, EVIDENCE,
+                        "0".repeat(64)))).isNull();
+                assertThat(candidates.best(new PlanningCandidates.Scope(request, kind, scopeId + 1, EVIDENCE,
+                        EVIDENCE))).isNull();
+                long decidingJob = kind.equals("STAGE") ? scopeId + 2 : scopeId;
+                candidates.select(scope, winner, new PlanningCandidates.Run(decidingJob, kind.equals("STAGE") ? 3 : 1, 3));
+                assertThat(jdbc.queryForObject("""
+                        SELECT deciding.lease_epoch FROM v8_planning_candidate c
+                        JOIN worker_run deciding ON deciding.id = c.selected_by_run_id WHERE c.id = ?
+                        """, Integer.class, winner.id())).isEqualTo(3);
+                assertThat(candidates.best(scope).run().epoch()).isEqualTo(2);
+            }
+        });
     }
 
     private void verifyContractRetry(Actor actor) {

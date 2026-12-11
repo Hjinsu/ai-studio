@@ -129,30 +129,34 @@ public class EditTasks {
     }
 
     public boolean apply(long taskId, EditPlan plan, Runnable guard, Runnable recordAdoption) {
-        var encoded = PlanningJson.encode(plan);
         return transactions.execute(() -> {
             guard.run();
-            Task task = read(taskId);
-            jdbc.queryForObject("SELECT id FROM production_request WHERE id = ? FOR UPDATE", Long.class,
-                    task.requestId());
-            var grants = jdbc.queryForList("""
+            return applyLocked(taskId, PlanningJson.encode(plan), recordAdoption);
+        });
+    }
+
+    /** The caller holds the current request and validates the execution grant. */
+    public boolean applyLocked(long taskId, PlanningJson.Encoded encoded, Runnable recordAdoption) {
+        Task task = read(taskId);
+        jdbc.queryForObject("SELECT id FROM production_request WHERE id = ? FOR UPDATE", Long.class,
+                task.requestId());
+        var grants = jdbc.queryForList("""
                     SELECT state FROM request_automation_grant WHERE production_request_id = ? FOR UPDATE
-                    """, String.class, task.requestId());
-            Task latest = current(task.requestId());
-            if (!grants.equals(List.of("ACTIVE")) || latest == null || latest.id() != taskId || !"ISSUED".equals(latest.state())) {
-                return false;
-            }
-            if (jdbc.update("""
+                """, String.class, task.requestId());
+        Task latest = current(task.requestId());
+        if (!grants.equals(List.of("ACTIVE")) || latest == null || latest.id() != taskId || !"ISSUED".equals(latest.state())) {
+            return false;
+        }
+        if (jdbc.update("""
                     UPDATE production_edit_task SET state = 'APPLIED', plan_json = ?, plan_sha256 = ?,
                         updated_at = UTC_TIMESTAMP(6)
                     WHERE id = ? AND state = 'ISSUED'
-                    """, encoded.json(), encoded.hash(), taskId) != 1) {
-                return false;
-            }
-            recordAdoption.run();
-            resume(task.requestId(), PENDING);
-            return true;
-        });
+                """, encoded.json(), encoded.hash(), taskId) != 1) {
+            return false;
+        }
+        recordAdoption.run();
+        resume(task.requestId(), PENDING);
+        return true;
     }
 
     /**
