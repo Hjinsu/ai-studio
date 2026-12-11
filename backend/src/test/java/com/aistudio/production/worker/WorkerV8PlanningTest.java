@@ -39,7 +39,7 @@ class WorkerV8PlanningTest {
     @Test
     void onlyTheNewAuthorOmitsDurationAndUsesAProgramCalculatedPlanEstimate() {
         var stage = ProductionStage.SCRIPT;
-        var version = com.aistudio.production.content.ExpertPrompts.VERSION_8_2;
+        var version = com.aistudio.production.content.ExpertPrompts.VERSION_8_3;
         assertThat(WorkerV8Planning.schema(stage, true, version).get("required").toString())
                 .doesNotContain("estimatedDurationMs");
         assertThat(WorkerV8Planning.schema(stage, true).get("required").toString())

@@ -1007,9 +1007,13 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
         if (batch.responseHash() == null || batch.responseHash().isBlank()) {
             throw new IllegalStateException("No verified discovery response hash for request " + locked.id());
         }
-        List<CatalogEntry> catalog = discovery.port().catalog(locked.id(), response.candidates());
-        List<EvaluatedCandidate> fresh = DiscoverySelections.merge(batch.candidates(),
-                discovery.evaluator().evaluate(input, response, catalog));
+        var profile = media == null ? null : media.workerProfile(locked.id());
+        var expert = profile == null || profile.prompts() == null ? null : profile.prompts().expertPrompts();
+        List<EvaluatedCandidate> fresh = expert != null
+                && com.aistudio.production.content.ExpertPrompts.expertReviewed(expert.version())
+                ? batch.candidates()
+                : DiscoverySelections.merge(batch.candidates(), discovery.evaluator().evaluate(input, response,
+                        discovery.port().catalog(locked.id(), response.candidates())));
         List<EvaluatedCandidate> ranked = DiscoverySelections.ranked(fresh);
         EvaluatedCandidate chosen;
         if (batch.mode() == Mode.MANUAL) {

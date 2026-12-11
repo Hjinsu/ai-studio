@@ -58,6 +58,8 @@ public final class ExpertPrompts {
     public static final String VERSION_7 = "ifnova-expert-prompts-7";
     public static final String VERSION_8 = "ifnova-expert-prompts-8";
     public static final String VERSION_8_1 = "ifnova-expert-prompts-8-1";
+    public static final String VERSION_8_3 = "ifnova-expert-prompts-8-3";
+    private static final String MANIFEST_8_3_SHA = "20449eefd807b2fdd21a4f415f7676f3b67d6c39aa0d32fa65f05b8653980606";
     public static final String VERSION_8_2 = "ifnova-expert-prompts-8-2";
     private static final String MANIFEST_8_2_SHA = "440ac3be2433f8968e14b82bcb7321fb8c81dba80fd4e387b2982a85839a1870";
     private static final String MANIFEST_8_1_SHA = "037c4c8af184336f2a0814f430059fb5381ab3836389844567a9b3a0941720d9";
@@ -167,7 +169,15 @@ public final class ExpertPrompts {
     }
 
     public static boolean scoredV8(String version) {
-        return VERSION_8_1.equals(version) || VERSION_8_2.equals(version);
+        return VERSION_8_1.equals(version) || untimedV8(version);
+    }
+
+    public static boolean untimedV8(String version) {
+        return VERSION_8_2.equals(version) || expertReviewed(version);
+    }
+
+    public static boolean expertReviewed(String version) {
+        return VERSION_8_3.equals(version);
     }
 
     public static boolean isVersion(String version) {
@@ -201,6 +211,9 @@ public final class ExpertPrompts {
         }
         if (VERSION_8.equals(version)) {
             return new Selection(VERSION_8, MANIFEST_8_SHA);
+        }
+        if (expertReviewed(version)) {
+            return new Selection(VERSION_8_3, MANIFEST_8_3_SHA);
         }
         if (VERSION_8_2.equals(version)) {
             return new Selection(VERSION_8_2, MANIFEST_8_2_SHA);
@@ -241,6 +254,7 @@ public final class ExpertPrompts {
             case VERSION_8 -> Pack8.TEXT;
             case VERSION_8_1 -> Pack8Revision.TEXT;
             case VERSION_8_2 -> Pack8ScriptRevision.TEXT;
+            case VERSION_8_3 -> Pack8ExpertReview.TEXT;
             default -> Pack.TEXT;
         };
     }
@@ -393,6 +407,14 @@ public final class ExpertPrompts {
         private static final String ROOT = "/worker/instructions/" + VERSION_8_2 + "/";
         private static final Map<String, String> TEXT = loadRoles(ROOT, MANIFEST_8_2_SHA,
                 key -> key.startsWith("script-") ? read(ROOT, key + ".md") : Pack8Revision.TEXT.get(key));
+    }
+
+    private static final class Pack8ExpertReview {
+        private static final String ROOT = "/worker/instructions/" + VERSION_8_3 + "/";
+        private static final Map<String, String> TEXT = loadRoles(ROOT, MANIFEST_8_3_SHA, key -> switch (key) {
+            case "discover-review", "script-author", "scenes-author", "scenes-review" -> read(ROOT, key + ".md");
+            default -> Pack8ScriptRevision.TEXT.get(key);
+        });
     }
 
     private static Map<String, String> loadRoles(String root, String manifestSha) {

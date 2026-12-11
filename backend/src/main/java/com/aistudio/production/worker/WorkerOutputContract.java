@@ -118,11 +118,19 @@ public final class WorkerOutputContract {
     }
 
     /** Server limits whose field names are shared by the compact and persisted scene contracts. */
-    static String describeV8ScenesRules() {
+    static String describeExpertDiscovery() {
+        Stage legacy = STAGES.get(ProductionStage.DISCOVER);
+        var notes = new java.util.LinkedHashMap<>(legacy.notes());
+        notes.put("candidates[].suggestedScores", "전문가 검수 점수. 서버는 점수 범위를 검사하고 총점과 순위를 계산한다");
+        return withoutManualRun(describe(new Stage(legacy.type(), legacy.maxBytes(), legacy.nullable(), notes)));
+    }
+
+    static String describeV8ScenesRules(boolean expertReviewed) {
         return "Server checks: 1 to " + ScenesReview.MAX_SCENES + " scenes in script order; "
                 + "cover every frozen segment once in the scene list and cover each scene with its shots. "
                 + "Use at most three shots per scene and only supplied character versions and reference views. "
-                + "Do not introduce numbers or unsupported claims in visual text, or depict generated media as real evidence. "
+                + (expertReviewed ? "" : "Do not introduce numbers or unsupported claims in visual text, "
+                        + "or depict generated media as real evidence. ")
                 + "TEXT_TO_VIDEO is disabled. Sound anchors of type SEGMENT or SCREEN_EVENT require a reference.\n";
     }
 

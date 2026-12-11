@@ -384,7 +384,7 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         if (vision && "CLAUDE".equals(engine)) {
             header += CLAUDE_VISION_READER;
         }
-        if (!edit && !vision && ExpertPrompts.VERSION_8_2.equals(instructionsVersion)
+        if (!edit && !vision && ExpertPrompts.untimedV8(instructionsVersion)
                 && planningStage(request) == ProductionStage.SCRIPT) {
             var visible = new java.util.LinkedHashMap<String, Object>(job);
             var promptRequest = (tools.jackson.databind.node.ObjectNode) request.deepCopy();

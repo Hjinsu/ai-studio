@@ -40,12 +40,13 @@ class ContentStrategyPromptTest {
     void v8FreezesTheManifestAndExactNarrationWithoutChangingTheV7Default() {
         var profile = profile("en-US", ContentStrategies.IFNOVA);
         var frozen = WorkerInstructions.freezeAttempts(profile, true, true);
-        var v8 = com.aistudio.production.content.ExpertPrompts.forVersion("ifnova-expert-prompts-8-2");
+        var v8 = com.aistudio.production.content.ExpertPrompts.forVersion("ifnova-expert-prompts-8-3");
         assertThat(frozen.expertPrompts()).isEqualTo(v8);
         assertThat(frozen.narrationStyle()).isEqualTo(com.aistudio.production.content.ExpertPrompts.text(v8, "narration-style"));
         assertThat(frozen.narrationHookStyle()).isEqualTo(com.aistudio.production.content.ExpertPrompts.text(v8, "narration-hook-style"));
         assertThat(frozen.worker().get(ProductionStage.SCENES).text())
-                .contains("Server checks").doesNotContain("dynamicPlan");
+                .contains("Server checks").doesNotContain("dynamicPlan", "Do not introduce numbers");
+        assertThat(frozen.worker().get(ProductionStage.DISCOVER).text()).contains("전문가 검수 점수");
         assertThat(frozen.worker().get(ProductionStage.SCRIPT).text())
                 .doesNotContain("estimatedDurationMs", "180000ms");
         var previous = com.aistudio.production.content.ExpertPrompts.forVersion("ifnova-expert-prompts-8-1");

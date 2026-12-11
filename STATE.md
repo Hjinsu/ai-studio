@@ -1,5 +1,13 @@
 # 작업 상태
 
+## 2026-12-12 · V2-05C V8-3 · Java 검증과 AI 전문가 검수 분리
+
+- 상태 **IMPLEMENTED**. Codex, `fix/v8-ai-validation-boundary`, 운영 기준 `cc3e6be`. 신규 V8 요청은 `ifnova-expert-prompts-8-3`를 동결한다. 기존 프롬프트 매니페스트, 검증 정책과 기존 데이터는 그대로 사용한다.
+- DISCOVER는 전문가가 검수한 최종 후보와 구성 점수로 순위를 계산한다. RESEARCH의 질문·각도 단순 문구 일치, SCRIPT의 수치·가설·인과·근거 없는 표현·유사 대본 검사, SCENES·미디어 재검사의 새 숫자·실제 증거 표현·캐릭터 이름 추측은 신규 계약에서 제외했다. 기존 검수 프롬프트와 단계별 AI 호출을 사용하고 Java는 구조·참조·인용 무결성·명시적 위험·시간·비용·미디어 기술 조건을 검사한다. 기존 후보 채택·재시도·지출 정책을 유지한다. 관련 계약은 `docs/api/worker-v8/README.md`에 기록했다.
+- Java 21 Gradle 표적 단위 테스트 98건 및 격리 MariaDB 통합 3건 통과(실패·skip 0). 통합은 이전 SCENES 후보의 현재 lease 승계 1건 및 로컬 FAKE Worker·FFmpeg 2건이다. `:backend:bootJar`, diff 검사와 gitleaks 통과.
+- 집 PC #7 저장 수정본·RESEARCH·검수 해시를 대조하고 오프라인에서 82점 PASS를 재평가했다. 동결 V8-2는 차단 4건 및 BLOCKED, 신규 V8-3 규칙의 비교 실행은 차단 0건 및 APPROVED. #7 운영 행은 V8-2에 고정되어 있으며 실패 상태·기존 승인 경계를 보존하므로 현행 상태 전이로는 재개할 수 없다.
+- 신규 migration·운영 배포·운영 DB 변경·AI/유료 호출 없음. 다음 단계는 PR CI와 독립 검토다.
+
 ## 2026-12-11 · V2-05C V8 · #12 SCRIPT_BLOCKED 수정
 
 - 상태 **IMPLEMENTED**. Codex, `C:/AI-Studio/app-v8`, `fix/v8-script-contract`, 운영 병합 기준 `c657562`. 새 요청은 `ifnova-expert-prompts-8-2`를 동결한다. 기존 V8/V8-1 리소스와 요청 호환은 보존한다.

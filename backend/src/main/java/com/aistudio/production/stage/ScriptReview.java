@@ -42,14 +42,18 @@ public final class ScriptReview {
             "(?i)[^.!?]*\\b(follow|subscribe|like and share)\\b[^.!?]*[.!?]?");
 
     public Validation review(ScriptInput input, Script script) {
-        return review(input, script, false);
+        return review(input, script, false, false);
     }
 
     public Validation reviewUntimed(ScriptInput input, Script script) {
-        return review(input, script, true);
+        return review(input, script, true, false);
     }
 
-    private Validation review(ScriptInput input, Script script, boolean untimed) {
+    public Validation reviewStructure(ScriptInput input, Script script) {
+        return review(input, script, true, true);
+    }
+
+    private Validation review(ScriptInput input, Script script, boolean untimed, boolean structureOnly) {
         Findings findings = new Findings();
         if (script == null) {
             findings.block("SCRIPT_STRUCTURE", "script", List.of(), "Return a script.");
@@ -68,7 +72,11 @@ public final class ScriptReview {
         }
         Set<String> used = new HashSet<>();
         for (Segment segment : segments) {
-            segment(segment, claims, core, used, findings, untimed);
+            segment(segment, claims, core, used, findings, untimed, structureOnly);
+        }
+        if (structureOnly) {
+            timingRule(script, findings);
+            return findings.validation();
         }
         for (String id : core) {
             if (!used.contains(id)) {
@@ -114,7 +122,7 @@ public final class ScriptReview {
     }
 
     private static void segment(Segment segment, Map<String, Claim> claims, Set<String> core, Set<String> used,
-            Findings findings, boolean untimed) {
+            Findings findings, boolean untimed, boolean structureOnly) {
         String location = "script.segments[" + segment.id() + "]";
         List<Claim> linked = new ArrayList<>();
         for (String id : list(segment.claimIds())) {
@@ -128,6 +136,9 @@ public final class ScriptReview {
                 linked.add(claim);
                 used.add(id);
             }
+        }
+        if (structureOnly) {
+            return;
         }
         boolean fact = linked.stream().anyMatch(claim -> claim.kind() == ClaimKind.FACT);
         Set<String> allowedNumbers = new HashSet<>();

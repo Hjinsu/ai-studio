@@ -46,6 +46,10 @@ public final class ResearchReview {
     }
 
     public Validation review(ResearchInput input, Research research) {
+        return review(input, research, false);
+    }
+
+    Validation review(ResearchInput input, Research research, boolean expertReviewed) {
         Findings findings = new Findings();
         if (research == null) {
             findings.block("RESEARCH_STRUCTURE", "research", List.of(), "Return a research result.");
@@ -54,8 +58,11 @@ public final class ResearchReview {
         boolean fixtureEvidence = PlanningReview.fakeRun(input) && input.evidence() == null;
         TrustedDocuments documents = documents(input);
         Map<String, String> tiers = tiers(input);
-        if (!TextSimilarity.normalized(input.question()).equals(TextSimilarity.normalized(research.question()))
-                || !TextSimilarity.normalized(input.angle()).equals(TextSimilarity.normalized(research.angle()))) {
+        if (expertReviewed && (blank(research.question()) || blank(research.angle()))) {
+            findings.block("RESEARCH_STRUCTURE", "research.question", List.of(), "Return the question and angle.");
+        } else if (!expertReviewed && (!TextSimilarity.normalized(input.question())
+                .equals(TextSimilarity.normalized(research.question()))
+                || !TextSimilarity.normalized(input.angle()).equals(TextSimilarity.normalized(research.angle())))) {
             findings.block("RESEARCH_INPUT_MISMATCH", "research.question", List.of(),
                     "Keep the selected topic's central question and explanation angle.");
         }

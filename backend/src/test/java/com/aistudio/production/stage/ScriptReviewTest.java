@@ -60,6 +60,19 @@ class ScriptReviewTest {
         assertThat(review(base).findings()).isEmpty();
     }
 
+    @Test
+    void expertReviewedScriptKeepsClaimReferencesWithoutGuessingNarrationMeaning() {
+        ScriptInput input = PlanningTestSupport.scriptInput(neutron.research(), List.of());
+        var validator = new ScriptReview();
+        var reviewed = insertAfter("s2", new Segment("x1",
+                "Now imagine NOVA reaching in. The two might meet.", List.of("c3")));
+        assertThat(blocks(validator.reviewUntimed(input, reviewed))).isNotEmpty();
+        assertThat(blocks(validator.reviewStructure(input, reviewed))).isEmpty();
+
+        var broken = insertAfter("s2", new Segment("x1", "Now imagine NOVA reaching in.", List.of("unknown")));
+        assertThat(blocks(validator.reviewStructure(input, broken))).containsExactly("UNKNOWN_CLAIM_REFERENCE");
+    }
+
     // ------------------------------------------------------------------ P2: assertions outside the claim list
 
     @Test

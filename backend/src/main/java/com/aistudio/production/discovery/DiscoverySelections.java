@@ -33,6 +33,20 @@ public final class DiscoverySelections {
         return evaluations.stream().filter(EvaluatedCandidate::eligible).sorted(RANKING).toList();
     }
 
+    /** The V8 expert has already reviewed the list; position remains the persisted candidate ID. */
+    public static List<EvaluatedCandidate> expertScores(Response response) {
+        var result = new java.util.ArrayList<EvaluatedCandidate>();
+        for (int i = 0; i < response.candidates().size(); i++) {
+            var candidate = response.candidates().get(i);
+            var scores = candidate.suggestedScores();
+            int total = scores.interest() + scores.channelFit() + scores.originality()
+                    + scores.visualPotential() + scores.evidencePotential() + scores.costEfficiency();
+            result.add(new EvaluatedCandidate(i + 1, candidate, scores, total, List.of(), List.of(),
+                    candidate.rationale()));
+        }
+        return List.copyOf(result);
+    }
+
     public static Optional<EvaluatedCandidate> best(List<EvaluatedCandidate> evaluations) {
         return ranked(evaluations).stream().findFirst();
     }
