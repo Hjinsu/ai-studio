@@ -39,9 +39,12 @@ public class AttemptPlans implements AttemptMediaWork.Plans {
         if (spec == null) {
             throw MediaFailure.blocked("MEDIA_PLAN_INCOMPLETE", "The request has no production specification");
         }
+        var expert = profile.prompts() == null ? null : profile.prompts().expertPrompts();
+        boolean expertReviewed = expert != null
+                && com.aistudio.production.content.ExpertPrompts.expertReviewed(expert.version());
         return new AttemptMediaWork.Plan(json.readValue(script.bodyJson(), ProductionPlanning.Script.class),
                 script.bodyHash(), spec, PlanningJson.encode(spec).hash(),
-                profile.references() == null ? List.of() : profile.references(), margin);
+                profile.references() == null ? List.of() : profile.references(), margin, expertReviewed);
     }
 
     RealMediaProfile profile(long requestId) {

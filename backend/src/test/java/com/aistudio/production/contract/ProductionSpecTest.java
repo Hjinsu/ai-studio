@@ -71,6 +71,18 @@ class ProductionSpecTest {
     }
 
     @Test
+    void expertReviewedSpecChecksExplicitReferencesAndRiskWithoutReadingPromptMeaning() {
+        Shot a = shot("A", "S1", List.of(NOVA));
+        Shot b = new Shot("B", List.of("S2"), "a studio clock at 9:45", "NOVA on a sign", null, null, 0);
+        var plan = spec(a, b);
+        assertThat(plan.review(SCRIPT, HASH, CATALOG, true).decision()).isEqualTo(Decision.PASS);
+        assertThat(plan.review(SCRIPT, HASH, List.of(), true).findings()).extracting(ProductionSpec.Finding::code)
+                .containsExactly("SPEC_REFERENCE_UNAPPROVED");
+        var risk = new ProductionSpec(HASH, "m", plan.scenes(), null, null, null, List.of("injury"));
+        assertThat(risk.review(SCRIPT, HASH, CATALOG, true).decision()).isEqualTo(Decision.HOLD_HUMAN);
+    }
+
+    @Test
     void theReferenceFileTheStartImageAndTheLengthAreInputIdentity() {
         Shot a = shot("A", "S1", List.of(NOVA));
         String image = ProductionSpec.imageInput(a, CATALOG);

@@ -6,6 +6,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.aistudio.production.content.ExpertPrompts;
 import com.aistudio.production.contract.DiscoveryEvaluator;
 import com.aistudio.production.contract.DiscoveryExecutionPort;
 import com.aistudio.production.contract.PlanningExecutionPort;
@@ -21,6 +22,7 @@ import com.aistudio.production.contract.StepStatus;
 import com.aistudio.production.contract.WorkerDiscoveryRequest;
 import com.aistudio.production.contract.WorkerExchange;
 import com.aistudio.production.discovery.DiscoveryInputs;
+import com.aistudio.production.discovery.DiscoverySelections;
 import com.aistudio.production.discovery.DiscoveryResponseValidator;
 import com.aistudio.production.stage.PlanningReview;
 import com.aistudio.production.worker.WorkerOutputContract;
@@ -142,8 +144,9 @@ public class WorkerStageAdoption {
         DiscoveryInputs.validate(input.discovery());
         var response = readCanonical(body, Response.class);
         DiscoveryResponseValidator.validate(input.discovery(), response);
-        var candidates = evaluator.evaluate(input.discovery(), response,
-                discovery.catalog(owner.requestId(), response.candidates()));
+        var candidates = expertReviewed(owner.requestId()) ? DiscoverySelections.expertScores(response)
+                : evaluator.evaluate(input.discovery(), response,
+                        discovery.catalog(owner.requestId(), response.candidates()));
         discovery.applyWorker(owner, jobId, body, hash, candidates);
         boolean manual = discovery.manualMode(owner.requestId());
         return candidates.stream().anyMatch(candidate -> manual ? candidate.manuallySelectable() : candidate.eligible());
@@ -177,7 +180,7 @@ public class WorkerStageAdoption {
                     : workerScenes(body);
             default -> throw new IllegalArgumentException("Invalid Worker planning stage");
         };
-        var validation = review.getObject().review(stage, input, result);
+        var validation = review.getObject().review(stage, input, result, expertReviewed(owner.requestId()));
         if (validation.blocked()) {
             // The blocking finding codes tell the user what to fix; locations and corrections stay in the review.
             throw new IllegalArgumentException(ProductionPlanning.BLOCKED + " " + validation.findings().stream()
@@ -194,7 +197,8 @@ public class WorkerStageAdoption {
         if (value.spec() == null) {
             throw new IllegalArgumentException("Worker scenes require a production specification");
         }
-        var decision = value.spec().review(input.script(), input.scriptRef().bodyHash(), references(requestId));
+        var decision = value.spec().review(input.script(), input.scriptRef().bodyHash(), references(requestId),
+                expertReviewed(requestId));
         if (decision.decision() == com.aistudio.production.contract.ProductionSpec.Decision.BLOCK) {
             throw new IllegalArgumentException(ProductionPlanning.BLOCKED + " " + decision.findings().stream()
                     .map(com.aistudio.production.contract.ProductionSpec.Finding::code).distinct().sorted().toList());
@@ -287,7 +291,10 @@ public class WorkerStageAdoption {
     private ProductionPlanning.Validation scriptValidation(long requestId, ProductionPlanning.ScriptInput input,
             Script script) {
         var expert = expertProfile(requestId);
-        if (expert != null && com.aistudio.production.content.ExpertPrompts.VERSION_8_2.equals(expert.version())) {
+        if (expert != null && ExpertPrompts.expertReviewed(expert.version())) {
+            return new com.aistudio.production.stage.ScriptReview().reviewStructure(input, script);
+        }
+        if (expert != null && ExpertPrompts.untimedV8(expert.version())) {
             return new com.aistudio.production.stage.ScriptReview().reviewUntimed(input, script);
         }
         return variableLength(review.getObject().review(ProductionStage.SCRIPT, input, script), script,
@@ -384,6 +391,11 @@ public class WorkerStageAdoption {
         var profile = profiles.find(requestId);
         return profile == null ? null
                 : com.aistudio.production.content.ExpertPrompts.fromProfile(profile.json(), profile.hash(), json);
+    }
+
+    private boolean expertReviewed(long requestId) {
+        var expert = expertProfile(requestId);
+        return expert != null && ExpertPrompts.expertReviewed(expert.version());
     }
 
     String verdictPolicy(long requestId) {

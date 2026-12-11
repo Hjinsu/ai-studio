@@ -45,7 +45,12 @@ public final class AttemptMediaWork implements AttemptStageWork {
     private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     /** @param script the approved script body; @param specHash production revision the effects belong to */
     public record Plan(Script script, String scriptHash, ProductionSpec spec, String specHash, List<Reference> catalog,
-            int bucketMarginFrames) {}
+            int bucketMarginFrames, boolean expertReviewed) {
+        public Plan(Script script, String scriptHash, ProductionSpec spec, String specHash, List<Reference> catalog,
+                int bucketMarginFrames) {
+            this(script, scriptHash, spec, specHash, catalog, bucketMarginFrames, false);
+        }
+    }
 
     public interface Plans {
         Plan load(long requestId);
@@ -204,7 +209,7 @@ public final class AttemptMediaWork implements AttemptStageWork {
                 || !PlanningJson.encode(plan.spec()).hash().equals(plan.specHash())) {
             throw new Stop(State.HOLD, "MEDIA_INPUT_CHANGED");
         }
-        ProductionSpec.Review review = plan.spec().review(plan.script(), plan.scriptHash(), plan.catalog());
+        ProductionSpec.Review review = plan.spec().review(plan.script(), plan.scriptHash(), plan.catalog(), plan.expertReviewed());
         if (review.decision() == ProductionSpec.Decision.BLOCK) {
             throw new Stop(State.HOLD, "MEDIA_SPEC_BLOCKED");
         }
