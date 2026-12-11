@@ -1171,6 +1171,243 @@ paths:
       parameters: [{"name":"contentId","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Id"}},{"name":"revisionNo","in":"path","required":true,"schema":{"type":"integer","minimum":1}}]
       tags: ["contents"]
 
+  /api/v1/operating-worker:
+    get:
+      operationId: getOperatingWorkerStatus
+      summary: Read the registered environment and this boot's start confirmation
+      tags: [Production]
+      security:
+        - sessionCookie: []
+      responses:
+        '200': { $ref: '#/components/responses/OperatingWorkerStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/operating-worker/start-confirmation:
+    post:
+      operationId: confirmOperatingWorkerStart
+      summary: Confirm the current boot of the registered operating worker
+      tags: [Production]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [bootId]
+              properties:
+                bootId: { type: string, format: uuid }
+      responses:
+        '200': { $ref: '#/components/responses/OperatingWorkerStatus' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/execution-policy:
+    get:
+      operationId: getRealWorkerPolicy
+      summary: Read the REAL Worker execution policy with what an approval needs
+      tags: [Production]
+      security: [{sessionCookie: []}]
+      responses:
+        '200': { $ref: '#/components/responses/RealWorkerPolicyOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: setRealWorkerPolicy
+      summary: Set an independently verified REAL Worker policy or turn execution off
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, level]
+              properties:
+                version: { type: integer, minimum: 0 }
+                level: { type: string, enum: ['OFF', L1, L2] }
+                readinessSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+                expiresAt: { type: string, format: date-time }
+                engines:
+                  description: AIs approved for REAL runs; each must be ready now. Omitted approves both (V25 behavior).
+                  type: array
+                  minItems: 1
+                  maxItems: 2
+                  items: { type: string, enum: [CLAUDE, CODEX] }
+      responses:
+        '200': { $ref: '#/components/responses/RealWorkerPolicy' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/requests/{id}/single-trial:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    post:
+      operationId: grantRealWorkerSingleTrial
+      summary: Grant one trial exchange for an existing REAL request and one task
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [task, featureVersion, expiresAt]
+              properties:
+                task: { type: string, enum: [DISCOVER, RESEARCH, SCRIPT, SCENES, EDIT] }
+                featureVersion: { type: integer, minimum: 0 }
+                expiresAt: { type: string, format: date-time }
+      responses:
+        '204': { description: The one trial grant was recorded or replayed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/ai-engines:
+    get:
+      operationId: getAiEngines
+      summary: Read the default AI engine mode and each AI's availability
+      tags: [Production]
+      security: [{sessionCookie: []}]
+      responses:
+        '200': { $ref: '#/components/responses/AiEngineOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/operating-worker/ai-engines/default-mode:
+    post:
+      operationId: setAiEngineDefaultMode
+      summary: Set the AI engine mode new requests take
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, mode]
+              properties:
+                version: { type: integer, minimum: 0 }
+                mode: { $ref: '#/components/schemas/AiEngineMode' }
+      responses:
+        '200': { $ref: '#/components/responses/AiEngineOverview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/ai-engines/{engine}/unavailable:
+    parameters:
+      - $ref: '#/components/parameters/AiEngineName'
+    post:
+      operationId: markAiEngineUnavailable
+      summary: Declare an AI unavailable, optionally until a reset time
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 0 }
+                note: { type: string, maxLength: 200 }
+                resetAt: { type: string, format: date-time }
+      responses:
+        '200': { $ref: '#/components/responses/AiEngineOverview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/ai-engines/{engine}/available:
+    parameters:
+      - $ref: '#/components/parameters/AiEngineName'
+    post:
+      operationId: restoreAiEngine
+      summary: Restore an AI so it may be given work again
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 0 }
+      responses:
+        '200': { $ref: '#/components/responses/AiEngineOverview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/ai-engines/requests/{id}/mode:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    post:
+      operationId: setAiEngineRequestMode
+      summary: Change the AI engine mode of one unfinished request; the next run that starts uses it
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { $ref: '#/components/schemas/AiEngineMode' }
+      responses:
+        '204': { description: The request's mode was changed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/operating-worker/requests/{id}/real-grant:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    get:
+      operationId: getRealWorkerRequestGrant
+      summary: Read the request's REAL grant, current Worker step and whether an L1 single trial may name it
+      tags: [Production]
+      security: [{sessionCookie: []}]
+      responses:
+        '200': { $ref: '#/components/responses/RealWorkerRequestGrant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/operating-worker/requests/{id}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    post:
+      operationId: revokeRealWorkerRequest
+      summary: Permanently revoke the request's REAL Worker grant
+      tags: [Production]
+      security: [{sessionCookie: [], csrfHeader: []}]
+      responses:
+        '204': { description: No active REAL Worker grant remains for the request }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/production-requests:
     get:
       tags: [Production]
@@ -1274,6 +1511,24 @@ paths:
       tags: [Production]
       responses:
         '200': { $ref: '#/components/responses/ProductionDiscoveryDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/production-requests/{id}/evidence:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    get:
+      operationId: listProductionEvidence
+      summary: Evidence packs the server collected for RESEARCH (V2-05C), read only, without document text
+      tags: [Production]
+      responses:
+        '200':
+          description: One entry per candidate tried, in the order they were decided
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ProductionEvidencePack' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1450,6 +1705,53 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/production-requests/{id}/automation:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    get:
+      operationId: getProductionAutomation
+      summary: Read the local Worker's automatic progress of the request
+      tags: [Production]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Automation state, counters, recent runs and whether a resume is possible
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductionAutomation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/production-requests/{id}/automation/resume:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+    post:
+      operationId: resumeProductionAutomation
+      summary: Resume a paused automation; a task past its limit gets one more run, counters never go down
+      tags: [Production]
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, confirmEnded]
+              properties:
+                version: { type: integer, minimum: 0 }
+                confirmEnded: { type: boolean }
+      responses:
+        '200':
+          description: Automation after the resume
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductionAutomation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/production-requests/{id}/hold:
     parameters:
       - $ref: '#/components/parameters/ProductionRequestId'
@@ -1487,6 +1789,47 @@ paths:
                 reason: { type: string, minLength: 1, maxLength: 500 }
       responses:
         '200': { $ref: '#/components/responses/ProductionRequestDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/production-requests/{id}/operations/{operationId}/charge-verification:
+    parameters:
+      - $ref: '#/components/parameters/ProductionRequestId'
+      - name: operationId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Id' }
+    post:
+      operationId: verifyProductionOperationCharge
+      summary: Verify the provider charge for an unowned Nano image proof
+      description: >
+        Requires an administrator and CSRF protection. A uniquely verified charge settles
+        the operation as EXECUTED_FAILED. The stored proof and recovery deadline remain
+        immutable. The command does not retrieve media or dispatch a provider job.
+      tags: [Production]
+      security:
+        - sessionCookie: []
+          csrfHeader: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [storedProofSha256, providerRequestId, reason]
+              properties:
+                storedProofSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+                providerRequestId: { type: string, pattern: '^[A-Za-z0-9-]{8,128}$' }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '204':
+          description: Charge settled or the existing verified settlement replayed
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1606,6 +1949,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Id' }
+    AiEngineName:
+      name: engine
+      in: path
+      required: true
+      schema: { type: string, enum: [CLAUDE, CODEX] }
 
     ContentCommandKey:
       name: Idempotency-Key
@@ -1615,6 +1963,120 @@ components:
       schema: { $ref: '#/components/schemas/IdempotencyKey' }
 
   responses:
+    RealWorkerPolicy:
+      description: Policy version, level and unexpired state
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [level, version, policySha256, expiresAt, active, engines]
+            properties:
+              level: { type: string, enum: ['OFF', L1, L2] }
+              version: { type: integer }
+              policySha256: { type: [string, 'null'] }
+              expiresAt: { type: [string, 'null'], format: date-time }
+              active: { type: boolean }
+              engines:
+                type: array
+                items: { type: string, enum: [CLAUDE, CODEX] }
+    RealWorkerPolicyOverview:
+      description: Policy with the registered readiness hash, each AI's readiness and the L1 trial state (read only)
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [level, version, policySha256, expiresAt, active, engines, readinessSha256, evidenceState,
+              documentSha256, environmentReady, engineStates, trialGranted, trialCompleted]
+            properties:
+              level: { type: string, enum: ['OFF', L1, L2] }
+              version: { type: integer }
+              policySha256: { type: [string, 'null'] }
+              expiresAt: { type: [string, 'null'], format: date-time }
+              active: { type: boolean }
+              engines:
+                type: array
+                items: { type: string, enum: [CLAUDE, CODEX] }
+              readinessSha256:
+                description: The readiness evidence hash registered on the maintenance connection; null when none is
+                type: [string, 'null']
+              evidenceState:
+                description: "The readiness document as the server hashed it now, against the registered hash. L1 and
+                  L2 are refused unless MATCHES when a document path is configured (UNCONFIGURED: no path)"
+                type: string
+                enum: [UNCONFIGURED, UNREGISTERED, MISSING, MATCHES, CHANGED]
+              documentSha256:
+                description: SHA-256 of the readiness document now; null when no path is configured or it is unreadable
+                type: [string, 'null']
+              environmentReady: { type: boolean }
+              engineStates:
+                type: array
+                items:
+                  type: object
+                  required: [engine, ready, visionModel]
+                  properties:
+                    engine: { type: string, enum: [CLAUDE, CODEX] }
+                    ready: { type: boolean, description: Subscription check and pinned CLI valid now }
+                    visionModel: { type: [string, 'null'], description: 'The approved Vision model of this AI, null when it may not review Vision' }
+              trialGranted: { type: boolean, description: An L1 single trial was granted under the current L1 version }
+              trialCompleted: { type: boolean, description: 'That trial completed and was verified, the L2 precondition' }
+    RealWorkerRequestGrant:
+      description: The request's REAL grant and current Worker step (read only)
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [policyLevel, policyVersion, policyExpiresAt, policyActive, currentTask, realProfile, grant]
+            properties:
+              policyLevel: { type: string, enum: ['OFF', L1, L2] }
+              policyVersion: { type: integer }
+              policyExpiresAt: { type: [string, 'null'], format: date-time }
+              policyActive: { type: boolean }
+              currentTask: { type: [string, 'null'], description: 'The first unfinished step, or EDIT while the edit waits' }
+              realProfile: { type: boolean, description: A live v2-media-3 request with an intact REAL attempt profile }
+              grant:
+                type: [object, 'null']
+                required: [level, task, state, featureVersion, expiresAt, verified]
+                properties:
+                  level: { type: string, enum: ['OFF', L1, L2] }
+                  task: { type: [string, 'null'], description: The single trial task; null for an L2 production grant }
+                  state: { type: string }
+                  featureVersion: { type: integer }
+                  expiresAt: { type: [string, 'null'], format: date-time }
+                  verified: { type: boolean }
+    AiEngineOverview:
+      description: The mode new requests take and whether each AI may be given work now
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [defaultMode, version, engines]
+            properties:
+              defaultMode: { $ref: '#/components/schemas/AiEngineMode' }
+              version: { type: integer }
+              engines:
+                type: array
+                items:
+                  type: object
+                  required: [engine, state, reason, note, resetAt, version, eligible]
+                  properties:
+                    engine: { type: string, enum: [CLAUDE, CODEX] }
+                    state: { type: string, enum: [AVAILABLE, UNAVAILABLE] }
+                    reason: { type: [string, 'null'], enum: [OPERATOR, USAGE_LIMIT, null] }
+                    note: { type: [string, 'null'] }
+                    resetAt: { type: [string, 'null'], format: date-time }
+                    version: { type: integer }
+                    eligible: { type: boolean }
+    OperatingWorkerStatus:
+      description: Environment verification and start confirmation for this backend boot
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [bootId, environmentReady, startConfirmed]
+            properties:
+              bootId: { type: string, format: uuid }
+              environmentReady: { type: boolean }
+              startConfirmed: { type: boolean }
     ProductionMediaBinary:
       description: Complete media asset
       headers:
@@ -1690,11 +2152,53 @@ components:
           schema: { $ref: '#/components/schemas/BudgetPolicy' }
 
   schemas:
+    AiEngineMode:
+      description: AUTO prefers Claude authoring and Codex reviewing and uses the other AI when one is unavailable;
+        HYBRID always pairs Claude author with Codex reviewer; CLAUDE_ONLY and CODEX_ONLY use one AI for both.
+      type: string
+      enum: [AUTO, HYBRID, CLAUDE_ONLY, CODEX_ONLY]
+    ProductionEvidencePack:
+      type: object
+      additionalProperties: false
+      required: [candidateId, title, status, reason, packSha256, createdAt, documents]
+      properties:
+        candidateId: { type: integer, minimum: 1 }
+        title: { type: [string, 'null'] }
+        status: { type: string, enum: [READY, FAILED] }
+        reason: { type: [string, 'null'] }
+        packSha256: { type: [string, 'null'], pattern: '^[0-9a-f]{64}$' }
+        createdAt: { type: string, format: date-time }
+        documents:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [documentHash, source, tier, kind, title, publisher, url, publishedOn, license, retrievedAt,
+              excerpts]
+            properties:
+              documentHash: { type: string, pattern: '^[0-9a-f]{64}$' }
+              source: { type: string, enum: [OPENALEX, CROSSREF, ARXIV, WIKIPEDIA, OPERATOR] }
+              tier: { type: string, enum: [PEER_REVIEWED, PREPRINT, REFERENCE, OTHER] }
+              kind: { type: string, enum: [ABSTRACT, ARTICLE_TEXT] }
+              title: { type: string }
+              publisher: { type: string }
+              url: { type: string }
+              publishedOn: { type: [string, 'null'] }
+              license: { type: string }
+              retrievedAt: { type: string, format: date-time }
+              excerpts: { type: integer, minimum: 1 }
     ProductionMedia:
       type: object
       required: [mode, qc, assets]
       properties:
         mode: { type: string, enum: [FAKE, V2_MEDIA_2] }
+        delivery:
+          type: [object, 'null']
+          required: [status, remoteId, remoteBytes]
+          properties:
+            status: { type: string, enum: [WAITING, RETRYABLE, INELIGIBLE, AUTH_REQUIRED, VERIFY_PENDING, DELIVERED] }
+            remoteId: { type: [string, 'null'] }
+            remoteBytes: { type: [string, 'null'] }
         qc:
           type: object
           required: [status]
@@ -1720,7 +2224,7 @@ components:
 
     ProductionHold:
       type: object
-      required: [stage, code, subject, subjectSha256, approvable, script, verdict, assetIds]
+      required: [stage, code, subject, subjectSha256, approvable, script, verdict, assetIds, requiredChecks]
       properties:
         stage: { type: string }
         code: { type: string }
@@ -1745,6 +2249,12 @@ components:
           description: Stored files of the held operation
           type: array
           items: { $ref: '#/components/schemas/Id' }
+        requiredChecks:
+          description: >-
+            Required server checks the held script fails, as code and correction. A person decides creative quality
+            only; while any check is listed the script cannot be approved and approvable is false.
+          type: array
+          items: { type: string }
 
     MediaMotionReview:
       type: object
@@ -1766,6 +2276,58 @@ components:
         approvals:
           type: object
           additionalProperties: { type: string }
+
+    ProductionAutomation:
+      type: object
+      required: [state, version, workerEnabled, busy, tasks, runs, resumable, confirmationRequired]
+      properties:
+        state: { type: string, enum: [NONE, ACTIVE, PAUSED, REVOKED, COMPLETED] }
+        reason: { type: [string, 'null'] }
+        version: { type: integer }
+        mode: { type: [string, 'null'] }
+        workerEnabled: { type: boolean }
+        busy: { type: boolean }
+        tasks:
+          type: array
+          items:
+            type: object
+            required: [task, failureNo, failureLimit, approvedRetries, exhausted]
+            properties:
+              task: { type: string, enum: [DISCOVER, RESEARCH, SCRIPT, SCENES, EDIT, VISION] }
+              failureNo: { type: integer }
+              failureLimit: { type: integer }
+              approvedRetries: { type: integer }
+              exhausted: { type: boolean }
+        runs:
+          type: array
+          items:
+            type: object
+            required: [kind, jobId, attempt, role, state]
+            properties:
+              kind: { type: string, enum: [STAGE, EDIT, VISION] }
+              jobId: { type: integer, format: int64 }
+              attempt: { type: integer }
+              role: { type: string, enum: [CLAUDE, CODEX] }
+              state: { type: string }
+              exitClass: { type: [string, 'null'] }
+              updatedAt: { type: [string, 'null'], format: date-time }
+              engine:
+                description: The AI that actually ran this slot; null for a run that never started or ran before V28
+                type: [string, 'null']
+                enum: [CLAUDE, CODEX, null]
+        edit:
+          type: [object, 'null']
+          required: [revision, state]
+          properties:
+            revision: { type: integer }
+            state: { type: string, enum: [ISSUED, APPLIED, REJECTED, SUPERSEDED] }
+        resumable: { type: boolean }
+        blockedReason: { type: [string, 'null'] }
+        confirmationRequired: { type: boolean }
+        engineMode:
+          description: Which AIs may run the author and reviewer slots of this request (V28)
+          type: [string, 'null']
+          enum: [AUTO, HYBRID, CLAUDE_ONLY, CODEX_ONLY, null]
 
     MediaCuePositions:
       type: object
@@ -2267,7 +2829,7 @@ components:
           required: [stage, reason]
           properties:
             stage: { type: string, enum: [DISCOVER, SELECT, RESEARCH, SCRIPT, SCENES] }
-            reason: { type: string, enum: [WAITING_FOR_USER, WAITING_FOR_SELECTION, LEASE_ACTIVE, RETRY_WAIT, ATTEMPTS_EXHAUSTED, INSTRUCTIONS_UNAVAILABLE, WAITING_FOR_REVIEW] }
+            reason: { type: string, enum: [WAITING_FOR_USER, WAITING_FOR_SELECTION, LEASE_ACTIVE, RETRY_WAIT, ATTEMPTS_EXHAUSTED, INSTRUCTIONS_UNAVAILABLE, WAITING_FOR_REVIEW, EVIDENCE_COLLECTING, EVIDENCE_UNAVAILABLE] }
         steps:
           type: array
           items:

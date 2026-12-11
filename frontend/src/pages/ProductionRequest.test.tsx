@@ -81,8 +81,16 @@ describe('Production start', () => {
 
     await waitFor(() => expect(within(screen.getByLabelText('채널')).getByRole('option', { name: 'science' })).toBeInTheDocument())
     await user.selectOptions(screen.getByLabelText('채널'), '5')
+    // No method is preselected, so the old default path cannot be started by accident.
+    expect(screen.getByLabelText('제작 방식')).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: '제작 시작…' }))
+    expect(await screen.findByText('제작 방식을 선택하세요.')).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('제작 방식'), 'default')
+    expect(screen.getByText(/실제 AI·미디어 공급자 제작 경로가 아니어서/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '제작 시작…' }))
     const dialog = await screen.findByRole('alertdialog', { name: '제작을 시작할까요?' })
+    expect(dialog).toHaveTextContent('기본 제작은 실제 영상 제작 경로가 아닙니다')
     expect(dialog).toHaveTextContent('science')
     expect(dialog).toHaveTextContent('자동 선정 · 후보 8개')
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
@@ -124,7 +132,21 @@ describe('Production start', () => {
     expect(posts[1].headers['Idempotency-Key']).toBe(posts[0].headers['Idempotency-Key'])
   })
 
-  it('starts the v2-media-3 fake production and shows the refusal while the server keeps it off', async () => {
+  it('labels v2-media-3 as the IFNOVA production method without calling it a fake-provider test', async () => {
+    mockApi(me, csrf, health, allChannels, control)
+    renderApp('/production')
+    const user = userEvent.setup()
+    const method = await screen.findByLabelText('제작 방식')
+    const options = within(method).getAllByRole('option').map((option) => option.textContent)
+    expect(options).toEqual(['제작 방식을 선택하세요', 'IFNOVA 영상 제작 · 대본 승인(v2-media-3)',
+      '사용자 실행 Worker · 통합 검증용(v2-media-2)', '기본 제작(v2-planning-1) · 실제 영상 제작에 쓰지 않음'])
+    expect(document.body).not.toHaveTextContent('가짜 공급자 시험용')
+    await user.selectOptions(method, 'v2-media-3')
+    expect(screen.getByText(/운영 Worker 모드와 실행 정책\(L1·L2\), 지출 허용에 따라 정해집니다/)).toBeInTheDocument()
+    expect(screen.queryByText(/실제 AI·미디어 공급자 제작 경로가 아니어서/)).not.toBeInTheDocument()
+  })
+
+  it('starts the v2-media-3 production and shows the refusal while the server keeps it off', async () => {
     const calls = mockApi(me, csrf, health, allChannels, control,
       on('POST', '/api/v1/production-requests', 409, error('PREREQUISITE_NOT_MET', 'Media production is not ready.')))
     renderApp('/production')
@@ -360,6 +382,7 @@ describe('Production hold', () => {
       hookSegmentIds: ['s1'], estimatedDurationMs: 45000, timingRuleVersion: 't1', editorialIntent: 'x' },
     verdict: { verdict: 'UNCERTAIN', score: 80, blockingIssues: [], revisionRequests: ['Tighten the ending.'] },
     assetIds: [],
+    requiredChecks: [] as string[],
   }
   const holding = detail('RUNNING', (stage) => (stage === 'SCRIPT' ? 'RETRY_WAIT' : 'PENDING'),
     { worker: { stage: 'SCRIPT', reason: 'WAITING_FOR_REVIEW' } },
@@ -383,6 +406,46 @@ describe('Production hold', () => {
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '승인하고 계속' }))
     await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
       code: held.code, subjectSha256: TOKEN_2, approve: true, reason: 'read it',
+    }))
+  })
+
+  it('lets a person approve a low creative score and separates required fixes from suggestions', async () => {
+    const verdict = { verdict: 'REVISE', score: 72, blockingIssues: [], revisionRequests: ['s2: name the cause.'],
+      suggestions: ['A sharper last line could land better.'], policyVersion: 'script-verdict-2' }
+    mockApi(...base, on('GET', '/api/v1/production-requests/42/hold', 200, { ...held, verdict }))
+    renderApp('/production/42')
+    expect(await screen.findByText('필수 수정')).toBeInTheDocument()
+    expect(screen.getByText('s2: name the cause.')).toBeInTheDocument()
+    expect(screen.getByText('선택 개선 권고')).toBeInTheDocument()
+    expect(screen.getByText('A sharper last line could land better.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '확인하고 계속…' })).toBeInTheDocument()
+  })
+
+  it('names the failed required server checks and offers no approval for them', async () => {
+    const check = 'HYPOTHESIS_AS_FACT: Frame the hypothesis or scenario as uncertain: "It fell."'
+    mockApi(...base, on('GET', '/api/v1/production-requests/42/hold', 200,
+      { ...held, approvable: false, requiredChecks: [check] }))
+    renderApp('/production/42')
+    expect(await screen.findByText('필수 검토 항목이 해결되지 않아 승인할 수 없습니다.')).toBeInTheDocument()
+    expect(screen.getByText(check)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '확인하고 계속…' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '제작 종료…' })).toBeInTheDocument()
+  })
+
+  it('asks for confirmation before omitting an important Foley event', async () => {
+    const code = 'MEDIA_EDIT_REVIEW_REQUIRED'
+    const calls = mockApi(...base,
+      on('GET', '/api/v1/production-requests/42/hold', 200,
+        { ...held, stage: 'RENDER', code, script: null, verdict: null }),
+      on('POST', '/api/v1/production-requests/42/hold', 200, holding))
+    renderApp('/production/42')
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText(/결정 근거/), 'verified the silent fallback')
+    await user.click(screen.getByRole('button', { name: '효과음 생략…' }))
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '생략하고 계속' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+      code, subjectSha256: TOKEN_2, approve: true,
     }))
   })
 

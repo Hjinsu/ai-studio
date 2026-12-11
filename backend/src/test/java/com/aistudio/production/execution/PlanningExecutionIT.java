@@ -444,7 +444,7 @@ class PlanningExecutionIT {
             assertThat(profile.contentStrategy()).isEqualTo("ifnova");
             assertThat(profile.prompts().outputSchema()).isEqualTo(WorkerInstructions.OUTPUT_SCHEMA);
             assertThat(profile.prompts().worker().get(ProductionStage.SCRIPT).text())
-                    .contains("# IFNOVA — SCIENCE CONTENT MASTER PROMPT v1.0");
+                    .contains("# IFNOVA 채널 원칙");
             assertThat(profile.prompts().narrationStyle()).startsWith("Speak like a charismatic native American English");
             // server defense: a channel row changed outside the service never yields a mismatched IFNOVA request
             root().update("UPDATE channel SET language = 'ko-KR' WHERE id = ?", ifnova);
@@ -920,14 +920,15 @@ class PlanningExecutionIT {
             var audio = Map.of("type", "audio", "mime_type", "audio/wav", "data",
                     java.util.Base64.getEncoder().encodeToString(silentWav(800)));
             return new ProviderHttp.Reply(status, "application/json", json.writeValueAsBytes(Map.of(
-                    "status", "completed", "steps", List.of(Map.of("content", List.of(audio))))));
+                    "status", "completed", "steps", List.of(Map.of("content", List.of(audio))),
+                    "usage", Map.of("total_input_tokens", 100, "total_output_tokens", 25))));
         };
         var adapter = new com.aistudio.production.media.provider.GeminiTtsSupplier(accepted, frozen.inputJson(), offline,
                 () -> "x".repeat(24), json, java.time.Clock.systemUTC());
         var result = realEffects.executeReal(item, adapter.quote(), adapter);
         String audit = riskDispatchAudit(request);
         assertThat(sends).hasValue(1);
-        if (status == 0) {
+        if (status != 200) {
             assertThat(result.disposition()).isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
             assertThat(jdbc.queryForObject("SELECT status FROM provider_operation WHERE production_request_id=?",
                     String.class, request)).isEqualTo("UNKNOWN");
@@ -1375,6 +1376,89 @@ class PlanningExecutionIT {
                 sources, sample.limitations(), sample.scriptClaimIds());
     }
 
+    @Test
+    void selectsAnEarlierScenesExchangeOnlyThroughTheCurrentLease() throws Exception {
+        discover(VENUS);
+        long request = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\",\"pipelineVersion\":\"v2-media-2\"");
+        long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'SCENES'",
+                Long.class, request);
+        jdbc.update("""
+                UPDATE production_request SET status = 'RUNNING', lease_owner = 'first', lease_epoch = 1,
+                    lease_until = UTC_TIMESTAMP(6) + INTERVAL 2 MINUTE WHERE id = ?
+                """, request);
+        long discoverStep = jdbc.queryForObject("""
+                SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'DISCOVER'
+                """, Long.class, request);
+        jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = 1 WHERE id = ?", discoverStep);
+        var discoveryOwner = new ProductionCostPort.StepOwner(request, discoverStep, "first", 1);
+        var input = discoveryPort.input(request);
+        var issued = workerExchange.issue(discoveryOwner, ProductionStage.DISCOVER, PlanningJson.encode(
+                new com.aistudio.production.contract.WorkerDiscoveryRequest(input, channel, "Science", "3000",
+                        1, List.of(), List.of("visualPotential"))).json());
+        var response = PlanningJson.encode(discovery.responses.apply(input));
+        assertThat(workerAdoption.adopt(discoveryOwner, issued.canonicalInput(),
+                new WorkerExchange.Draft(issued.identity(), response.json(), response.hash()),
+                new WorkerExchange.Review(issued.identity(), response.hash(), response.json(), response.hash()))).isTrue();
+        long selectStep = jdbc.queryForObject("""
+                SELECT id FROM production_step WHERE production_request_id = ? AND stage = 'SELECT'
+                """, Long.class, request);
+        assertThat(executor.selectWorker(new ProductionCostPort.StepOwner(request, selectStep, "first", 1))).isTrue();
+        jdbc.update("UPDATE production_request SET pipeline_version = 'v2-media-3' WHERE id = ?", request);
+        jdbc.update("UPDATE production_step SET status = 'RUNNING', attempts = 1 WHERE id = ?", step);
+        var firstOwner = new ProductionCostPort.StepOwner(request, step, "first", 1);
+        var first = workerExchange.issue(firstOwner, ProductionStage.SCENES, "{\"input\":1}").identity();
+
+        jdbc.update("UPDATE production_request SET lease_owner = 'second', lease_epoch = 2 WHERE id = ?", request);
+        jdbc.update("UPDATE production_step SET attempts = 2 WHERE id = ?", step);
+        var secondOwner = new ProductionCostPort.StepOwner(request, step, "second", 2);
+        var second = workerExchange.issue(secondOwner, ProductionStage.SCENES, "{\"input\":1}").identity();
+        var draft = PlanningJson.encode(Map.of("draft", 1));
+        var review = PlanningJson.encode(Map.of("review", 1));
+
+        assertThatThrownBy(() -> transactions.run(() -> workerExchange.verifyCurrentScenes(firstOwner, first)))
+                .isInstanceOf(IllegalStateException.class);
+        transactions.run(() -> {
+            workerExchange.verifyCurrentScenes(secondOwner, second);
+            workerExchange.selectScenes(secondOwner, second, first.jobId(), draft.hash(), review.hash());
+        });
+        assertThat(jdbc.queryForList("""
+                SELECT id FROM production_worker_exchange WHERE production_step_id = ? AND applied_at IS NOT NULL
+                  AND BINARY draft_sha256 = ? AND BINARY result_sha256 = ?
+                """, Long.class, step, draft.hash(), review.hash())).containsExactly(first.jobId());
+        assertThatThrownBy(() -> transactions.run(() ->
+                workerExchange.selectScenes(secondOwner, second, first.jobId(), draft.hash(), review.hash())))
+                .isInstanceOf(IllegalStateException.class);
+        String insertResult = """
+                INSERT INTO production_stage_result
+                    (worker_exchange_id, request_id, step_id, schema_version, input_hash, input_json,
+                     body_hash, body_json, validation_json, created_at)
+                VALUES (?, ?, ?, 1, ?, '{"input":1}', ?, ?, '{}', UTC_TIMESTAMP(6))
+                """;
+        assertThatThrownBy(() -> jdbc.update(insertResult, first.jobId(), request, step, first.inputSha256(),
+                review.hash(), review.json())).isInstanceOf(org.springframework.dao.DataAccessException.class);
+        jdbc.update("INSERT INTO worker_task(production_request_id,task,failure_limit) VALUES (?,'SCENES',2)", request);
+        long task = jdbc.queryForObject("""
+                SELECT id FROM worker_task WHERE production_request_id = ? AND task = 'SCENES'
+                """, Long.class, request);
+        jdbc.update("""
+                INSERT INTO worker_run(production_request_id,worker_task_id,exchange_kind,job_id,exchange_attempt,
+                    lease_epoch,role,worker_instance,state,exit_class)
+                VALUES (?,?,'STAGE',?,1,1,'CODEX','fixture','ADOPTED','OK'),
+                       (?,?,'STAGE',?,2,2,'CODEX','fixture','PUBLISHED','OK')
+                """, request, task, first.jobId(), request, task, second.jobId());
+        jdbc.update("""
+                INSERT INTO v8_planning_candidate
+                    (review_run_id,scope_id,input_hash,policy_hash,author_hash,review_hash,body_json,review_json,score,
+                     selected_by_run_id)
+                SELECT original.id,?,?,?,?,?,?,?,77,decision.id
+                FROM worker_run original JOIN worker_run decision ON decision.job_id = ?
+                WHERE original.job_id = ?
+                """, step, first.inputSha256(), "a".repeat(64),
+                draft.hash(), review.hash(), review.json(), review.json(), second.jobId(), first.jobId());
+        assertThat(jdbc.update(insertResult, first.jobId(), request, step, first.inputSha256(),
+                review.hash(), review.json())).isEqualTo(1);
+    }
+
     private void adoptWorkerPlanning(long request, ProductionStage stage, Object input, Object output) {
         long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? AND stage = ?",
                 Long.class, request, stage.name());
@@ -1462,9 +1546,11 @@ class PlanningExecutionIT {
                 new ProductionMediaSupplier.Accepted(job), new ProductionMediaSupplier.Unknown());
         org.mockito.Mockito.when(supplier.poll(job)).thenReturn(new ProductionMediaSupplier.Observation(
                 ProductionMediaSupplier.JobState.SUCCEEDED, null));
-        org.mockito.Mockito.when(supplier.retrieve(org.mockito.ArgumentMatchers.eq(job), any(), anyBoolean())).thenReturn(new MediaEffectPort.ProviderResult(
+        var fixtureResult = new MediaEffectPort.ProviderResult(
                 new MediaEffectPort.ExecutionProof("fixture-request", "fixture-result", BigDecimal.ONE, "KRW",
-                        "isolated receipt"), Ports.payloads(ProductionStage.IMAGE)));
+                        "isolated receipt"), Ports.payloads(ProductionStage.IMAGE));
+        org.mockito.Mockito.when(supplier.retrieve(org.mockito.ArgumentMatchers.eq(job), any(), anyBoolean()))
+                .thenReturn(fixtureResult);
         var quote = new ProductionMediaSupplier.Quote("fixture-image", "approved-fixture", "KRW",
                 BigDecimal.ONE, java.time.Instant.now().plusSeconds(120));
         var item = new MediaEffectPort.Item(owner, first);
@@ -1492,6 +1578,16 @@ class PlanningExecutionIT {
             }
             return;
         }
+        org.mockito.Mockito.doThrow(new IllegalStateException("fixture billing event not visible yet"))
+                .when(supplier).retrieve(org.mockito.ArgumentMatchers.eq(job), any(), anyBoolean());
+        assertThat(realEffects.recoverReal(item, supplier).disposition())
+                .isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
+        assertThat(jdbc.queryForObject("""
+                SELECT o.status FROM provider_operation o JOIN production_media_item i ON i.operation_id = o.id
+                WHERE i.id = ?
+                """, String.class, first)).isEqualTo("UNKNOWN");
+        org.mockito.Mockito.doReturn(fixtureResult).when(supplier)
+                .retrieve(org.mockito.ArgumentMatchers.eq(job), any(), anyBoolean());
         var result = realEffects.recoverReal(item, supplier);
         assertThat(result.disposition()).isEqualTo(ProductionCostPort.Disposition.RECEIPT);
         assertThat(result.receipt().outcome()).isEqualTo(ProductionCostPort.Outcome.RESULT_ADOPTED);
@@ -1512,7 +1608,7 @@ class PlanningExecutionIT {
         assertThat(realEffects.recoverReal(unknownItem, supplier).disposition())
                 .isEqualTo(ProductionCostPort.Disposition.RECOVERY_REQUIRED);
         verify(supplier, times(2)).submit(any(), any());
-        verify(supplier, times(1)).poll(job);
+        verify(supplier, times(2)).poll(job);
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM provider_operation
                 WHERE production_request_id = ? AND status = 'UNKNOWN'
@@ -1520,6 +1616,12 @@ class PlanningExecutionIT {
         long unknown = jdbc.queryForObject("""
                 SELECT id FROM provider_operation WHERE production_request_id = ? AND status = 'UNKNOWN'
                 """, Long.class, request);
+        var textOnly = new ProductionCostPort.Evidence(ProductionCostPort.Outcome.NOT_EXECUTED, null, "KRW",
+                BigDecimal.ZERO, null, null, "Operator note without provider evidence");
+        assertThatThrownBy(() -> cost.reconcile(unknown, "operator-note", textOnly))
+                .isInstanceOf(com.aistudio.shared.api.ApiException.class);
+        assertThat(jdbc.queryForObject("SELECT status FROM provider_operation WHERE id = ?", String.class, unknown))
+                .isEqualTo("UNKNOWN");
         var recoveredJob = new ProductionMediaSupplier.JobId("fixture-account", "confirmed-" + unknown);
         var evidence = com.aistudio.content.command.CanonicalJson.sha256Hex("independently confirmed fixture job");
         assertThatThrownBy(() -> realEffects.attachKnownJob(unknown, recoveredJob, evidence, Actor.system()))
@@ -1645,11 +1747,9 @@ class PlanningExecutionIT {
                 var reply = new java.util.LinkedHashMap<String, Object>();
                 reply.put("status", "completed");
                 reply.put("steps", List.of(Map.of("content", List.of(audio))));
-                Long billedOutput = narrationOutputTokens.get();
-                if (billedOutput != null) {
-                    reply.put("usage", Map.of("total_input_tokens", 100, "total_output_tokens", billedOutput,
-                            "total_thought_tokens", 0));
-                }
+                long billedOutput = java.util.Objects.requireNonNullElse(narrationOutputTokens.get(), 1000L);
+                reply.put("usage", Map.of("total_input_tokens", 100, "total_output_tokens", billedOutput,
+                        "total_thought_tokens", 0));
                 return new ProviderHttp.Reply(200, "application/json", json.writeValueAsBytes(reply));
             };
             return new MediaSuppliers(List.of(sku, image), transport, () -> "x".repeat(24),

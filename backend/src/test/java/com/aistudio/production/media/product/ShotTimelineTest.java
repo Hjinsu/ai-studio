@@ -114,8 +114,11 @@ class ShotTimelineTest {
         assertHold("MEDIA_SHOT_PLAN_INSUFFICIENT", () -> ShotTimeline.plan(alignment(R, 9_600, 3 * R),
                 List.of(scene("A", new Shot("A1", List.of("s0"), 0, Set.of("nova")), shot("A2", 0, "s1"))), List.of(),
                 INPUTS));
-        assertHold("MEDIA_SCENE_TOO_SHORT", () -> ShotTimeline.plan(alignment(R, 19_200, 3 * R),
-                List.of(scene("A", shot("A1", 0, "s0")), scene("B", shot("B1", 0, "s1"))), List.of(), INPUTS));
+        var shortVideo = ShotTimeline.plan(alignment(R, 19_200),
+                List.of(scene("A", shot("A1", 0, "s0"))), List.of(), INPUTS);
+        assertThat(shortVideo.frames()).isEqualTo(12);
+        assertHold("MEDIA_DURATION_EXCEEDED", () -> ShotTimeline.plan(alignment(R, 180 * R + 1),
+                List.of(scene("A", shot("A1", 0, "s0"))), List.of(), INPUTS));
     }
 
     @Test

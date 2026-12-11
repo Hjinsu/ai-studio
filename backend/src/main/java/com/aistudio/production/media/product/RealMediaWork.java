@@ -33,9 +33,9 @@ import tools.jackson.databind.json.JsonMapper;
 /** Product work performed under the shared executor's current media lease. */
 @Component
 public class RealMediaWork {
-    private static final String NARRATION_SKU = "gemini-3.8-flash-tts";
+    private static final String NARRATION_SKU = RealAttemptSuppliers.NARRATION;
     private static final String IMAGE_SKU = "fal-ai/flux/schnell";
-    private static final String VIDEO_SKU = "wan/v2.6/image-to-video/flash";
+    private static final String VIDEO_SKU = RealAttemptSuppliers.VIDEO;
 
     private final RealPaidItems paid;
     private final MediaSuppliers suppliers;

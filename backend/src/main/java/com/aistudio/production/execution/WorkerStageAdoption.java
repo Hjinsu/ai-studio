@@ -6,6 +6,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.aistudio.production.content.ExpertPrompts;
 import com.aistudio.production.contract.DiscoveryEvaluator;
 import com.aistudio.production.contract.DiscoveryExecutionPort;
 import com.aistudio.production.contract.PlanningExecutionPort;
@@ -21,6 +22,7 @@ import com.aistudio.production.contract.StepStatus;
 import com.aistudio.production.contract.WorkerDiscoveryRequest;
 import com.aistudio.production.contract.WorkerExchange;
 import com.aistudio.production.discovery.DiscoveryInputs;
+import com.aistudio.production.discovery.DiscoverySelections;
 import com.aistudio.production.discovery.DiscoveryResponseValidator;
 import com.aistudio.production.stage.PlanningReview;
 import com.aistudio.production.worker.WorkerOutputContract;
@@ -65,6 +67,13 @@ public class WorkerStageAdoption {
 
     @Transactional
     public boolean adopt(StepOwner owner, String fixedInput, WorkerExchange.Draft draft, WorkerExchange.Review review) {
+        return adopt(owner, fixedInput, draft, review, () -> {}, () -> {});
+    }
+
+    @Transactional
+    public boolean adopt(StepOwner owner, String fixedInput, WorkerExchange.Draft draft, WorkerExchange.Review review,
+            Runnable guard, Runnable onAdopted) {
+        guard.run();
         var identity = review.identity();
         if (!PlanningJson.matches(fixedInput, identity.inputSha256())) {
             throw new IllegalArgumentException("Worker input does not match the issued input");
@@ -73,12 +82,11 @@ public class WorkerStageAdoption {
             boolean attempts = requests.lock(owner.requestId()).attempts();
             if (attempts && identity.stage() == ProductionStage.SCRIPT) {
                 reviewScript(owner, identity, fixedInput, draft.payload(), body);
+                onAdopted.run();
                 return;
             }
             // Names the first path that breaks the stage contract; the canonical checks below stay unchanged.
-            if (attempts && identity.stage() == ProductionStage.SCENES) {
-                WorkerOutputContract.requireSpecScenes(body);
-            } else {
+            if (!(attempts && identity.stage() == ProductionStage.SCENES)) {
                 WorkerOutputContract.requireCanonical(identity.stage(), body);
             }
             boolean eligible = identity.stage() == ProductionStage.DISCOVER
@@ -89,7 +97,43 @@ public class WorkerStageAdoption {
             if (changed != 1) {
                 throw new IllegalStateException("Worker stage could not finish");
             }
+            onAdopted.run();
         });
+    }
+
+    public record ScenesCandidate(long exchange, String draftHash, String reviewHash, String body) {}
+
+    /** Selects a validated candidate under the active lease, including when the current result is unusable. */
+    @Transactional
+    public boolean selectScenes(StepOwner owner, String fixedInput, WorkerExchange.Identity current,
+            WorkerExchange.Draft draft, WorkerExchange.Review reviewed, Runnable guard,
+            java.util.function.Function<WorkerExchange.Review, ScenesCandidate> choose, Runnable onAdopted) {
+        guard.run();
+        exchanges.verifyCurrentScenes(owner, current);
+        if (!PlanningJson.matches(fixedInput, current.inputSha256()) || !requests.lock(owner.requestId()).attempts()) {
+            throw new IllegalArgumentException("Invalid current scenes input");
+        }
+        ProductionPlanning.Validation currentValidation = null;
+        if (reviewed != null) {
+            WorkerExchange.verifyLineage(current, draft, reviewed);
+            currentValidation = validatePlanning(owner, ProductionStage.SCENES, fixedInput, reviewed.payload(), true);
+        }
+        var selected = choose.apply(reviewed);
+        if (selected == null) {
+            return false;
+        }
+        if (!PlanningJson.matches(selected.body(), selected.reviewHash())) {
+            throw new IllegalArgumentException("Scenes candidate hash mismatch");
+        }
+        var validation = reviewed != null && selected.reviewHash().equals(reviewed.payloadSha256())
+                ? currentValidation : validatePlanning(owner, ProductionStage.SCENES, fixedInput, selected.body(), true);
+        exchanges.selectScenes(owner, current, selected.exchange(), selected.draftHash(), selected.reviewHash());
+        planning.applyWorker(owner, selected.exchange(), ProductionStage.SCENES, fixedInput, selected.body(), validation);
+        if (requests.succeedStep(owner.requestId(), owner.stepId(), "worker:" + selected.exchange()) != 1) {
+            throw new IllegalStateException("Scenes selection could not finish");
+        }
+        onAdopted.run();
+        return true;
     }
 
     private boolean adoptDiscovery(StepOwner owner, long jobId, String fixedInput, String body, String hash) {
@@ -100,8 +144,9 @@ public class WorkerStageAdoption {
         DiscoveryInputs.validate(input.discovery());
         var response = readCanonical(body, Response.class);
         DiscoveryResponseValidator.validate(input.discovery(), response);
-        var candidates = evaluator.evaluate(input.discovery(), response,
-                discovery.catalog(owner.requestId(), response.candidates()));
+        var candidates = expertReviewed(owner.requestId()) ? DiscoverySelections.expertScores(response)
+                : evaluator.evaluate(input.discovery(), response,
+                        discovery.catalog(owner.requestId(), response.candidates()));
         discovery.applyWorker(owner, jobId, body, hash, candidates);
         boolean manual = discovery.manualMode(owner.requestId());
         return candidates.stream().anyMatch(candidate -> manual ? candidate.manuallySelectable() : candidate.eligible());
@@ -109,7 +154,16 @@ public class WorkerStageAdoption {
 
     private boolean adoptPlanning(StepOwner owner, WorkerExchange.Identity identity, String fixedInput, String body,
             boolean attempts) {
-        ProductionStage stage = identity.stage();
+        var validation = validatePlanning(owner, identity.stage(), fixedInput, body, attempts);
+        planning.applyWorker(owner, identity.jobId(), identity.stage(), fixedInput, body, validation);
+        return true;
+    }
+
+    private ProductionPlanning.Validation validatePlanning(StepOwner owner, ProductionStage stage,
+            String fixedInput, String body, boolean attempts) {
+        if (stage == ProductionStage.SCENES && attempts) {
+            WorkerOutputContract.requireSpecScenes(body);
+        }
         Object input = switch (stage) {
             case RESEARCH -> planning.researchInput(owner.requestId());
             case SCRIPT -> planning.scriptInput(owner.requestId());
@@ -126,15 +180,14 @@ public class WorkerStageAdoption {
                     : workerScenes(body);
             default -> throw new IllegalArgumentException("Invalid Worker planning stage");
         };
-        var validation = review.getObject().review(stage, input, result);
+        var validation = review.getObject().review(stage, input, result, expertReviewed(owner.requestId()));
         if (validation.blocked()) {
             // The blocking finding codes tell the user what to fix; locations and corrections stay in the review.
             throw new IllegalArgumentException(ProductionPlanning.BLOCKED + " " + validation.findings().stream()
                     .filter(f -> f.severity() == ProductionPlanning.Severity.BLOCK).map(ProductionPlanning.Finding::code)
                     .distinct().sorted().toList());
         }
-        planning.applyWorker(owner, identity.jobId(), stage, fixedInput, body, validation);
-        return true;
+        return validation;
     }
 
     /** The scenes of scenes-plan-2; its specification is checked against the approved script and the frozen references. */
@@ -144,7 +197,8 @@ public class WorkerStageAdoption {
         if (value.spec() == null) {
             throw new IllegalArgumentException("Worker scenes require a production specification");
         }
-        var decision = value.spec().review(input.script(), input.scriptRef().bodyHash(), references(requestId));
+        var decision = value.spec().review(input.script(), input.scriptRef().bodyHash(), references(requestId),
+                expertReviewed(requestId));
         if (decision.decision() == com.aistudio.production.contract.ProductionSpec.Decision.BLOCK) {
             throw new IllegalArgumentException(ProductionPlanning.BLOCKED + " " + decision.findings().stream()
                     .map(com.aistudio.production.contract.ProductionSpec.Finding::code).distinct().sorted().toList());
@@ -179,9 +233,25 @@ public class WorkerStageAdoption {
         if (!hash.equals(verdict.reviewedScriptHash()) || !input.researchRef().bodyHash().equals(verdict.evidenceHash())) {
             throw new IllegalArgumentException("The verdict reviews a different script or evidence");
         }
-        var validation = scriptValidation(input, script);
+        var validation = scriptValidation(owner.requestId(), input, script);
         var decision = scripts.decide(owner, script, input.researchRef().bodyHash(),
-                com.aistudio.production.script.ScriptVerdict.Issued.worker(identity.jobId()), verdict, !validation.blocked());
+                issued(identity), verdict, !validation.blocked(), identity.attempt() < ExecutionProperties.MAX_ATTEMPTS);
+        if (com.aistudio.production.script.ScriptVerdict.POLICY_3.equals(verdict.policyVersion())
+                && (decision == com.aistudio.production.script.ScriptVerdict.Decision.HOLD_HUMAN
+                    || decision == com.aistudio.production.script.ScriptVerdict.Decision.BLOCKED)) {
+            var selected = scripts.selectV8Fallback(owner, input.researchRef().bodyHash(),
+                    candidate -> !scriptValidation(owner.requestId(), input, candidate).blocked());
+            if (selected != null) {
+                var selectedScript = readCanonical(selected.scriptJson(), Script.class);
+                planning.applyWorker(owner, selected.exchangeId(), ProductionStage.SCRIPT, fixedInput, selected.scriptJson(),
+                        scriptValidation(owner.requestId(), input, selectedScript));
+                if (requests.succeedStep(owner.requestId(), owner.stepId(), "worker:" + selected.exchangeId()) != 1) {
+                    throw new IllegalStateException("Selected script could not finish");
+                }
+                return;
+            }
+            decision = com.aistudio.production.script.ScriptVerdict.Decision.BLOCKED;
+        }
         int changed = switch (decision) {
             case APPROVED -> {
                 planning.applyWorker(owner, identity.jobId(), ProductionStage.SCRIPT, fixedInput, draft, validation);
@@ -201,16 +271,57 @@ public class WorkerStageAdoption {
         }
     }
 
-    /** U17: the new pipeline has no minimum length and stops at 180 seconds; every other script rule is unchanged. */
-    private ProductionPlanning.Validation scriptValidation(ProductionPlanning.ScriptInput input, Script script) {
-        var findings = new java.util.ArrayList<>(review.getObject().review(ProductionStage.SCRIPT, input, script).findings());
+    /**
+     * A SCRIPT step with no attempt left whose latest revision still waits for a rewrite: the revision and the step are
+     * held for a person, as a review on the last attempt would have held them (2026-12-10). The request lock is held.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public boolean holdUnrewritableScript(long requestId, long stepId) {
+        String hash = scripts.holdUnrewritable(requestId);
+        if (hash == null) {
+            return false;
+        }
+        if (requests.holdMedia(requestId, stepId, ProductionHolds.SCRIPT) != 1) {
+            throw new IllegalStateException("Worker stage could not be held");
+        }
+        ProductionHolds.record(holds, requestId, stepId, ProductionHolds.SCRIPT, "script:" + hash);
+        return true;
+    }
+
+    private ProductionPlanning.Validation scriptValidation(long requestId, ProductionPlanning.ScriptInput input,
+            Script script) {
+        var expert = expertProfile(requestId);
+        if (expert != null && ExpertPrompts.expertReviewed(expert.version())) {
+            return new com.aistudio.production.stage.ScriptReview().reviewStructure(input, script);
+        }
+        if (expert != null && ExpertPrompts.untimedV8(expert.version())) {
+            return new com.aistudio.production.stage.ScriptReview().reviewUntimed(input, script);
+        }
+        return variableLength(review.getObject().review(ProductionStage.SCRIPT, input, script), script,
+                com.aistudio.production.script.ScriptVerdict.usesRequiredFixes(verdictPolicy(requestId)));
+    }
+
+    /**
+     * U17: the new pipeline has no minimum or target length and stops at 180 seconds; every other script rule is
+     * unchanged. The maximum applies to the larger of the declared length and the server estimate (2026-12-10), as
+     * the declared length may differ from the estimate by up to {@code ScriptReview.ESTIMATE_TOLERANCE}.
+     */
+    static ProductionPlanning.Validation variableLength(ProductionPlanning.Validation server, Script script,
+            boolean checkServerEstimate) {
+        var findings = new java.util.ArrayList<>(server.findings());
         findings.removeIf(f -> f.code().equals("DURATION_UNSUITABLE") || f.code().equals("DURATION_ADJUSTMENT"));
-        if (script.estimatedDurationMs() > 180_000) {
+        int estimate = checkServerEstimate ? com.aistudio.production.stage.SpeechTiming.estimateMs(script.segments())
+                : script.estimatedDurationMs();
+        if (Math.max(script.estimatedDurationMs(), estimate) > MAX_SCRIPT_MS) {
             findings.add(new ProductionPlanning.Finding(ProductionPlanning.Severity.BLOCK, "DURATION_UNSUITABLE",
-                    "script.estimatedDurationMs", java.util.List.of(), "Estimated speech must not exceed 180 seconds."));
+                    "script.estimatedDurationMs", java.util.List.of(Integer.toString(estimate)),
+                    "Estimated speech must not exceed 180 seconds."));
         }
         return new ProductionPlanning.Validation(findings);
     }
+
+    /** The longest script the new pipeline takes; the rendered narration is capped at the same length. */
+    private static final int MAX_SCRIPT_MS = 180_000;
 
     /** Stores the script a person approved; returns the step result reference. The request lock is held. */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
@@ -222,7 +333,7 @@ public class WorkerStageAdoption {
             throw new IllegalStateException("The approved script has no Worker exchange");
         }
         var input = json.readValue(job.inputJson(), ProductionPlanning.ScriptInput.class);
-        var validation = scriptValidation(input, json.readValue(latest.scriptJson(), Script.class));
+        var validation = scriptValidation(requestId, input, json.readValue(latest.scriptJson(), Script.class));
         if (validation.blocked()) {
             throw new com.aistudio.shared.api.ApiException(com.aistudio.shared.api.ErrorCode.POLICY_VIOLATION,
                     "The script fails a required server check.");
@@ -245,7 +356,7 @@ public class WorkerStageAdoption {
         var script = json.readValue(latest.scriptJson(), Script.class);
         return json.writeValueAsString(java.util.Map.of("previousScript", json.readTree(latest.scriptJson()),
                 "verdict", json.readTree(latest.verdictJson()), "serverFindings",
-                scriptValidation(planning.scriptInput(owner.requestId()), script).findings()));
+                scriptValidation(owner.requestId(), planning.scriptInput(owner.requestId()), script).findings()));
     }
 
     /** State of a v2-media-3 script that was reviewed but did not finish its step, or null. */
@@ -260,10 +371,61 @@ public class WorkerStageAdoption {
         return exchanges.recordLate(owner, draft, review, body -> {
             if (review.identity().stage() == ProductionStage.SCRIPT && requests.lock(owner.requestId()).attempts()) {
                 scripts.recordLate(owner,
-                        com.aistudio.production.script.ScriptVerdict.Issued.worker(review.identity().jobId()),
+                        issued(review.identity()),
                         readCanonical(body, com.aistudio.production.script.ScriptVerdict.class));
             }
         });
+    }
+
+    /**
+     * The review this exchange was issued to, named by the AI that actually ran its review slot (V28), under the
+     * verdict policy the request's frozen prompts name.
+     */
+    private com.aistudio.production.script.ScriptVerdict.Issued issued(WorkerExchange.Identity identity) {
+        return com.aistudio.production.script.ScriptVerdict.Issued.worker(identity.jobId(),
+                jobs.reviewer(identity.jobId(), identity.attempt(), identity.epoch()), verdictPolicy(identity.requestId()));
+    }
+
+    /** {@code script-verdict-2} for requests frozen with {@code ifnova-expert-prompts-6}; every other one keeps version 1. */
+    private com.aistudio.production.content.ExpertPrompts.Selection expertProfile(long requestId) {
+        var profile = profiles.find(requestId);
+        return profile == null ? null
+                : com.aistudio.production.content.ExpertPrompts.fromProfile(profile.json(), profile.hash(), json);
+    }
+
+    private boolean expertReviewed(long requestId) {
+        var expert = expertProfile(requestId);
+        return expert != null && ExpertPrompts.expertReviewed(expert.version());
+    }
+
+    String verdictPolicy(long requestId) {
+        var expert = expertProfile(requestId);
+        if (expert != null && com.aistudio.production.content.ExpertPrompts.v8(expert.version())) {
+            return com.aistudio.production.script.ScriptVerdict.POLICY_3;
+        }
+        return expert != null && com.aistudio.production.content.ExpertPrompts.aligned(expert.version())
+                ? com.aistudio.production.script.ScriptVerdict.POLICY_2
+                : com.aistudio.production.script.ScriptVerdict.POLICY;
+    }
+
+    /**
+     * The required server checks a held script fails, as their corrections; empty when a person may approve it. Only
+     * creative quality can be decided by a person: these checks hold for every approval.
+     */
+    @Transactional(readOnly = true)
+    public java.util.List<String> heldScriptFailures(long requestId, long stepId, String scriptHash) {
+        var latest = scripts.latest(requestId);
+        var job = latest == null || !latest.exchange().startsWith("worker:") ? null : jobs.applied(requestId, stepId,
+                Long.parseLong(latest.exchange().substring("worker:".length())), scriptHash);
+        if (job == null || !latest.scriptHash().equals(scriptHash)) {
+            return java.util.List.of("The held script has no Worker exchange.");
+        }
+        var input = json.readValue(job.inputJson(), ProductionPlanning.ScriptInput.class);
+        var failures = new java.util.ArrayList<>(scripts.heldReviewFailures(requestId));
+        scriptValidation(requestId, input, json.readValue(latest.scriptJson(), Script.class)).findings().stream()
+                .filter(f -> f.severity() == ProductionPlanning.Severity.BLOCK)
+                .map(f -> f.code() + ": " + f.correction()).forEach(failures::add);
+        return java.util.List.copyOf(failures);
     }
 
     private Scenes workerScenes(String body) {

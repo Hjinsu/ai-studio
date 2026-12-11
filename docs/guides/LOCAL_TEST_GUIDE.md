@@ -32,6 +32,7 @@ AI_STUDIO_IT_DB_HOST=127.0.0.1 AI_STUDIO_IT_DB_PORT=3307 AI_STUDIO_IT_DB_USER=ro
 - 결과 XML: `backend/build/test-results/{test,integrationTest}/`. 명세(`docs/api/openapi.yaml`)·운영 권한 템플릿(`infra/mariadb/prod-app-grants.sql`)은 Gradle 테스트 입력으로 선언되어 바뀌면 다시 실행된다.
 - 프론트(대문자 드라이브 경로에서 실행): PowerShell `Set-Location 'C:\...\ai-studio\frontend'; npm run lint; npm run typecheck; npm test; npm run build`.
   소문자 드라이브(`c:\...`)를 작업 경로로 vitest를 실행하면 vitest 모듈이 두 번 로드되어 "failed to find the current suite"로 모든 파일이 실패한다(환경 문제, 코드와 무관).
+- 한글 등 비ASCII 경로(예: `OneDrive\바탕 화면`): Java 런처는 `java @인자파일`을 UTF-8이 아니라 OS 기본 인코딩(`native.encoding`, 한국어 Windows는 MS949)으로 읽는다. 로컬 Worker와 그 테스트는 클래스패스 인자 파일을 이 인코딩으로 쓴다(`JavaArgumentFile`, 2026-12-03 수정 전에는 UTF-8이라 한글 경로에서 Worker 자식 프로세스가 시작되지 않았다). 기본 인코딩으로 표현할 수 없는 경로(예: 영어 Windows의 cp1252에서 한글 폴더)는 깨진 경로로 실행하지 않고 오류로 거부한다. 이 경우 영문 경로의 worktree에서 실행한다. 확인: `java -XshowSettings:properties -version`의 `native.encoding`.
 - OpenAPI 계약·생성 타입: `cd frontend/tools/openapi-typescript && npm ci && npm run lint:openapi && npm run check`. 명세 변경 후에는 `npm run generate`로 `frontend/src/api/generated/schema.d.ts`를 재생성해 커밋한다(직접 수정 금지).
 
 ## 4. 백엔드+프론트 연동 확인(선택)
@@ -59,6 +60,15 @@ bootRun·vite 프로세스도 종료하고 8080·5173 포트가 비었는지 확
   - `ai-studio.production.worker.exchange-root`, `ai-studio.production.research.verified-documents-root`
 - 조사 문서와 Worker 답안은 `E2eWorkerAuthorTool`이 쓴다(`AI_STUDIO_E2E_MODE=docs|answer`). `AI_STUDIO_E2E_VERDICT=UNCERTAIN`이면 대본이 사용자 확인을 기다린다.
 - 화면 전체 흐름: `frontend`에서 `node e2e/live-attempt.mjs`(환경변수는 파일 머리말).
+
+## V2-05C 로컬 Worker 자동 진행 (fake)
+
+사람이 단계마다 `worker run`을 실행하거나 답안 도구를 돌리지 않는다. 제작 시작 뒤 DISCOVER부터 MP4까지 자동으로 진행된다. 자세한 동작과 상태는 [로컬 Worker 가이드](LOCAL_WORKER_GUIDE.md)를 본다.
+
+- 위 V2-05B 설정에 두 줄을 더한다: `ai-studio.local-worker.enabled=true`, `ai-studio.local-worker.mode=FAKE`. 앱 실행기의 자동 시작(`ai-studio.production.executor.auto-start`, 기본 true)을 켜 둔다.
+- 조사 문서는 지금처럼 `AI_STUDIO_E2E_MODE=docs`로 한 번 만든다. `answer` 모드는 필요 없다.
+- 화면의 제작 시작에서 `v2-media-3`을 고르고 시작한다. 요청 상세에서 단계가 차례로 성공하는지 본다.
+- 자동 시험: `AI_STUDIO_TEST_FFMPEG_DIR`를 주고 `./gradlew :backend:integrationTest --tests '*LocalWorkerE2eIT' --tests '*LocalWorkerFailureIT'`.
 
 ## V2-04 실제 앱 검증
 

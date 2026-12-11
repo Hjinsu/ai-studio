@@ -31,6 +31,7 @@ export const routes: RouteObject[] = [
       { path: 'budget/reservations/:reservationId', lazy: () => import('./pages/ReservationDetailPage').then((m) => ({ Component: m.ReservationDetailPage })) },
       { path: 'cost-ledger', lazy: () => import('./pages/CostLedgerPage').then((m) => ({ Component: m.CostLedgerPage })) },
       { path: 'exchange-rates', lazy: () => import('./pages/ExchangeRatesPage').then((m) => ({ Component: m.ExchangeRatesPage })) },
+      { path: 'system/worker', lazy: () => import('./pages/OperatingWorkerPage').then((m) => ({ Component: m.OperatingWorkerPage })) },
       { path: 'system', lazy: () => import('./pages/HealthPage').then((m) => ({ Component: m.HealthPage })) },
       { path: '*', lazy: () => import('./pages/NotFoundPage').then((m) => ({ Component: m.NotFoundPage })) },
     ],

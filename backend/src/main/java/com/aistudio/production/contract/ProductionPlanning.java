@@ -43,9 +43,35 @@ public final class ProductionPlanning {
     }
     public record InputVersion(String promptVersion, String rulesVersion, String providerVersion) {}
 
+    /**
+     * RESEARCH input. {@code evidence} is the pack the server collected and froze for this request and candidate
+     * (expert prompts 4, V29); it is absent for every earlier request, whose input bytes therefore do not change.
+     */
     public record ResearchInput(Snapshot snapshot, InputVersion version, int candidateId, String discoveryHash,
             String question, String angle, List<String> outline,
-            List<ProductionDiscovery.EvidencePlan> investigationPlan, List<String> unverifiedClaims) {}
+            List<ProductionDiscovery.EvidencePlan> investigationPlan, List<String> unverifiedClaims,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            EvidencePack evidence) {
+        public ResearchInput(Snapshot snapshot, InputVersion version, int candidateId, String discoveryHash,
+                String question, String angle, List<String> outline,
+                List<ProductionDiscovery.EvidencePlan> investigationPlan, List<String> unverifiedClaims) {
+            this(snapshot, version, candidateId, discoveryHash, question, angle, outline, investigationPlan,
+                    unverifiedClaims, null);
+        }
+    }
+
+    /** One excerpt of a held document: exact text of the stored body between {@code start} and {@code end}. */
+    public record EvidenceExcerpt(int questionIndex, int start, int end, String text) {}
+
+    /**
+     * A document the server retrieved itself. {@code kind} is ABSTRACT or ARTICLE_TEXT; {@code tier} is
+     * PEER_REVIEWED, PREPRINT or REFERENCE. Only excerpts are passed on, never the whole body.
+     */
+    public record EvidenceDocument(String documentHash, String url, String title, String publisher,
+            String publishedOn, String retrievedAtUtc, String source, String kind, String tier, String license,
+            List<EvidenceExcerpt> excerpts) {}
+
+    public record EvidencePack(String packSha256, List<EvidenceDocument> documents) {}
 
     public record Investigation(String id, String question, String requestedEvidence, String status) {}
     public record Source(String id, SourceOrigin origin, SourceStatus status, String url, String title,

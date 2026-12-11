@@ -63,11 +63,15 @@ function Decision({ requestId, hold }: { requestId: string; hold: ProductionHold
     decision.reset()
     setAsking(next)
   }
+  const omitFoley = hold.code === 'MEDIA_EDIT_REVIEW_REQUIRED'
   return (
     <section className="grid min-w-0 gap-3">
       <InlineNotice tone="warning">
         {text(STAGE, hold.stage)} · {STEP_ERROR[hold.code] ?? hold.code}
       </InlineNotice>
+      {omitFoley && (
+        <p className="break-words text-sm">생략 검토 대상 {hold.subject.split(':').slice(2).join(':')}</p>
+      )}
       <p className="num text-xs break-all text-muted">{hold.subject} · SHA-256 {hold.subjectSha256}</p>
       {hold.script && (
         <div className="grid gap-1 text-sm">
@@ -76,6 +80,14 @@ function Decision({ requestId, hold }: { requestId: string; hold: ProductionHold
             {hold.script.segments.map((segment) => <li key={segment.id} className="break-words">{segment.narration}</li>)}
           </ol>
         </div>
+      )}
+      {hold.requiredChecks.length > 0 && (
+        <InlineNotice tone="danger">
+          <span className="font-medium">필수 검토 항목이 해결되지 않아 승인할 수 없습니다.</span>
+          <ul className="mt-1 list-disc pl-5">
+            {hold.requiredChecks.map((check, index) => <li key={index} className="break-words">{check}</li>)}
+          </ul>
+        </InlineNotice>
       )}
       <Findings verdict={hold.verdict} />
       {hold.assetIds.map((assetId) => (
@@ -88,14 +100,14 @@ function Decision({ requestId, hold }: { requestId: string; hold: ProductionHold
       </FormField>
       <div className="flex flex-wrap gap-2">
         {hold.approvable && (
-          <Button variant="primary" disabled={!reason.trim()} onClick={() => ask('continue')}>확인하고 계속…</Button>
+          <Button variant="primary" disabled={!reason.trim()} onClick={() => ask('continue')}>{omitFoley ? '효과음 생략…' : '확인하고 계속…'}</Button>
         )}
         <Button variant="danger" disabled={!reason.trim()} onClick={() => ask('end')}>제작 종료…</Button>
       </div>
       <ConfirmDialog
         open={asking != null}
-        title={asking === 'end' ? '이 제작을 종료할까요?' : '이 대상을 승인하고 계속할까요?'}
-        confirmLabel={asking === 'end' ? '제작 종료' : '승인하고 계속'}
+        title={asking === 'end' ? '이 제작을 종료할까요?' : omitFoley ? '효과음을 생략하고 계속할까요?' : '이 대상을 승인하고 계속할까요?'}
+        confirmLabel={asking === 'end' ? '제작 종료' : omitFoley ? '생략하고 계속' : '승인하고 계속'}
         tone={asking === 'end' ? 'danger' : 'risk'}
         busy={decision.isPending}
         onConfirm={() => asking && decision.mutate(asking === 'continue')}
@@ -104,6 +116,7 @@ function Decision({ requestId, hold }: { requestId: string; hold: ProductionHold
         <p>
           {asking === 'end'
             ? '되돌릴 수 없습니다. 이미 발생한 비용은 그대로 남습니다.'
+            : omitFoley ? '현재 편집 계획에서 배치할 수 없는 중요 효과음을 생략합니다.'
             : '남은 제작 한도 안에서 다음 작업 비용이 예약될 수 있습니다.'}
         </p>
         {decision.error && <ErrorState error={decision.error} compact />}
@@ -116,15 +129,28 @@ function Findings({ verdict }: { verdict: ProductionHold['verdict'] }) {
   if (!verdict) {
     return null
   }
-  const findings = [verdict.blockingIssues, verdict.revisionRequests].flatMap((list) => (Array.isArray(list) ? list : []))
+  const items = (value: unknown) => (Array.isArray(value) ? value.map(String) : [])
+  const required = [...items(verdict.blockingIssues), ...items(verdict.revisionRequests)]
+  const suggestions = items(verdict.suggestions)
   return (
     <div className="grid gap-1 text-sm">
       <h3 className="font-medium">검수 판정 · {String(verdict.verdict ?? '—')} {String(verdict.score ?? '')}</h3>
-      {findings.length > 0 && (
-        <ul className="list-disc pl-5">
-          {findings.map((finding, index) => <li key={index} className="break-words">{String(finding)}</li>)}
-        </ul>
-      )}
+      <FindingList title={suggestions.length > 0 || 'suggestions' in verdict ? '필수 수정' : undefined} items={required} />
+      <FindingList title="선택 개선 권고" items={suggestions} />
     </div>
+  )
+}
+
+function FindingList({ title, items }: { title?: string; items: string[] }) {
+  if (items.length === 0) {
+    return null
+  }
+  return (
+    <>
+      {title && <p className="text-muted">{title}</p>}
+      <ul className="list-disc pl-5">
+        {items.map((finding, index) => <li key={index} className="break-words">{finding}</li>)}
+      </ul>
+    </>
   )
 }

@@ -58,3 +58,44 @@ GRANT UPDATE (production_step_id, hold_code, subject_sha256, subject_ref, create
 GRANT SELECT, INSERT ON @DB@.production_hold_decision TO '@APP_USER@'@'@APP_HOST@';
 GRANT SELECT, INSERT ON @DB@.production_spending_hold TO '@APP_USER@'@'@APP_HOST@';
 GRANT UPDATE (released_at) ON @DB@.production_spending_hold TO '@APP_USER@'@'@APP_HOST@';
+-- V22 (V2-05C): local Worker automation (FAKE mode only)
+GRANT SELECT, INSERT ON @DB@.request_automation_grant TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (state, reason, version, updated_at) ON @DB@.request_automation_grant TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.worker_task TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (failure_no, wait_no, version) ON @DB@.worker_task TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.v8_planning_candidate TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (selected_by_run_id) ON @DB@.v8_planning_candidate TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.worker_run TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (state, exit_class, updated_at) ON @DB@.worker_run TO '@APP_USER@'@'@APP_HOST@';
+-- V23 (V2-05C): edit director and person-approved resume
+GRANT SELECT, INSERT ON @DB@.production_edit_task TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (state, plan_json, plan_sha256, reject_reason, updated_at) ON @DB@.production_edit_task TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.production_vision_task TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (result_json) ON @DB@.production_vision_task TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (approved_retries) ON @DB@.worker_task TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT ON @DB@.app_installation TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (boot_id) ON @DB@.app_installation TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT ON @DB@.operating_pc_registration TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT ON @DB@.subscription_check TO '@APP_USER@'@'@APP_HOST@';
+
+GRANT SELECT ON @DB@.worker_automation_feature TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (execution_level, policy_sha256, expires_at, approved_by, version, updated_at)
+    ON @DB@.worker_automation_feature TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (single_job_id, single_attempt, single_epoch, verified_at)
+    ON @DB@.request_automation_grant TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT, UPDATE ON @DB@.production_mybox_delivery TO '@APP_USER@'@'@APP_HOST@';
+-- V28 (V2-05C): the AI that ran each Worker slot, the request's engine mode, approved AIs and AI availability
+GRANT UPDATE (engine) ON @DB@.worker_run TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (engine_mode) ON @DB@.request_automation_grant TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (engines) ON @DB@.worker_automation_feature TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT ON @DB@.ai_engine_status TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (state, reason, note, reset_at, updated_by, version, updated_at)
+    ON @DB@.ai_engine_status TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT ON @DB@.ai_engine_setting TO '@APP_USER@'@'@APP_HOST@';
+GRANT UPDATE (default_mode, updated_by, version, updated_at) ON @DB@.ai_engine_setting TO '@APP_USER@'@'@APP_HOST@';
+-- V29 (V2-05C): research documents are insert-only; packs and items are written once; counters only grow
+GRANT SELECT, INSERT ON @DB@.research_document TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.request_evidence_pack TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT ON @DB@.request_evidence_item TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT, UPDATE ON @DB@.request_evidence_budget TO '@APP_USER@'@'@APP_HOST@';
+GRANT SELECT, INSERT, UPDATE ON @DB@.research_provider_usage TO '@APP_USER@'@'@APP_HOST@';

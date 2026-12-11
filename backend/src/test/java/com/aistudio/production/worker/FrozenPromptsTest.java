@@ -26,6 +26,39 @@ import tools.jackson.databind.json.JsonMapper;
 class FrozenPromptsTest {
     static final StepOwner OWNER = new StepOwner(9, 90, "user-worker", 4);
 
+    @Test
+    void expertRequestsKeepSeparateVersionAndOldAttemptSnapshotsRoundTripByteForByte() {
+        var base = ContentStrategyPromptTest.profile("en-US", ContentStrategies.IFNOVA);
+        var legacy = WorkerInstructions.freezeLegacyAttempts(base);
+        var expert = WorkerInstructions.freezeAttempts(base);
+        var selection = com.aistudio.production.content.ExpertPrompts.current();
+        var mapper = JsonMapper.builder().build();
+        var old = PlanningJson.encode(base.withPrompts(legacy));
+        assertThat(old.json()).doesNotContain("expertPrompts");
+        var prior = mapper.readValue(old.json(), RealMediaProfile.class);
+        assertThat(PlanningJson.encode(prior)).isEqualTo(old);
+        assertThat(expert.expertPrompts()).isEqualTo(selection);
+        assertThat(expert.outputSchema()).isEqualTo(legacy.outputSchema());
+        var encoded = PlanningJson.encode(base.withPrompts(expert));
+        assertThat(PlanningJson.encode(mapper.readValue(encoded.json(), RealMediaProfile.class))).isEqualTo(encoded);
+        assertThat(com.aistudio.production.content.ExpertPrompts.fromProfile(old.json(), old.hash(), mapper)).isNull();
+        assertThat(com.aistudio.production.content.ExpertPrompts.fromProfile(encoded.json(), encoded.hash(), mapper))
+                .isEqualTo(selection);
+        assertThatThrownBy(() -> com.aistudio.production.content.ExpertPrompts.fromProfile(encoded.json(), old.hash(), mapper))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("profile hash differs");
+        for (var stage : WorkerInstructions.WORKER_STAGES) {
+            var before = WorkerInstructions.forSession(session(stage, prior));
+            assertThat(before.text()).isEqualTo(legacy.worker().get(stage).text());
+            assertThat(before.sha256()).isEqualTo(legacy.worker().get(stage).sha256());
+            assertThat(expert.worker().get(stage).text()).doesNotContain("40–60", "40~60", "40-60");
+            assertThat(expert.worker().get(stage).intact()).isTrue();
+        }
+        var missing = new FrozenPrompts(1, expert.outputSchema(), expert.worker(), expert.narrationStyle(),
+                expert.narrationHookStyle());
+        assertThat(WorkerInstructions.unavailable(ProductionStage.SCRIPT, base.withPrompts(missing)))
+                .isEqualTo("WORKER_INSTRUCTIONS_INTEGRITY");
+    }
+
     static RealMediaProfile created(String language, String strategy) {
         var base = ContentStrategyPromptTest.profile(language, strategy);
         return base.withPrompts(WorkerInstructions.freeze(base));
@@ -52,8 +85,8 @@ class FrozenPromptsTest {
                 ProductionStage.SCRIPT, ProductionStage.SCENES);
         frozen.worker().forEach((stage, prompt) -> {
             assertThat(prompt.intact()).isTrue();
-            assertThat(prompt.version()).isEqualTo("worker-instructions-10+ifnova-strategy-1");
-            assertThat(prompt.text()).contains("# IFNOVA — SCIENCE CONTENT MASTER PROMPT v1.0", "# 독립 검수",
+            assertThat(prompt.version()).isEqualTo("worker-instructions-10+ifnova-strategy-2");
+            assertThat(prompt.text()).contains("# IFNOVA 채널 원칙", "# 독립 검수",
                     "# Independent review strategy", "# AI Studio 사용자 실행 Worker 공통 규칙");
         });
         assertThat(frozen.worker().get(ProductionStage.SCENES).text()).contains("Channel editorial preferences");

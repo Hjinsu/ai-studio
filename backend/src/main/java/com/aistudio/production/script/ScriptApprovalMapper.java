@@ -102,6 +102,23 @@ interface ScriptApprovalMapper {
             """)
     java.util.List<History> history(long requestId);
 
+    record Fallback(long revisionId, long verdictId, String exchange, String state, String scriptJson,
+            String scriptHash, String verdictJson) {}
+
+    @Select("""
+            SELECT r.id AS revision_id, v.id AS verdict_id, r.exchange_ref AS exchange, r.state,
+                   r.body_json AS script_json, r.body_sha256 AS script_hash, v.payload_json AS verdict_json
+            FROM production_script_revision r JOIN production_script_verdict v
+                ON v.script_revision_id = r.id AND v.policy_version = r.policy_version AND v.reviewer = r.reviewer
+            WHERE r.production_request_id = #{requestId} AND r.production_step_id = #{stepId}
+                AND r.policy_version = 'script-verdict-3' AND r.evidence_sha256 = #{evidence}
+                AND r.state IN ('SUPERSEDED', 'HOLD_HUMAN')
+                AND v.decision IN ('REVISION_REQUIRED', 'HOLD_HUMAN')
+            ORDER BY v.score DESC, r.revision_no ASC
+            """)
+    java.util.List<Fallback> fallbacks(@Param("requestId") long requestId, @Param("stepId") long stepId,
+            @Param("evidence") String evidence);
+
     @Select("SELECT COUNT(cause_verdict_id) FROM production_script_revision WHERE production_request_id = #{requestId}")
     int revisions(long requestId);
 }
