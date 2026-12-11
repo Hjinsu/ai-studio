@@ -98,8 +98,8 @@ public class EditTasks {
         });
     }
 
-    /** Edit tasks the Worker may take: issued, their request carried by an active grant and waiting in RENDER. */
-    public List<Long> claimable(String mode) {
+    /** Waiting edit tasks. The hub checks the effective approval before offering a REAL task. */
+    public List<Long> claimable(String mode, long after) {
         return jdbc.queryForList("""
                 SELECT t.id FROM production_edit_task t
                 JOIN request_automation_grant g ON g.production_request_id = t.production_request_id
@@ -107,15 +107,14 @@ public class EditTasks {
                 JOIN production_step s ON s.production_request_id = r.id AND s.stage = 'RENDER'
                 WHERE t.state = 'ISSUED' AND g.state = 'ACTIVE' AND g.mode = ? AND r.cancel_requested_at IS NULL
                   AND (g.mode = 'FAKE' OR (g.expires_at > UTC_TIMESTAMP(6)
-                       AND (g.execution_level = 'L2' OR g.authorized_task = 'EDIT')
-                       AND EXISTS (SELECT 1 FROM worker_automation_feature f WHERE f.id = 1
-                                   AND f.version = g.feature_version AND f.expires_at > UTC_TIMESTAMP(6))))
+                       AND (g.execution_level = 'L2' OR g.authorized_task = 'EDIT')))
+                  AND t.id > ?
                   AND r.status = 'RUNNING' AND (r.lease_until IS NULL OR r.lease_until <= UTC_TIMESTAMP(6))
                   AND s.status = 'RETRY_WAIT' AND s.last_error_code = ?
                   AND NOT EXISTS (SELECT 1 FROM worker_run w WHERE w.production_request_id = r.id
                                   AND w.state IN ('STARTING', 'RUNNING'))
                 ORDER BY t.id LIMIT 20
-                """, Long.class, mode, PENDING);
+                """, Long.class, mode, after, PENDING);
     }
 
     /**

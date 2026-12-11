@@ -265,10 +265,14 @@ public class LocalWorkerHub {
                 }
             }
         }
-        for (long taskId : edits.claimable(mode)) {
-            Map<String, Object> task = openEdit(taskId, instance);
-            if (task != null) {
-                return task;
+        long afterEdit = 0;
+        for (var page = edits.claimable(mode, afterEdit); !page.isEmpty(); page = edits.claimable(mode, afterEdit)) {
+            afterEdit = page.getLast();
+            for (long taskId : page) {
+                var task = openEdit(taskId, instance);
+                if (task != null) {
+                    return task;
+                }
             }
         }
         long after = 0;
@@ -331,7 +335,13 @@ public class LocalWorkerHub {
 
     private Map<String, Object> openEdit(long taskId, String instance) {
         EditTasks.Task task = edits.read(taskId);
-        if (!modeMatches(task.requestId()) || !covered(task.requestId(), EDIT, List.of("CLAUDE", "CODEX"))) {
+        int epoch = mapper.claims(EDIT, task.id(), task.revision());
+        boolean permitted = !real() || transactions.execute(() -> {
+            lockRequest(task.requestId());
+            return approvals.permitted(task.requestId(), EDIT, null, task.id(), task.revision(), (long) epoch);
+        });
+        if (!permitted || !modeMatches(task.requestId())
+                || !covered(task.requestId(), EDIT, List.of("CLAUDE", "CODEX"))) {
             return null;
         }
         var row = mapper.task(task.requestId(), EDIT);
@@ -339,7 +349,6 @@ public class LocalWorkerHub {
             mapper.pause(task.requestId(), "WORKER_FAILED");
             return null;
         }
-        int epoch = mapper.claims(EDIT, task.id(), task.revision());
         String name = task.id() + "-" + task.revision() + "-" + epoch + ".json";
         byte[] request = task.inputJson().getBytes(StandardCharsets.UTF_8);
         try {
@@ -382,7 +391,7 @@ public class LocalWorkerHub {
         try {
             opened = real() ? executor.openWorker(requestId, holder, stage ->
                     approvals.permitted(requestId, stage.name(), null, null, null, null)
-                    && (stage != ProductionStage.SCENES || slotsCovered(requestId, STAGE, List.of("CLAUDE", "CODEX"))))
+                    && (!FILE_STAGES.contains(stage) || slotsCovered(requestId, STAGE, List.of("CLAUDE", "CODEX"))))
                     : sessions.open(requestId, holder);
         } catch (WorkerInstructions.StrategyChanged unavailable) {
             mapper.pause(requestId, "INSTRUCTIONS_UNAVAILABLE");

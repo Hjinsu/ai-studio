@@ -493,7 +493,7 @@ class AiEngineSwitchIT {
         var files = mock(WorkerPorts.Files.class);
         var flow = mock(UserWorkerFlow.class);
         var edits = mock(EditTasks.class);
-        when(edits.claimable("FAKE")).thenReturn(List.of());
+        when(edits.claimable(org.mockito.ArgumentMatchers.eq("FAKE"), anyLong())).thenReturn(List.of());
         when(executor.open(anyLong(), anyString())).thenAnswer(call -> lease(call.getArgument(0), call.getArgument(1)));
         doAnswer(call -> {
             WorkerPorts.Session session = call.getArgument(0);
@@ -515,7 +515,7 @@ class AiEngineSwitchIT {
         var files = mock(WorkerPorts.Files.class);
         var flow = mock(UserWorkerFlow.class);
         var edits = mock(EditTasks.class);
-        when(edits.claimable("REAL")).thenReturn(List.of());
+        when(edits.claimable(org.mockito.ArgumentMatchers.eq("REAL"), anyLong())).thenReturn(List.of());
         when(executor.openWorker(anyLong(), any(), any())).thenAnswer(call -> transactions.execute(() -> {
             long id = call.getArgument(0);
             Predicate<ProductionStage> permit = call.getArgument(2);

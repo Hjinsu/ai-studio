@@ -1,5 +1,14 @@
 # 작업 상태
 
+## 2026-12-11 · V2-05C V8 · PR #39 독립 리뷰 HIGH 3건 수정
+
+- 상태 **IMPLEMENTED**. Codex, `C:/AI-Studio/app-v8`, `feat/v2-05c-v8-automation`, 기준 `cc9cab7`. 이 항목이 포함된 커밋이 수정 인수점이다.
+- `EditTasks`와 `LocalWorkerHub`는 EDIT 대기열을 나눠 조회하고 각 REAL 작업을 제시하기 전에 요청에 적용되는 승인과 준비 상태를 검사한다. 전역 OFF·만료일 NULL의 V8 요청은 유효한 요청별 승인으로 진행한다. 기존 전역 승인 요청도 기존 권한 검사를 거친다.
+- `LocalWorkerMapper`는 동일 EDIT 실행·revision의 저장된 후보가 확인된 `PUBLISHED` 상태를 재시작 미확인 판정에서 제외한다. 다음 시도는 같은 입력·revision에서 진행하고 최고점의 원본 검수를 유지한다.
+- `LocalWorkerHub`는 REAL DISCOVER·RESEARCH·SCRIPT의 작성·검수 엔진 가용성을 lease 획득과 시도 증가 전에 확인한다.
+- 격리 MariaDB에서 `gradlew.bat :backend:integrationTest --tests '*RealWorkerApprovalsIT' --tests '*LocalWorkerFailureIT' :backend:bootJar` 성공(6건, 실패·건너뜀 0). REAL 승인 작업의 전역 OFF, 안전 검사 미충족, 저점 후보 저장 후 재시작, 양쪽 엔진 중단·복구를 재현했다. 엔진 전환 테스트의 `claimable` 호출 규약도 갱신했다. 전체 로컬 테스트 및 ProductMediaIT 미실행. 변경분 비밀정보 검사 통과.
+- 신규 migration과 운영 DB 적용 없음. 전문가 프롬프트 변경·실제 제작·유료 호출·운영 배포·PR 병합 없음. 최신 HEAD 결과는 [PR Checks](https://github.com/Hjinsu/ai-studio/pull/39/checks)에서 확인한다. 다음 단계는 수정분 독립 재검토 및 사용자 최종 승인이다.
+
 ## 2026-12-11 · V2-05C V8 · SCENES·EDIT 자동 채택 및 MYBOX 모의 종단 간 검증
 
 - 상태 **IMPLEMENTED**. Codex, `C:/AI-Studio/app-v8`, `feat/v2-05c-v8-automation`, 기준 `9bcee4e`, [Draft PR #39](https://github.com/Hjinsu/ai-studio/pull/39). 이 항목이 포함된 커밋이 회사 PC 구현 인수점이다.
