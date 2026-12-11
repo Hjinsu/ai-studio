@@ -1007,7 +1007,8 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
         if (batch.responseHash() == null || batch.responseHash().isBlank()) {
             throw new IllegalStateException("No verified discovery response hash for request " + locked.id());
         }
-        var profile = media == null ? null : media.workerProfile(locked.id());
+        // Only attempt-based requests can freeze the V8 expert contract. Legacy media has its own profile schema.
+        var profile = locked.attempts() && media != null ? media.workerProfile(locked.id()) : null;
         var expert = profile == null || profile.prompts() == null ? null : profile.prompts().expertPrompts();
         List<EvaluatedCandidate> fresh = expert != null
                 && com.aistudio.production.content.ExpertPrompts.expertReviewed(expert.version())

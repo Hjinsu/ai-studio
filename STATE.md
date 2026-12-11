@@ -1,5 +1,10 @@
 # 작업 상태
 
+## 2026-12-12 · PR #41 · V8-3 SELECT 호환성 수정
+
+- Linux 통합 재실행의 실패 15건은 기존 프로필을 V8용 `RealMediaProfile`로 읽은 SELECT 회귀에서 파생됐다. 기존 프로필의 `subtitlesEnabled` 누락이 원시 boolean 역직렬화를 차단했다. SELECT는 시도 기반 파이프라인에서만 전문가 프로필을 읽으며, 종전 요청은 기존 선택 경로를 유지한다.
+- 기존 실패 15건과 대본·장면 검증 및 SCENES 채택 경계 3건을 격리 MariaDB에서 재실행했다. 총 18건 통과, 실패·건너뜀 0건. 백엔드 bootJar 빌드 통과. 기존 단언, 프롬프트, DB migration 변경 없음.
+
 ## 2026-12-12 · V2-05C V8-3 · Java 검증과 AI 전문가 검수 분리
 
 - 상태 **IMPLEMENTED**. Codex, `fix/v8-ai-validation-boundary`, 운영 기준 `cc3e6be`. 신규 V8 요청은 `ifnova-expert-prompts-8-3`를 동결한다. 기존 프롬프트 매니페스트, 검증 정책과 기존 데이터는 그대로 사용한다.
