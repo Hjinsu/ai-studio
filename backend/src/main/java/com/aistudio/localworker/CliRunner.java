@@ -19,7 +19,11 @@ public final class CliRunner {
     /** USAGE_LIMIT: the CLI ended normally with its documented usage-limit message instead of an answer (V28). */
     public enum Exit { OK, FAILED, TIMEOUT, START_FAILED, OUTPUT_LIMIT, CANCELLED, UNCONFIRMED, USAGE_LIMIT }
 
-    public record Result(Exit exit, String output, long pid) {}
+    public record Result(Exit exit, String output, long pid, String assessment) {
+        public Result(Exit exit, String output, long pid) {
+            this(exit, output, pid, null);
+        }
+    }
 
     /** Only these variables of the Worker's environment are copied into a child; everything else is dropped. */
     public static final List<String> ALLOWED_ENVIRONMENT = List.of("SystemRoot", "SYSTEMROOT", "windir", "TEMP", "TMP",
@@ -46,6 +50,8 @@ public final class CliRunner {
         return out;
     }
 
+    static final String OUTPUT_SCHEMA = "output-schema.json";
+
     /** On Windows the child runs inside a Job Object (design 4-6); elsewhere as a plain process tree. */
     public Result run(List<String> command, byte[] input, BooleanSupplier cancelled) throws InterruptedException {
         return run(command, input, Map.of(), cancelled);
@@ -53,11 +59,11 @@ public final class CliRunner {
 
     /**
      * @param files bytes the caller already verified, written into the child's own new, empty working folder before it
-     *        starts (Claude Vision attachments); the names are plain image file names, never paths
+     *        starts (Claude Vision attachments); the names are the schema or plain image file names, never paths
      */
     public Result run(List<String> command, byte[] input, Map<String, byte[]> files, BooleanSupplier cancelled)
             throws InterruptedException {
-        if (!files.keySet().stream().allMatch(name -> name.matches("image-[0-9]{2}\\.(png|jpg)"))) {
+        if (!files.keySet().stream().allMatch(name -> OUTPUT_SCHEMA.equals(name) || name.matches("image-[0-9]{2}\\.(png|jpg)"))) {
             return new Result(Exit.START_FAILED, null, -1);
         }
         if (WINDOWS) {

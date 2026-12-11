@@ -1,5 +1,133 @@
 # 작업 상태
 
+## 2026-12-11 · V2-05C V8 · PR #39 독립 리뷰 HIGH 3건 수정
+
+- 상태 **IMPLEMENTED**. Codex, `C:/AI-Studio/app-v8`, `feat/v2-05c-v8-automation`, 기준 `cc9cab7`. 이 항목이 포함된 커밋이 수정 인수점이다.
+- `EditTasks`와 `LocalWorkerHub`는 EDIT 대기열을 나눠 조회하고 각 REAL 작업을 제시하기 전에 요청에 적용되는 승인과 준비 상태를 검사한다. 전역 OFF·만료일 NULL의 V8 요청은 유효한 요청별 승인으로 진행한다. 기존 전역 승인 요청도 기존 권한 검사를 거친다.
+- `LocalWorkerMapper`는 동일 EDIT 실행·revision의 저장된 후보가 확인된 `PUBLISHED` 상태를 재시작 미확인 판정에서 제외한다. 다음 시도는 같은 입력·revision에서 진행하고 최고점의 원본 검수를 유지한다.
+- `LocalWorkerHub`는 REAL DISCOVER·RESEARCH·SCRIPT의 작성·검수 엔진 가용성을 lease 획득과 시도 증가 전에 확인한다.
+- 격리 MariaDB에서 `gradlew.bat :backend:integrationTest --tests '*RealWorkerApprovalsIT' --tests '*LocalWorkerFailureIT' :backend:bootJar` 성공(6건, 실패·건너뜀 0). REAL 승인 작업의 전역 OFF, 안전 검사 미충족, 저점 후보 저장 후 재시작, 양쪽 엔진 중단·복구를 재현했다. 엔진 전환 테스트의 `claimable` 호출 규약도 갱신했다. 전체 로컬 테스트 및 ProductMediaIT 미실행. 변경분 비밀정보 검사 통과.
+- 신규 migration과 운영 DB 적용 없음. 전문가 프롬프트 변경·실제 제작·유료 호출·운영 배포·PR 병합 없음. 최신 HEAD 결과는 [PR Checks](https://github.com/Hjinsu/ai-studio/pull/39/checks)에서 확인한다. 다음 단계는 수정분 독립 재검토 및 사용자 최종 승인이다.
+
+## 2026-12-11 · V2-05C V8 · SCENES·EDIT 자동 채택 및 MYBOX 모의 종단 간 검증
+
+- 상태 **IMPLEMENTED**. Codex, `C:/AI-Studio/app-v8`, `feat/v2-05c-v8-automation`, 기준 `9bcee4e`, [Draft PR #39](https://github.com/Hjinsu/ai-studio/pull/39). 이 항목이 포함된 커밋이 회사 PC 구현 인수점이다.
+- `LocalWorkerHub`, `PlanningCandidates`, `UserWorkerFlow`, `WorkerStageAdoption`, `ManualWorkerExchange`와 mapper, `EditTasks`에서 SCENES·EDIT의 검증된 결과를 저장하고, 기존 재시도 범위 내 80점 목표를 적용한다. 목표 도달 또는 한도 소진 시 최고점(동점이면 최초 저장)을 채택한다. SCENES는 현재 lease의 최종 결정이 원본 교환을 참조하고, EDIT는 동일 revision 안에서 선택된 계획 원문 해시와 PASS 검수 실행을 렌더에 연결한다.
+- `V32__v8_planning_candidates.sql`과 DB 권한 템플릿에서 원본 검수와 현재 채택 실행의 연결을 추가했다. SCENES의 이전 교환은 현재 lease·입력·선택·결과 해시를 대조하는 추가 조건을 충족해야 한다. 기존 migration 파일과 전문가 프롬프트 변경 없음. V32는 격리 MariaDB에만 적용했다.
+- `LocalWorkerE2eIT`, 모의 FINAL Vision·MYBOX 도우미, `MyboxDeliveryTest`에서 소재 발굴부터 동일 요청의 FFmpeg 합성 MP4와 모의 MYBOX 저장까지 확인했다. 운영 형식 모의 Vision은 같은 영상 해시의 샘플 입력으로 응답한다. 실제 MYBOX 전송 없이 중복 실행 시 한 번만 전달하는지 검증했다.
+- Java 21 `gradlew.bat :backend:test :backend:integrationTest :backend:bootJar`의 전체 단위 686건 중 682 통과·4 건너뜀. 초기 전체 통합 412건 중 404 통과·7 실패·1 건너뜀. 6건은 V32 기대값 및 SCENES 참조 회귀 검증을 수정했고, 1건은 구형 `ProductMediaIT` 초기화에 필요한 별도 V2-04 미디어 fixture가 회사 PC에 없어 발생했다.
+- 최종 수정 뒤 `gradlew.bat :backend:test --tests '*MigrationConventionTest' :backend:integrationTest --tests '*DatabaseUpgradeIT' --tests '*DatabaseBootstrapIT' --tests '*ContentUpgradeIT' --tests '*PlanningExecutionIT.selectsAnEarlierScenesExchangeOnlyThroughTheCurrentLease' --tests '*RealWorkerApprovalsIT' --tests '*LocalWorkerE2eIT' :backend:bootJar` 성공. 격리 MariaDB 통합 19건 통과. 변경분 비밀정보 검사와 diff 검사 통과.
+- 최신 CI는 [PR Checks](https://github.com/Hjinsu/ai-studio/pull/39/checks)에서 해당 커밋 기준으로 확인한다. 다음 단계는 별도 세션 독립 리뷰와 사용자 최종 승인이다. 운영 DB 변경·실제 제작·유료 호출·공개 게시·배포·PR 병합 없음.
+
+## 2026-12-11 · V2-05C V8 · 회사 PC 인수 및 Windows CI 수정
+
+- 상태 **부분 구현**. Codex. Draft PR #39의 원격 HEAD `9bcee4e`, `feat/v2-05c-v8-automation`. 깨끗한 `C:/AI-Studio/app-v8`을 `05ffe33`에서 fast-forward했다. 기존 운영 worktree의 로컬 변경을 보존했다.
+- 기준 HEAD CI는 7개 중 6개 성공. Windows 백엔드의 `MyboxDeliveryTest`가 임시 경로의 미디어 저장소 검증에서 IOException으로 실패했다. 테스트의 `WorkspaceMediaStore`와 `MyboxDelivery` 양쪽에 같은 실제 경로를 전달했다.
+- Java 21 `gradlew.bat :backend:test --tests '*MyboxDeliveryTest'` 성공(2건). 수정본 원격 CI 및 전체 최종 테스트는 미실행. 신규 migration 없음. 운영 DB 접근, 실제 제작 및 외부 공급자 호출 없음.
+- SCENES의 현재 lease·시도 제한과 EDIT의 현재 revision·검수 해시 제한을 유지하면서 이전 후보를 채택하려면 별도의 원본 참조가 필요하다. 제안을 DECISIONS.md에 남겼다. 승인 후 SCENES·EDIT 후보 저장 및 선택과 회귀 테스트를 구현하고, 운영 형식 모의 Vision과 모의 MYBOX를 한 제작 요청에 연결해 검증한 뒤 전체 테스트와 최신 HEAD CI를 확인한다.
+- 이 인수 변경은 worktree에 보존했다. 요청에서 커밋·푸시 시점을 작업 완료 또는 사용량 소진으로 지정했다.
+
+## 2026-12-11 · V2-05C V8 · IMAGE·VIDEO 점수 기반 재생성과 채택
+
+- 상태 **부분 구현**. 기준 `138f502`, Draft PR #39, `feat/v2-05c-v8-automation`, 작업 트리 `C:/AI-Studio/app-v8`. 앞 세션의 계약 전환과 모의 MYBOX 전송 테스트 변경을 보존했다.
+- `VisionTasks`는 채택된 결과 및 입력 해시와 일치하는 서버 감사 근거에서 점수를 읽는다. `EffectAttemptService`와 `EffectAttemptMapper`는 V8 개정 프로필의 PASS 판정에 점수와 증거를 붙이고, 80점 미만 PASS에 기존 QUALITY_RETRY 한도 및 예약 검사를 적용한다. 판정 자체를 REJECT로 바꾸지 않는다.
+- `AttemptMediaWork`는 80점 이상 PASS를 채택한다. 더 생성할 수 없을 때 같은 요청·단계·입력 세대·입력 해시·현재 검수 정책에서 정산 및 적용된 PASS 중 최고점, 동점이면 최초 시도를 채택한다. 재사용한 후보의 파일을 다시 검사하고 저장 검수 근거를 불러오므로 후보 선택을 위한 추가 Vision 호출은 없다. 적용할 후보가 없으면 기존 불확실성 격리를 보존하면서 V8의 한도 소진 단계는 실패로 기록한다. 점수 자체가 없는 PASS는 기존 채택 동작을 쓴다.
+- 격리 MariaDB 대상 `EffectAttemptIT` 및 `RealWorkerApprovalsIT` 24건 통과. 마지막 적용 상태 필터 반영 뒤 V8 동점·시도 한도·정산 테스트 1건 재실행 통과. `AttemptMediaWork`, `VisionTasks`, `WorkerQualityReview`, `MyboxDelivery`, `UserWorkerFlow` 대상 단위 테스트 및 bootJar 통과. 새 migration 없음. 최신 커밋 CI는 푸시 후 확인한다.
+- 다음 작업은 SCENES 및 EDIT의 채택 전 후보 저장·점수순 선택, 적용 대상과 유효성 증명 연결이다. 단일 요청의 소재 발굴부터 MYBOX까지 모의 검증은 남았다. 운영 DB 변경, 실제 제작·유료 호출·운영 배포·PR 병합 없음.
+
+
+## V2-05C V8 · 실패한 계획 단계 계약 전환 및 MYBOX 모의 전달
+
+- 상태 **부분 구현**. 기준 `138f502`, Draft PR #39, `feat/v2-05c-v8-automation`, `C:/AI-Studio/app-v8`. 세 항목 완료 후 커밋·푸시하라는 지시에 따라 이번 변경은 로컬에 보존했다.
+- `LocalWorkerHub`, `LocalWorkerMapper`, `RealWorkerApprovals`, `UserWorkerFlow`, `WorkerInstructions`는 종료가 확인된 계획 CLI 실패에 대해 동일 단계의 다음 시도에 한해 V8에서 V8-1로 전환한다. 감사 이벤트를 요청·단계·실패 시도·프로필 해시에 묶으며 동일 실패를 중복 기록하지 않는다. 동결된 전체 프로필, 완료 단계, 산출물, 기존 시도 및 원장은 수정하지 않는다. 이전 계약이 없거나 다음 계약이 없으면 기존 복구를 따른다.
+- `MyboxDeliveryTest`에서 운영의 요청/승인/영상 해시 대조 및 저장 스케줄러를 그대로 사용하고 DB 응답과 MYBOX 클라이언트를 모의했다. 같은 요청을 두 차례 처리해 정확한 영상 바이트가 한 번만 업로드되는지 검증했다. 기존 소재 발굴부터 모의 영상 제작 테스트와 이번 전달 테스트는 별도다.
+- Java 21 `gradlew.bat :backend:test --tests '*MyboxDeliveryTest' --tests '*UserWorkerFlowTest' :backend:integrationTest --tests '*RealWorkerApprovalsIT'` 성공. 신규 감사 증거의 동일 단계·다음 시도·멱등 및 프로필 해시 보존을 임시 MariaDB에서 검증했다. 대상 bootJar 성공. 신규 migration, 운영 DB 변경 및 실제 제작·유료 호출·MYBOX 외부 통신·PR 병합·운영 배포 없음.
+- 다음 구현은 점수 목표 아래의 PASS 후보를 기존 REJECT 판정과 구분하고, 나중에 채택할 수 있도록 결과·검수·비용 참조를 저장하는 것이다. 현행 발송/시도 계약을 확대해야 하는 지점은 DECISIONS.md에 남겼다. 전환이 가능한 다음 계약이 없는 단계와, 운영 형식 모의 Vision부터 MYBOX까지 단일 요청 검증도 남았다.
+
+
+## 2026-12-10 · V2-05C V8 · 요청별 자동 정책, 서버 품질 기록, 재시작 재생
+
+- 상태 **부분 구현**, 담당 Codex. 기준 `d15d327`, 브랜치 `feat/v2-05c-v8-automation`, Draft PR #39, 작업 트리 `C:/AI-Studio/app-v8`.
+- `RealWorkerApprovals`는 V8 개정 신규 요청에서 V8 프롬프트와 자동 기동 검사 설정이 모두 켜져 있으면 전역 L1/L2 수동 전환과 기동 확인을 거치지 않고 등록·준비 증거·설치 환경·엔진별 구독 및 CLI 근거로 요청별 실행 정책을 계산한다. 만료·증거 불일치·엔진 미준비 시 실행을 차단한다. 기존 예산 및 정산 계약을 재사용한다.
+- `SubscriptionCli`와 `LocalWorkerMain`은 실제 제출할 결과 해시와 점수 근거를 교환 폴더에 전달한다. `LocalWorkerHub`는 채택 시 결과 해시를 대조하고 점수·근거를 다시 계산한 뒤 교환 ID 및 시도 정보와 함께 감사 원장에 저장한다. Vision의 정상 판정 계약, EDIT 필수 검사, SCENES의 기존 서버 검증을 사용한다.
+- 재시작 시 V8의 종료 확인된 EDIT·Vision 파일을 기존 승인과 채택 경계로 재생한다. 불완전 파일과 종료 미확인 실행은 기존 격리 정책에 따라 처리한다. DB migration이나 전문가 프롬프트 변경 없음.
+- 검증. Java 21 전체 단위 685건 중 673 통과·12 건너뜀. 격리 MariaDB에서 `RealWorkerApprovalsIT`, `AttemptProductionE2eIT`, `LocalWorkerE2eIT` 6건 통과. FFmpeg 경로를 지정해 모의 공급자 제작 결과를 렌더하고 재생 가능성을 테스트했다. 엔진 전환 통합 테스트도 이전 대상 실행에서 통과했다. 이후 기동 복구 예외 처리 수정분 대상 단위 테스트와 bootJar 통과. CI와 별도 독립 리뷰는 최신 PR HEAD 기준으로 확인해야 한다.
+- 다음 구현은 SCENES·이미지·영상·EDIT의 유효 후보 이력과 대상 해시를 연결하여 점수순 채택 및 80점 목표 정책을 적용하는 것이다. 실패 단계 계약 버전 이력과 안전한 전환, MYBOX까지의 무인 종단 간 검증이 남았다. 운영 DB·JAR 접근, 실제 제작·유료 호출·운영 배포·PR 병합 없음.
+
+
+## 2026-12-10 · V2-05C V8 · Vision 전환과 품질 점수 봉투
+
+- 상태 **부분 구현**, 담당 Codex. 기준 `9f62ae1`, Draft PR #39 브랜치 `feat/v2-05c-v8-automation`, 작업 트리 `C:/AI-Studio/app-v8`.
+- V8 개정 팩 `ifnova-expert-prompts-8-1`의 공통 문장만 사용자 원문으로 교체했다. 매니페스트는 변경한 공통 문구와 기존 15개 자산의 해시를 묶는다. 새 요청은 개정 팩을 동결하고, 기존 V8 이하 요청은 원래 계약을 사용한다. 개정 팩의 Vision은 기존 Claude/Codex 전환을 복원했다.
+- `WorkerQualityReview`와 `SubscriptionCli`에 기존 결과와 항목별 점수·근거를 함께 받는 구조화 봉투를 추가했다. Java가 관찰 가능 배점으로 정규화한다. 원 응답과 점수 근거는 Worker 응답 보존 경로에 기록하고 서버 검증기는 원래 결과를 검사한다. 추가 AI 호출·신규 migration 없음.
+- Java 21 대상 테스트 41건과 bootJar 성공. 실제 구독 CLI 및 MYBOX 전체 경로는 미검증이다. 운영 DB 접근·실제 제작·유료 호출·운영 배포 없음.
+- 남은 범위는 점수 근거를 서버의 후보 이력에 영속화하고 필수 검사를 통과한 후보 중 최고점을 선택하는 경로, L1/L2 증거 자동 발급, 실패 단계 계약 버전 전환 및 MYBOX까지의 검증이다. 기존 불명 실행/청구 격리와 원장 보존을 유지한다.
+
+
+## 2026-12-10 · V2-05C V8 · 전문가 원문 및 구조화 출력 연결
+
+- 상태 **부분 구현**, 담당 Codex. 브랜치 `feat/v2-05c-v8-automation`, 기준 커밋 `3bf3dce`, Draft PR #39. 작업 트리 `C:/AI-Studio/app-v8`.
+- `IFNOVA_V8_EXPERT_PROMPTS.md`에서 공통·역할 13종·TTS 2종을 추출했다. 16개 원문 섹션의 문자를 대조했고, Markdown 섹션 경계의 빈 줄과 줄바꿈 형식만 정규화했다. 원본 입력 파일은 로컬에 보존했다. 배포 자산은 `backend/src/main/resources/worker/instructions/ifnova-expert-prompts-8/` 및 고정 매니페스트 SHA-256 `9ea781a5ce86f989a7762ef8cc125f2789ce9318773d7bb7614c7bdc8dd53c34`다.
+- 전문가 팩·신규 IFNOVA 요청 동결·TTS·Worker의 계획/편집/Vision 경로를 연결했다. 활성화는 `ai-studio.production.worker.v8-prompts=true`, 조사 근거 수집과 구조화 출력 설정을 요구한다. V8의 SCENES와 SCRIPT 검수만 신규 스키마를 사용한다. 이전 Skill 전문 대신 서버 기술 규칙을 제공하며 V7 이전 팩·Skill 원본·라이선스는 보존했다.
+- Vision 공통 원문의 도구 호출 금지와 Claude Vision의 Read 요구가 충돌한다. V8 Vision은 직접 이미지 첨부가 가능한 Codex로 제한했다. 각 단계의 100점 배점은 `docs/api/worker-v8/README.md`에 기록했다. 현재 SCENES 원문은 검수 필드 추가를 금지하며 EDIT·Vision은 기존 검사 키를 강제하므로 동일 호출의 점수·근거를 담을 별도 봉투 계약을 확정해야 한다. 기존 스키마나 역할 원문을 변경하지 않았다.
+- Java 21 전체 단위 테스트 683건 중 671 통과·12 건너뜀. 이후 V8 Vision 라우팅 수정분의 SubscriptionCli·RealCliGate 대상 테스트 26건과 bootJar 성공. 실제 구독 CLI·MYBOX 및 전체 통합 테스트는 이번 변경에서 미실시. staged gitleaks와 git diff --check 통과.
+- 기존 AUTO 소재 선택과 조건부 MYBOX 예약 전송 경로를 확인했다. L1/L2 증거 자동 발급, 실패 단계 계약 버전 전환, 대본 외 순위 및 MYBOX까지의 전체 검증은 미완료다. 새 migration은 없으며 V31 운영 적용도 없다. 실제 제작·유료 호출·운영 배포 및 운영 DB 접근 없음.
+
+
+## 2026-12-10 · V2-05C V8 · 기동 자동 검사 및 PR 갱신
+
+- 상태 **부분 구현**, 담당 Codex, `feat/v2-05c-v8-automation`, Draft PR #39. 기준 HEAD `05ffe33`, 작업 트리 `C:/AI-Studio/app-v8`.
+- `OperatingWorkerApproval`, `RealWorkerApprovals`, `LocalWorkerHub`에 V8 기동 자동 검사를 연결했다. 기본값 OFF인 `ai-studio.local-worker.v8-automatic-boot-check` 설정이 필요하다. 검증된 V8 요청과 활성 L2 정책에만 적용되며, 등록된 준비 증거 문서·설치 식별자·보호된 PC 활성화 정보·환경 지문·구독 검사·고정 실행 파일이 모두 일치해야 한다. 기존 수동 확인 상태는 별도로 관리한다. 승인된 V8 원문 팩이 아직 없어 실제 V8 요청으로 이 경로를 활성화할 수 없다.
+- 후보 확인 결과. SCENES는 최종 장면 구조의 서버 검증을, 이미지·영상은 Vision PASS/REJECT/UNCERTAIN 및 기존 비용·재생성 한도를, EDIT는 PASS/REVISE/BLOCK을 사용한다. 이미지·영상 및 편집은 통과한 첫 결과를 채택할 수 있다. 현재 계약으로는 통과한 후보들의 순위를 판단할 수 없다. 비교 가능 점수, 후보의 소속 증거 및 원장·파일 보존과 양립하는 채택 규칙 확정이 필요하다.
+- 남은 범위는 L1/L2 승인에 대응할 증거 발급·무효화 규칙, 실패 단계 버전 전환 및 재시도 소진 처리, 각 산출물의 후보 순위 계약, V8 원문 등록이다. 종료 미확인과 미정산 효과의 기존 격리 규칙을 유지한다. 업로드만 수동인 흐름은 미완료다.
+- 이번 변경 검증은 Java 21 `gradlew.bat :backend:test --tests '*RealCliGateTest' --tests '*WorkerV8PlanningTest' :backend:bootJar` 8건 통과와 JAR 빌드 성공이다. 새 기동 경로의 V8 팩 통합 검증과 실제 구독 CLI 검증은 미실시다. 이전 변경의 통합 테스트 결과는 아래 항목에 보존했다. 신규 DB migration은 직전 작업의 V31뿐이며 운영 적용 없음.
+- 실제 제작·유료 호출·운영 배포 없음. 운영 DB 및 기존 산출물 접근 없음.
+
+
+## 2026-12-10 · V2-05C V8 · Worker 계약과 대본 후보 선택
+
+- 상태 **부분 구현**, 담당 Codex. `C:/AI-Studio/app-v8`, `feat/v2-05c-v8-automation`, PR #39 원격 HEAD `05ffe33`. 이번 변경은 로컬 작업 트리에 있다.
+- `SubscriptionCli`와 `WorkerV8Planning`에서 V8 동결 계약용 SCENES·SCRIPT 검수 스키마와 기존 Worker 봉투 조립을 연결했다. SCENES 작성 답변은 단일 목록으로 검수에 전달하고 최종 답변은 `SpecScenes`로 조립한다. SCRIPT 검수는 항목 점수·판정·필수 수정·선택 권고를 받고 Java가 합계·해시·엔진·정책을 결합한다. `docs/api/worker-v8/`에서 JSON Schema와 조립 규칙을 제공한다.
+- `WorkerStageAdoption`, `ScriptApprovalService`, `ScriptApprovalMapper`, `ScriptVerdict`에 SCRIPT 수정 최대 1회 및 유효 후보 최고점 채택을 연결했다. 서버가 선택한 후보를 다시 검증하고 원래 Worker 교환과 승인 해시를 연결한다. 원래 판정과 후보는 보존한다. 유효 후보가 없는 대본은 실패로 끝난다. 새 migration V31은 V8의 이전 후보를 자동 선택 증거와 함께 승인할 때만 전이를 추가한다.
+- `RealWorkerApprovals`는 검증된 V8 프로필의 신규 계획 단계에 기존 실패 한도 1을 부여한다. 확인된 실패만 이 경로에서 충당한다. 종료 미확인, 미정산, 공급자 결과 불명은 기존 격리 규칙을 따른다.
+- 다음 작업은 ChatGPT의 13개 역할 원문과 매니페스트 수신 후 V8 프로필 동결 경로를 연결하고 나머지 단계 계약 및 검수를 확정하는 것이다. 기존 승인 절차에 대응할 자동 증거와 실패 단계 계약 버전 전환 이력이 필요하다. 해당 부분은 `DECISIONS.md`에 기록했다. 업로드만 수동으로 남는 전체 흐름은 미완료다.
+- Java 21 `gradlew.bat :backend:test :backend:integrationTest :backend:bootJar` 실행. 단위 680건 중 668 통과·12 건너뜀, bootJar 성공. 격리 MariaDB 통합 Gradle 집계 411건 중 403 통과·7 건너뜀·1 실패(V5 이력 기대값). 기대값을 V31에 맞춘 뒤 새 임시 MariaDB에서 `:backend:integrationTest --tests '*ContentUpgradeIT'` 재실행 성공. V31은 임시 MariaDB에만 적용했고 테스트 서버는 종료했다. 변경 범위 gitleaks와 git diff --check 통과.
+- 운영 DB·기존 제작 요청·산출물 접근 없음. 실제 제작·유료 호출·운영 배포 없음. 실제 구독 CLI·CI·독립 리뷰 미실시.
+
+
+## 2026-12-10 · V2-05C V8 · SCENES 단일 출력 형식
+
+- 상태 **부분 구현**, 담당 Codex. Draft PR #39의 원격 브랜치 `feat/v2-05c-v8-automation`(코드 기준 `5aed09f`, 인수인계 HEAD `05ffe33`)에서 `C:/AI-Studio/app-v8`을 별도 worktree로 만들었다. 변경은 이 작업 트리에 있다.
+- `WorkerScenesAnswer.java`와 `WorkerOutputContract.java`에 단일 SCENES 구조와 기존 `SpecScenes` 조립을 추가했다. 장면·샷 ID, 장면 순서, 대본 해시, 낭독·자막을 Java에서 만들고, 승인 대본 길이를 기존 SpeechTiming의 비율로 장면에 배분한다. 썸네일은 답변 내 1부터 시작하는 샷 순번으로 지정한다. 기존 서버 검증기는 그대로이며 V8 변환은 Worker 실행 경로 연결 전이다.
+- `WorkerScenesAnswerTest.java`는 산출물 조립, 기존 ProductionSpec 검사 통과, 외부 해시와 알 수 없는 참조 거부를 검증했다. Java 21 `gradlew.bat :backend:test :backend:bootJar` 성공, 총 677건 중 665 통과·12 건너뜀·실패 0. 변경 코드 경로 gitleaks 및 git diff --check 통과. 이번 변경의 통합 테스트·CI·독립 리뷰·실제 구독 CLI 검증은 미실시다.
+- 신규 Flyway migration 및 DB 적용 없음. 운영 DB·기존 요청·산출물 접근 없음. 실제 제작 및 유료 호출, 운영 배포 없음.
+- 다음 작업은 검수의 판정·점수·수정 지시 및 나머지 단계의 간소화된 출력 계약을 확정하고, ChatGPT가 공급하는 13개 역할 원문을 별도 V8 자산으로 연결하는 것이다. 이후 기존 Worker 적용 경로에서 의미 검증을 거쳐 후보 보존·채택(대본 자동 수정 최대 1회)을 구현한다. 승인 경계와 실패 단계 버전 전환은 DECISIONS.md의 자동 검사 제안을 확정한 후 연결한다.
+
+
+## 2026-12-10 · V2-05C V8 · 집 PC 인수인계
+
+- 상태 **부분 구현**. 작업 브랜치 `feat/v2-05c-v8-automation`, 운영 기준 `28c7fb2`, 제품 코드 커밋 `5aed09f`, [초안 PR #39](https://github.com/Hjinsu/ai-studio/pull/39). 회사 PC 격리 작업 트리는 `C:/AI-Studio/app-v8`이다.
+- 완료: 기존 DISCOVER·RESEARCH·SCRIPT·SCENES·EDIT·Vision 형식의 JSON Schema를 Java에서 생성하고 Claude `--json-schema`와 Codex `--output-schema`에 연결했다. V7 계약에서 명시적으로 켜는 옵션이며 기본값은 OFF다. 기존 응답 원본 보존, 정규화, 서버 검증과 요청의 동결 버전을 유지했다.
+- 검증: 코드 커밋 `5aed09f`의 대상 단위 테스트 54건과 격리 `:backend:bootJar` 빌드가 성공했고, [CI 7/7](https://github.com/Hjinsu/ai-studio/actions/runs/48499519667)을 확인했다. 이번 문서 전용 인수인계에서는 테스트와 CI를 실행하지 않는다. 실제 구독 CLI의 스키마 수용과 모델 출력은 미검증이다. 새 migration과 운영 적용은 없다.
+- 회사 PC의 V7 프롬프트 추출본과 #11 SCENES 원본은 별도 작업 트리 `C:/AI-Studio/app/docs/reports/`의 미추적 파일이다. Git으로 동기화되지 않는다. 필요할 때 승인된 경로로 옮긴다. #11 원본은 문자 위치 23,493에서 파싱에 실패했으며, 기존 요청·결과·비용 기록은 보존했다.
+
+집 PC 작업 순서
+
+1. `git fetch origin`으로 동기화하고 `origin/feat/v2-05c-v8-automation`에서 작업 브랜치와 이 문서를 확인한다. 기존 작업이 있는 경우 별도 worktree를 사용한다.
+2. V8 단계별 출력 스키마를 확정한다. SCENES 단일 구조, 검수의 판정·점수·수정 지시, ID·해시·시간·출처 등 Java 조립을 연결하고 기존 의미 검증을 유지한다.
+3. ChatGPT가 작성한 13개 역할 원문을 기술 스키마와 분리해 V8로 연결한다. 기존 동결 프롬프트와 Skill 원본·라이선스를 보존한다.
+4. 필수 검증을 통과한 후보와 점수를 보존하고, 목표 달성 시 채택하거나 한도 소진 시 유효 최고점 후보를 채택한다. 자동 대본 수정은 최대 1회다. 유효 후보가 없으면 실패 처리한다.
+5. L1/L2·기동 확인·수동 승인과 재시도 흐름을 자동 안전 검사와 복구로 교체한다. 실패 단계만 버전을 전환할 수 있도록 이력을 남기고 성공 단계·기존 산출물·원장·예약을 보존한다.
+6. 변경분 회귀 테스트와 필수 CI·독립 리뷰를 진행한다. 실제 CLI 검증은 별도 승인 전까지 미검증으로 기록한다.
+
+## 2026-12-10 · V2-05C V8 · 구조화 출력 호환성 작업
+
+- 상태 **부분 구현**. 운영 기준 `28c7fb2`, 격리 작업 트리 `C:/AI-Studio/app-v8`, 브랜치 `feat/v2-05c-v8-automation`. 별도 PR #38의 진단 문구 변경은 이 브랜치에 포함하지 않았다.
+- `WorkerOutputContract`에서 현행 DISCOVER·RESEARCH·SCRIPT·SCENES의 구조를 생성한다. `SubscriptionCli`는 실험 옵션 `ai-studio.local-worker.cli.structured-output=true`와 V7 계약이 함께 선택된 경우 Claude에는 `--json-schema`, Codex에는 작업 디렉터리의 고정 파일과 `--output-schema`를 전달한다. EDIT 및 Vision도 기존 타입과 검사 목록으로 스키마를 구성한다. 옵션 기본값은 OFF다. 원본 보존 및 서버 의미 검증은 기존 경로를 사용한다.
+- Java 21 `:backend:test --tests '*SubscriptionCliTest' --tests '*WorkerOutputContractTest' --tests '*AiJsonTest' :backend:bootJar` 성공, 54건 통과. 빌드는 격리 작업 트리에서 실행했다. CLI의 실제 스키마 지원과 모델 출력은 미검증이다.
+- #11 원본은 저장소 밖 작업 트리 변경으로 보존한다. 원문 23,493자 위치에서 JSON 파싱에 실패했다. 재처리로 채택하지 않았으며 요청·시도·산출물·DB·비용을 변경하지 않았다. 신규 migration 및 운영 적용 없음.
+- 남은 범위는 V8의 간결한 단계별 스키마 및 Java 변환, 13개 역할의 승인 원문 연결, 후보·점수 보존과 자동 채택, 운영 승인 및 재시도 흐름 교체, 버전 이력과 단계 재개다. V8 원문 도착 전 V7 및 기존 동결 요청에서 해당 새 동작을 활성화하지 않는다.
+
 ## 2026-12-10 오후 · CLI 응답 JSON 처리·원본 보존·프롬프트 v7 (브랜치 `fix/v2-05c-cli-json-output`)
 
 - 배경: 요청 #11(v6, 비용 0) RESEARCH가 Claude 출력 형식 때문에 2회 실패. 1차(14:31~14:36)는 JSON 대신 도구 호출 흉내 텍스트(`<invoke …>`, 34,790자), 2차(14:38~14:40)는 ```json 코드 블록으로 감싼 결과(22,217자)를 당시 단일 래퍼 규칙이 읽지 못함. 두 번 모두 Codex 검수는 취소. 단계 시도 2/3 사용, 마지막 1회는 사용자 승인 대기로 보존.

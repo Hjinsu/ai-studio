@@ -32,7 +32,7 @@ class VisionTasksTest {
         var approvals = org.mockito.Mockito.mock(RealWorkerApprovals.class);
         String policy = "p".repeat(64);
         org.mockito.Mockito.when(approvals.visionModel(AiEngines.CLAUDE)).thenReturn("claude-sonnet-5-5");
-        org.mockito.Mockito.when(approvals.feature()).thenReturn(new RealWorkerApprovals.Feature(
+        org.mockito.Mockito.when(approvals.feature(org.mockito.ArgumentMatchers.anyLong())).thenReturn(new RealWorkerApprovals.Feature(
                 RealWorkerApprovals.Level.L2, 3, policy, java.time.Instant.now().plusSeconds(600), true, List.of("CLAUDE")));
         var json = tools.jackson.databind.json.JsonMapper.builder().build();
         var tasks = new VisionTasks(null, json, approvals, null, null, null, "", "exchange");

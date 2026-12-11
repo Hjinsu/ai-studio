@@ -84,9 +84,7 @@ public class WorkerStageAdoption {
                 return;
             }
             // Names the first path that breaks the stage contract; the canonical checks below stay unchanged.
-            if (attempts && identity.stage() == ProductionStage.SCENES) {
-                WorkerOutputContract.requireSpecScenes(body);
-            } else {
+            if (!(attempts && identity.stage() == ProductionStage.SCENES)) {
                 WorkerOutputContract.requireCanonical(identity.stage(), body);
             }
             boolean eligible = identity.stage() == ProductionStage.DISCOVER
@@ -99,6 +97,41 @@ public class WorkerStageAdoption {
             }
             onAdopted.run();
         });
+    }
+
+    public record ScenesCandidate(long exchange, String draftHash, String reviewHash, String body) {}
+
+    /** Selects a validated candidate under the active lease, including when the current result is unusable. */
+    @Transactional
+    public boolean selectScenes(StepOwner owner, String fixedInput, WorkerExchange.Identity current,
+            WorkerExchange.Draft draft, WorkerExchange.Review reviewed, Runnable guard,
+            java.util.function.Function<WorkerExchange.Review, ScenesCandidate> choose, Runnable onAdopted) {
+        guard.run();
+        exchanges.verifyCurrentScenes(owner, current);
+        if (!PlanningJson.matches(fixedInput, current.inputSha256()) || !requests.lock(owner.requestId()).attempts()) {
+            throw new IllegalArgumentException("Invalid current scenes input");
+        }
+        ProductionPlanning.Validation currentValidation = null;
+        if (reviewed != null) {
+            WorkerExchange.verifyLineage(current, draft, reviewed);
+            currentValidation = validatePlanning(owner, ProductionStage.SCENES, fixedInput, reviewed.payload(), true);
+        }
+        var selected = choose.apply(reviewed);
+        if (selected == null) {
+            return false;
+        }
+        if (!PlanningJson.matches(selected.body(), selected.reviewHash())) {
+            throw new IllegalArgumentException("Scenes candidate hash mismatch");
+        }
+        var validation = reviewed != null && selected.reviewHash().equals(reviewed.payloadSha256())
+                ? currentValidation : validatePlanning(owner, ProductionStage.SCENES, fixedInput, selected.body(), true);
+        exchanges.selectScenes(owner, current, selected.exchange(), selected.draftHash(), selected.reviewHash());
+        planning.applyWorker(owner, selected.exchange(), ProductionStage.SCENES, fixedInput, selected.body(), validation);
+        if (requests.succeedStep(owner.requestId(), owner.stepId(), "worker:" + selected.exchange()) != 1) {
+            throw new IllegalStateException("Scenes selection could not finish");
+        }
+        onAdopted.run();
+        return true;
     }
 
     private boolean adoptDiscovery(StepOwner owner, long jobId, String fixedInput, String body, String hash) {
@@ -118,7 +151,16 @@ public class WorkerStageAdoption {
 
     private boolean adoptPlanning(StepOwner owner, WorkerExchange.Identity identity, String fixedInput, String body,
             boolean attempts) {
-        ProductionStage stage = identity.stage();
+        var validation = validatePlanning(owner, identity.stage(), fixedInput, body, attempts);
+        planning.applyWorker(owner, identity.jobId(), identity.stage(), fixedInput, body, validation);
+        return true;
+    }
+
+    private ProductionPlanning.Validation validatePlanning(StepOwner owner, ProductionStage stage,
+            String fixedInput, String body, boolean attempts) {
+        if (stage == ProductionStage.SCENES && attempts) {
+            WorkerOutputContract.requireSpecScenes(body);
+        }
         Object input = switch (stage) {
             case RESEARCH -> planning.researchInput(owner.requestId());
             case SCRIPT -> planning.scriptInput(owner.requestId());
@@ -142,8 +184,7 @@ public class WorkerStageAdoption {
                     .filter(f -> f.severity() == ProductionPlanning.Severity.BLOCK).map(ProductionPlanning.Finding::code)
                     .distinct().sorted().toList());
         }
-        planning.applyWorker(owner, identity.jobId(), stage, fixedInput, body, validation);
-        return true;
+        return validation;
     }
 
     /** The scenes of scenes-plan-2; its specification is checked against the approved script and the frozen references. */
@@ -191,6 +232,22 @@ public class WorkerStageAdoption {
         var validation = scriptValidation(owner.requestId(), input, script);
         var decision = scripts.decide(owner, script, input.researchRef().bodyHash(),
                 issued(identity), verdict, !validation.blocked(), identity.attempt() < ExecutionProperties.MAX_ATTEMPTS);
+        if (com.aistudio.production.script.ScriptVerdict.POLICY_3.equals(verdict.policyVersion())
+                && (decision == com.aistudio.production.script.ScriptVerdict.Decision.HOLD_HUMAN
+                    || decision == com.aistudio.production.script.ScriptVerdict.Decision.BLOCKED)) {
+            var selected = scripts.selectV8Fallback(owner, input.researchRef().bodyHash(),
+                    candidate -> !scriptValidation(owner.requestId(), input, candidate).blocked());
+            if (selected != null) {
+                var selectedScript = readCanonical(selected.scriptJson(), Script.class);
+                planning.applyWorker(owner, selected.exchangeId(), ProductionStage.SCRIPT, fixedInput, selected.scriptJson(),
+                        scriptValidation(owner.requestId(), input, selectedScript));
+                if (requests.succeedStep(owner.requestId(), owner.stepId(), "worker:" + selected.exchangeId()) != 1) {
+                    throw new IllegalStateException("Selected script could not finish");
+                }
+                return;
+            }
+            decision = com.aistudio.production.script.ScriptVerdict.Decision.BLOCKED;
+        }
         int changed = switch (decision) {
             case APPROVED -> {
                 planning.applyWorker(owner, identity.jobId(), ProductionStage.SCRIPT, fixedInput, draft, validation);
@@ -230,7 +287,7 @@ public class WorkerStageAdoption {
     private ProductionPlanning.Validation scriptValidation(long requestId, ProductionPlanning.ScriptInput input,
             Script script) {
         return variableLength(review.getObject().review(ProductionStage.SCRIPT, input, script), script,
-                com.aistudio.production.script.ScriptVerdict.POLICY_2.equals(verdictPolicy(requestId)));
+                com.aistudio.production.script.ScriptVerdict.usesRequiredFixes(verdictPolicy(requestId)));
     }
 
     /**
@@ -323,6 +380,9 @@ public class WorkerStageAdoption {
         var profile = profiles.find(requestId);
         var expert = profile == null ? null
                 : com.aistudio.production.content.ExpertPrompts.fromProfile(profile.json(), profile.hash(), json);
+        if (expert != null && com.aistudio.production.content.ExpertPrompts.v8(expert.version())) {
+            return com.aistudio.production.script.ScriptVerdict.POLICY_3;
+        }
         return expert != null && com.aistudio.production.content.ExpertPrompts.aligned(expert.version())
                 ? com.aistudio.production.script.ScriptVerdict.POLICY_2
                 : com.aistudio.production.script.ScriptVerdict.POLICY;

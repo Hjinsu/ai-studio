@@ -72,6 +72,7 @@ class ProductionRequestService {
     private final org.springframework.beans.factory.ObjectProvider<com.aistudio.production.localworker.LocalWorkerGrants> localWorker;
     /** New requests freeze ifnova-expert-prompts-5 and collect research evidence when this is on (V2-05C). */
     private final boolean researchEvidence;
+    private final boolean v8Prompts;
     private final com.aistudio.production.research.ResearchEvidence evidence;
 
     ProductionRequestService(ProductionRequestMapper mapper, ChannelService channels,
@@ -86,7 +87,13 @@ class ProductionRequestService {
             com.aistudio.production.media.product.CharacterReferences references,
             org.springframework.beans.factory.ObjectProvider<com.aistudio.production.localworker.LocalWorkerGrants> localWorker,
             @Value("${ai-studio.production.research.collection.enabled:false}") boolean researchEvidence,
-            com.aistudio.production.research.ResearchEvidence evidence) {
+            com.aistudio.production.research.ResearchEvidence evidence,
+            @Value("${ai-studio.production.worker.v8-prompts:false}") boolean v8Prompts,
+            @Value("${ai-studio.local-worker.cli.structured-output:false}") boolean structuredOutput) {
+        if (v8Prompts && (!researchEvidence || !structuredOutput)) {
+            throw new IllegalArgumentException("V8 requires structured output and server-collected research evidence");
+        }
+        this.v8Prompts = v8Prompts;
         this.researchEvidence = researchEvidence;
         this.evidence = evidence;
         this.localWorker = localWorker;
@@ -243,7 +250,7 @@ class ProductionRequestService {
                             base = base.withReferences(references.load()); // the instructions list them
                         }
                         profile = base.withPrompts(attempts
-                                ? com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base, researchEvidence)
+                                ? com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base, researchEvidence, v8Prompts)
                                 : com.aistudio.production.worker.WorkerInstructions.freeze(base));
                     } else {
                         profile = media.snapshot(configId, channel.language());

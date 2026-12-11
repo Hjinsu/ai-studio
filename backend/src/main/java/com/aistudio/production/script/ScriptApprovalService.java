@@ -237,7 +237,7 @@ public class ScriptApprovalService {
                     payload.json(), payload.hash());
             return Decision.NOT_APPLIED;
         }
-        Decision decision = ScriptVerdict.POLICY_2.equals(policy)
+        Decision decision = ScriptVerdict.usesRequiredFixes(policy)
                 ? verdict.decideSecond(serverPassed, attemptsLeft && mapper.revisions(requestId) < MAX_REVISIONS_2)
                 : verdict.decide(serverPassed, attemptsLeft && mapper.revisions(requestId) < maxRevisions);
         mapper.insertVerdict(current.id(), policy, reviewer, decision.name(), verdict.boundedScore(), payload.json(),
@@ -250,6 +250,39 @@ public class ScriptApprovalService {
                     current.bodySha256());
         }
         return decision;
+    }
+
+    public record Selection(long exchangeId, String scriptJson) {}
+
+    /** Selects only a recorded, valid V8 draft. The caller rechecks current server rules under the same lease. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Selection selectV8Fallback(StepOwner owner, String evidence,
+            java.util.function.Predicate<Script> serverPassed) {
+        lock(owner);
+        for (var candidate : mapper.fallbacks(owner.requestId(), owner.stepId(), evidence)) {
+            var review = JSON.readValue(candidate.verdictJson(), ScriptVerdict.class);
+            if (!review.eligibleFallback() || !evidence.equals(review.evidenceHash())
+                    || !PlanningJson.matches(candidate.scriptJson(), review.reviewedScriptHash())
+                    || !candidate.scriptHash().equals(review.reviewedScriptHash())
+                    || !candidate.exchange().matches("worker:[1-9][0-9]*")
+                    || !serverPassed.test(JSON.readValue(candidate.scriptJson(), Script.class))) {
+                continue;
+            }
+            long exchangeId = Long.parseLong(candidate.exchange().substring("worker:".length()));
+            var result = PlanningJson.encode(java.util.Map.of("sourceVerdictId", candidate.verdictId(),
+                    "scriptHash", candidate.scriptHash(), "evidenceHash", evidence, "exchangeId", exchangeId));
+            String policy = "script-selection-1";
+            String reviewer = "system";
+            mapper.insertVerdict(candidate.revisionId(), policy, reviewer, Decision.APPROVED.name(), review.score(),
+                    result.json(), result.hash());
+            if (mapper.move(candidate.revisionId(), candidate.state(), Decision.APPROVED.name()) != 1
+                    || mapper.approve(owner.requestId(), candidate.revisionId(),
+                            mapper.verdict(candidate.revisionId(), policy, reviewer).id(), candidate.scriptHash()) != 1) {
+                throw new ApiException(ErrorCode.RESOURCE_CONFLICT);
+            }
+            return new Selection(exchangeId, candidate.scriptJson());
+        }
+        return null;
     }
 
     private void lock(StepOwner owner) {

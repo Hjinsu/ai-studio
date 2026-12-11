@@ -26,6 +26,17 @@ class SubscriptionCliExpertSixTest {
     }
 
     @Test
+    void versionEightUsesExactRoleBytesWithoutSkillExpansion() {
+        var v8 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_8);
+        String common = ExpertPrompts.text(v8, "common");
+        assertThat(SubscriptionCli.expertHeader(v8, stage(v8.version(), "SCRIPT"), false, false, false))
+                .isEqualTo(common + ExpertPrompts.text(v8, "script-review"));
+        assertThat(SubscriptionCli.expertHeader(v8, vision("FINAL"), false, false, true))
+                .isEqualTo(common + ExpertPrompts.text(v8, "final-vision") + SubscriptionCli.visionInstructions());
+        assertThat(ExpertPrompts.skills(v8, ExpertPrompts.SkillUse.SCRIPT, false)).isEmpty();
+    }
+
+    @Test
     void versionSixGivesTheScriptAuthorTheIfnovaOpeningsAndTheReviewerTheSecondPolicy() {
         var v6 = ExpertPrompts.forVersion(ExpertPrompts.VERSION_6);
         String author = SubscriptionCli.expertHeader(v6, stage(v6.version(), "SCRIPT"), true, false, false);

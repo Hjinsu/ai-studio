@@ -28,6 +28,7 @@ public record ScriptVerdict(Word verdict, int score, Map<String, Integer> criter
     public static final String REVIEWER = "codex";
     public static final String POLICY = "script-verdict-1";
     public static final String POLICY_2 = "script-verdict-2";
+    public static final String POLICY_3 = "script-verdict-3";
 
     /**
      * The one review a script revision waits for.
@@ -61,7 +62,7 @@ public record ScriptVerdict(Word verdict, int score, Map<String, Integer> criter
             if (reviewer != null && !REVIEWER.equals(reviewer) && !"claude".equals(reviewer)) {
                 throw new IllegalArgumentException("Unknown script reviewer");
             }
-            if (!POLICY.equals(policy) && !POLICY_2.equals(policy)) {
+            if (!POLICY.equals(policy) && !usesRequiredFixes(policy)) {
                 throw new IllegalArgumentException("Unknown script verdict policy");
             }
             return new Issued("worker:" + exchangeId, reviewer == null ? REVIEWER : reviewer, policy);
@@ -96,7 +97,16 @@ public record ScriptVerdict(Word verdict, int score, Map<String, Integer> criter
     }
 
     boolean second() {
-        return POLICY_2.equals(policyVersion);
+        return usesRequiredFixes(policyVersion);
+    }
+
+    public static boolean usesRequiredFixes(String policy) {
+        return POLICY_2.equals(policy) || POLICY_3.equals(policy);
+    }
+
+    boolean eligibleFallback() {
+        return wellFormed() && (verdict == Word.PASS || verdict == Word.REVISE)
+                && blockingIssues.isEmpty() && revisionRequests.isEmpty();
     }
 
     /** A verdict whose arithmetic or criteria do not hold is not a review at all. */

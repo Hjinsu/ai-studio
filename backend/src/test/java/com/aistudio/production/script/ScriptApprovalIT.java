@@ -189,6 +189,31 @@ class ScriptApprovalIT {
         assertThat(policy).isEqualTo(ScriptVerdict.POLICY_2);
     }
 
+    @Test
+    void v8SelectsTheHighestEligibleStoredDraftAndPreservesBothReviews() throws Exception {
+        StepOwner owner = owner();
+        Script original = script("original");
+        Script rewrite = script("rewrite");
+        var first = ScriptVerdict.Issued.worker(101, "codex", ScriptVerdict.POLICY_3);
+        var second = ScriptVerdict.Issued.worker(102, "codex", ScriptVerdict.POLICY_3);
+        assertThat(transactions.execute(() -> scripts.decide(owner, original, EVIDENCE, first,
+                v8Review(original, 78, List.of()), true, true))).isEqualTo(Decision.REVISION_REQUIRED);
+        assertThat(transactions.execute(() -> scripts.decide(owner, rewrite, EVIDENCE, second,
+                v8Review(rewrite, 85, List.of("Correct a required finding")), true, true)))
+                .isEqualTo(Decision.HOLD_HUMAN);
+        assertThat(transactions.execute(() -> scripts.selectV8Fallback(owner, EVIDENCE, candidate -> false))).isNull();
+        var selected = transactions.execute(() -> scripts.selectV8Fallback(owner, EVIDENCE, candidate -> true));
+        assertThat(selected.exchangeId()).isEqualTo(101);
+        scripts.requireApproved(owner.requestId(), com.aistudio.production.contract.PlanningJson.body(original).hash());
+        assertThat(scripts.history(owner.requestId())).extracting(ScriptApprovalMapper.History::decision)
+                .containsExactly("REVISION_REQUIRED", "APPROVED", "HOLD_HUMAN");
+    }
+
+    private static ScriptVerdict v8Review(Script script, int score, List<String> required) {
+        return new ScriptVerdict(Word.REVISE, score, scores(score), List.of(), required, List.of(), "codex",
+                ScriptVerdict.POLICY_3, com.aistudio.production.contract.PlanningJson.body(script).hash(), EVIDENCE);
+    }
+
     private static ScriptVerdict.Issued issued2(String exchange) {
         return new ScriptVerdict.Issued(exchange, "reviewer", ScriptVerdict.POLICY_2);
     }

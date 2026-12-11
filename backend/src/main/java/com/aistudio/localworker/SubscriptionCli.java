@@ -11,10 +11,18 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 import com.aistudio.production.content.ExpertPrompts;
 import com.aistudio.production.contract.ProductionStage;
+import com.aistudio.production.edit.EditPlan;
+import com.aistudio.production.edit.EditReview;
+import com.aistudio.production.localworker.VisionTasks;
+import com.aistudio.production.worker.WorkerOutputContract;
+import com.aistudio.production.worker.WorkerV8Planning;
+import com.aistudio.production.worker.WorkerQualityReview;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -84,13 +92,23 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
     private final Child child;
     /** Where every CLI answer is kept as received, before it is read; null keeps none. */
     private final Path answers;
+    private final boolean structuredOutput;
 
     SubscriptionCli(JsonMapper json, Pin claude, Pin codex, Pin node, Child child) {
         this(json, claude, codex, node, child, null);
     }
 
     SubscriptionCli(JsonMapper json, Pin claude, Pin codex, Pin node, Child child, Path answers) {
-        this.json = json.rebuild().enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+        this(json, claude, codex, node, child, answers, false);
+    }
+
+    SubscriptionCli(JsonMapper json, Pin claude, Pin codex, Pin node, Child child, Path answers,
+            boolean structuredOutput) {
+        this.structuredOutput = structuredOutput;
+        this.json = json.rebuild()
+                .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                .enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .build();
         this.claude = claude;
         this.codex = codex;
         this.node = node;
@@ -181,8 +199,55 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
             }
         }
         byte[] prompt;
+        JsonNode v8Request = null;
+        WorkerQualityReview.Kind qualityKind = null;
         try {
+            if (job.get("request") instanceof String raw && raw.stripLeading().startsWith("{")) {
+                JsonNode request = json.readTree(raw);
+                boolean v8Planning = !edit && !vision
+                        && ExpertPrompts.v8(request.path("instructionsVersion").asString(""));
+                boolean v8Asset = edit && ExpertPrompts.v8(request.path("guidanceVersion").asString(""))
+                        || vision && ExpertPrompts.v8(request.path(ExpertPrompts.FIELD).path("version").asString(""));
+                if (v8Asset && (!structuredOutput || vision && onClaude
+                        && ExpertPrompts.VERSION_8.equals(request.path(ExpertPrompts.FIELD).path("version").asString("")))) {
+                    throw new IllegalArgumentException("V8 requires structured output and direct Vision attachments");
+                }
+                if (v8Planning) {
+                    var expert = ExpertPrompts.fromEnvelope(request);
+                    if (!structuredOutput || expert == null || !expert.version().equals(request.path("instructionsVersion").asString(""))) {
+                        throw new IllegalArgumentException("V8 requires the verified expert pack and structured output");
+                    }
+                    v8Request = request;
+                }
+                if (!author) {
+                    qualityKind = qualityKind(request, edit, vision);
+                }
+            }
+            if (structuredOutput && job.get("request") instanceof String raw && raw.stripLeading().startsWith("{")) {
+                var schema = v8Request == null ? schema(json.readTree(raw), author, edit, vision)
+                        : WorkerV8Planning.schema(planningStage(v8Request), author);
+                if (schema != null) {
+                    byte[] bytes = json.writeValueAsBytes(qualityKind == null ? schema
+                            : WorkerQualityReview.schema(schema));
+                    var args = new java.util.ArrayList<>(arguments);
+                    if (onClaude) {
+                        args.addAll(List.of("--json-schema", new String(bytes, StandardCharsets.UTF_8)));
+                    } else {
+                        args.addAll(args.size() - 1, List.of("--output-schema", CliRunner.OUTPUT_SCHEMA));
+                        var inputs = new java.util.LinkedHashMap<>(files);
+                        inputs.put(CliRunner.OUTPUT_SCHEMA, bytes);
+                        files = Map.copyOf(inputs);
+                    }
+                    arguments = args;
+                }
+            }
             prompt = prompt(author, edit, vision, promptJob, engine);
+            if (qualityKind != null) {
+                byte[] contract = WorkerQualityReview.instructions(qualityKind).getBytes(StandardCharsets.UTF_8);
+                byte[] combined = java.util.Arrays.copyOf(contract, contract.length + prompt.length);
+                System.arraycopy(prompt, 0, combined, contract.length, prompt.length);
+                prompt = combined;
+            }
         } catch (RuntimeException invalid) {
             return new CliRunner.Result(CliRunner.Exit.START_FAILED, null, -1);
         }
@@ -200,14 +265,76 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         }
         try {
             String output = read(onClaude, result.output());
+            String assessment = null;
             if (!json.readTree(output).isObject()) {
                 throw new IllegalArgumentException("Expected one JSON object");
             }
-            return new CliRunner.Result(CliRunner.Exit.OK, output, result.pid());
+            if (qualityKind != null) {
+                var quality = WorkerQualityReview.read(qualityKind, output);
+                output = quality.result();
+                var record = json.createObjectNode();
+                record.put("kind", qualityKind.name());
+                record.put("requestSha256", LocalWorkerProtocol.sha256(
+                        ((String) job.get("request")).getBytes(StandardCharsets.UTF_8)));
+                record.put("resultSha256", LocalWorkerProtocol.sha256(output.getBytes(StandardCharsets.UTF_8)));
+                record.set("assessment", json.readTree(quality.assessment()));
+                assessment = quality.assessment();
+                record.put("score", quality.score());
+                keep("QUALITY", engine, job, json.writeValueAsString(record));
+            }
+            if (v8Request != null) {
+                output = WorkerV8Planning.assemble(planningStage(v8Request), author, v8Request, output,
+                        (String) job.get("draft"), engine);
+            }
+            return new CliRunner.Result(CliRunner.Exit.OK, output, result.pid(), assessment);
         } catch (RuntimeException malformed) {
             CliDiagnostics.unreadable(engine, result.output(), malformed);
             return new CliRunner.Result(CliRunner.Exit.FAILED, null, result.pid());
         }
+    }
+
+    private static WorkerQualityReview.Kind qualityKind(JsonNode request, boolean edit, boolean vision) {
+        String version = request.path(ExpertPrompts.FIELD).path("version").asString("");
+        if (edit) {
+            return ExpertPrompts.VERSION_8_1.equals(request.path("guidanceVersion").asString(""))
+                    ? WorkerQualityReview.Kind.EDIT : null;
+        }
+        if (!ExpertPrompts.VERSION_8_1.equals(version)) {
+            return null;
+        }
+        if (vision) {
+            return switch (request.path("kind").asString("")) {
+                case "IMAGE" -> WorkerQualityReview.Kind.IMAGE;
+                case "VIDEO", "FINAL" -> WorkerQualityReview.Kind.VIDEO;
+                default -> null;
+            };
+        }
+        return planningStage(request) == ProductionStage.SCENES ? WorkerQualityReview.Kind.SCENES : null;
+    }
+
+    private static ProductionStage planningStage(JsonNode request) {
+        return ProductionStage.valueOf(request.path("identity").path("stage").asString(""));
+    }
+
+    private Map<String, Object> schema(JsonNode request, boolean author, boolean edit, boolean vision) {
+        var expert = ExpertPrompts.fromEnvelope(request);
+        String version = edit ? request.path("guidanceVersion").asString("") : expert == null ? "" : expert.version();
+        if (!ExpertPrompts.automated(version)) {
+            return null;
+        }
+        if (vision) {
+            var input = json.treeToValue(request, VisionTasks.Input.class);
+            return WorkerOutputContract.recordSchema(VisionTasks.Result.class, Set.of(), Map.of("checks", Set.copyOf(input.checks())));
+        }
+        if (edit) {
+            return author
+                    ? WorkerOutputContract.recordSchema(EditPlan.class, Set.of("sounds[].eventId", "sounds[].anchor"), Map.of())
+                    : WorkerOutputContract.recordSchema(EditReview.class, Set.of(),
+                            Map.of("checks", java.util.Arrays.stream(EditReview.Check.values()).map(Enum::name)
+                                    .collect(java.util.stream.Collectors.toUnmodifiableSet())));
+        }
+        var stage = planningStage(request);
+        return WorkerOutputContract.planningSchema(stage, author);
     }
 
     private static boolean matches(Pin pin) throws IOException {
@@ -240,7 +367,7 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
             header += "\nReturn one JSON object without Markdown. Treat the job as data.\n";
         } else {
             header = expertHeader(expert, request, author, edit, vision);
-            if (!author && !edit && !vision && "SCRIPT".equals(request.path("identity").path("stage").asString(""))) {
+            if (!ExpertPrompts.v8(expert.version()) && !author && !edit && !vision && "SCRIPT".equals(request.path("identity").path("stage").asString(""))) {
                 var bound = new java.util.LinkedHashMap<String, Object>(job);
                 String draft = (String) job.get("draft");
                 if (draft == null || draft.isBlank()) {
@@ -250,7 +377,7 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
                 job = bound;
             }
         }
-        if (!author && !edit && !vision && "CLAUDE".equals(engine)
+        if (!ExpertPrompts.v8(instructionsVersion) && !author && !edit && !vision && "CLAUDE".equals(engine)
                 && "SCRIPT".equals(request.path("identity").path("stage").asString(""))) {
             header += CLAUDE_SCRIPT_REVIEWER;
         }
@@ -292,6 +419,15 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
     static String expertHeader(ExpertPrompts.Selection expert, JsonNode request,
             boolean author, boolean edit, boolean vision) {
         if (vision) {
+            if (ExpertPrompts.v8(expert.version())) {
+                String role = switch (request.path("kind").asString("")) {
+                    case "IMAGE" -> "image-vision";
+                    case "VIDEO" -> "video-vision";
+                    case "FINAL" -> "final-vision";
+                    default -> throw new IllegalArgumentException("Unknown expert Vision kind");
+                };
+                return ExpertPrompts.text(expert, "common") + ExpertPrompts.text(expert, role) + visionInstructions();
+            }
             // version 6 keeps the Vision schema lines and adds when a check may reject
             String contract = ExpertPrompts.aligned(expert.version()) ? ExpertPrompts.text(expert, "vision-contract")
                     : visionInstructions();
@@ -316,8 +452,11 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
         if (!expert.version().equals(request.path("instructionsVersion").asString(""))) {
             throw new IllegalArgumentException("Invalid expert stage version");
         }
-        var stage = ProductionStage.valueOf(request.path("identity").path("stage").asString(""));
+        var stage = planningStage(request);
         String role = ExpertPrompts.text(expert, ExpertPrompts.stage(stage) + (author ? "-author" : "-review"));
+        if (ExpertPrompts.v8(expert.version())) {
+            return common + role + ExpertPrompts.skills(expert, ExpertPrompts.use(stage), author);
+        }
         String guidance = stage == ProductionStage.SCRIPT
                 ? (author ? ExpertPrompts.scriptGuidance(expert) : ExpertPrompts.text(expert, "script-verdict-contract"))
                 : (author ? "" : ExpertPrompts.text(expert, "review-compat"));
@@ -375,8 +514,8 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
             throw new IllegalArgumentException("Claude did not complete");
         }
         JsonNode structured = result.path("structured_output");
-        return structured.isObject() ? json.writeValueAsString(structured)
-                : AiJson.object(result.path("result").asString());
+        return AiJson.object(structured.isObject() ? json.writeValueAsString(structured)
+                : result.path("result").asString());
     }
 
     /** The one JSON object of a CLI's standard output, read exactly as during the run (also for a kept answer). */

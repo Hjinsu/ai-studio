@@ -588,6 +588,10 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
             }
             if (locked.cancelRequested()) {
                 mapper.endStep(locked.id(), step.id(), StepStatus.CANCELLED, "CANCELLED");
+            } else if (outcome.state() == AttemptStageWork.State.FAILED) {
+                if (mapper.endStep(locked.id(), step.id(), StepStatus.FAILED, outcome.code()) != 1) {
+                    throw new IllegalStateException("Cannot end failed media step " + step.id());
+                }
             } else if (outcome.state() == AttemptStageWork.State.DONE) {
                 mapper.succeedStep(locked.id(), step.id(), "attempts:" + step.id());
             } else if (mapper.holdMedia(locked.id(), step.id(), outcome.code()) == 1) {

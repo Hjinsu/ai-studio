@@ -131,7 +131,12 @@ public class UserWorkerFlow {
     }
 
     /** An issued request whose file is published; the same identity until the lease ends. */
-    public record Prepared(Session session, WorkerExchange.Identity identity, String name, String canonicalInput) {}
+    public record Prepared(Session session, WorkerExchange.Identity identity, String name, String canonicalInput,
+            String instructionsVersion) {
+        public Prepared(Session session, WorkerExchange.Identity identity, String name, String canonicalInput) {
+            this(session, identity, name, canonicalInput, "");
+        }
+    }
 
     /**
      * Issues (or re-presents) the request of an open DISCOVER, RESEARCH, SCRIPT or SCENES session and publishes its
@@ -140,9 +145,15 @@ public class UserWorkerFlow {
      * @throws WorkerInstructions.StrategyChanged when the request cannot receive its frozen instructions
      */
     public Prepared prepare(Session session) throws IOException {
+        return prepareRetry(session, null);
+    }
+
+    public Prepared prepareRetry(Session session, com.aistudio.production.content.ExpertPrompts.Selection retry)
+            throws IOException {
         ProductionStage stage = session.stage();
         // Before issuing: a request never receives prompt text other than the strategy frozen at creation.
-        WorkerInstructions.Instruction instruction = WorkerInstructions.forSession(session);
+        WorkerInstructions.Instruction instruction = retry == null ? WorkerInstructions.forSession(session)
+                : WorkerInstructions.forRetry(session, retry);
         String fixed = fixedInput(session);
         recordLate(session);
         var request = exchanges.issue(session.owner(), stage, fixed);
@@ -150,9 +161,9 @@ public class UserWorkerFlow {
         String name = WorkerEnvelopes.name(identity);
         files.publish(Kind.REQUEST, identity, WorkerEnvelopes.request(request, instruction,
                 adoption.revision(session.owner(), stage),
-                com.aistudio.production.content.ExpertPrompts.fromProfile(session.profile()), json));
+                retry != null ? retry : com.aistudio.production.content.ExpertPrompts.fromProfile(session.profile()), json));
         log.info("Worker request {} published requestScript/{}", session.owner().requestId(), name);
-        return new Prepared(session, identity, name, request.canonicalInput());
+        return new Prepared(session, identity, name, request.canonicalInput(), instruction.version());
     }
 
     /** Adopts the draft and review files of a prepared request once both exist; null while one is missing. */
@@ -161,6 +172,11 @@ public class UserWorkerFlow {
     }
 
     public Outcome adoptPublished(Prepared prepared, Runnable guard, Runnable onAdopted) {
+        return adoptPublishedWithReview(prepared, guard, review -> onAdopted.run());
+    }
+
+    public Outcome adoptPublishedWithReview(Prepared prepared, Runnable guard,
+            java.util.function.Consumer<WorkerExchange.Review> onAdopted) {
         String draftFile;
         String reviewFile;
         try {
@@ -171,6 +187,23 @@ public class UserWorkerFlow {
         }
         return adopt(prepared.session(), prepared.canonicalInput(), prepared.session().stage(), prepared.name(),
                 draftFile, reviewFile, guard, onAdopted);
+    }
+
+    public boolean selectScenes(Prepared prepared, Runnable guard,
+            java.util.function.Function<WorkerExchange.Review, WorkerStageAdoption.ScenesCandidate> choose,
+            Runnable onAdopted) throws IOException {
+        var identity = prepared.identity();
+        var draft = WorkerEnvelopes.draft(files.read(Kind.DRAFT, identity), json);
+        var review = WorkerEnvelopes.review(files.read(Kind.RESULT, identity), json);
+        return adoption.selectScenes(prepared.session().owner(), prepared.canonicalInput(), identity, draft,
+                review, guard, choose, onAdopted);
+    }
+
+    public boolean selectSavedScenes(Prepared prepared, Runnable guard,
+            java.util.function.Function<WorkerExchange.Review, WorkerStageAdoption.ScenesCandidate> choose,
+            Runnable onAdopted) {
+        return adoption.selectScenes(prepared.session().owner(), prepared.canonicalInput(), prepared.identity(), null,
+                null, guard, choose, onAdopted);
     }
 
     /** A result whose lease ended before it arrived is kept as evidence and never adopted. */
@@ -189,11 +222,11 @@ public class UserWorkerFlow {
     }
 
     private Outcome adopt(Session session, String fixed, ProductionStage stage, String name, String draftFile,
-            String reviewFile, Runnable guard, Runnable onAdopted) {
+            String reviewFile, Runnable guard, java.util.function.Consumer<WorkerExchange.Review> onAdopted) {
         try {
             WorkerExchange.Draft draft = WorkerEnvelopes.draft(draftFile, json);
             WorkerExchange.Review review = WorkerEnvelopes.review(reviewFile, json);
-            boolean applied = adoption.adopt(session.owner(), fixed, draft, review, guard, onAdopted);
+            boolean applied = adoption.adopt(session.owner(), fixed, draft, review, guard, () -> onAdopted.accept(review));
             String state = adoption.unfinishedScript(session.owner(), stage);
             if (state != null) {
                 return new Outcome("REVISION_REQUIRED".equals(state) ? Status.REVISION_REQUIRED

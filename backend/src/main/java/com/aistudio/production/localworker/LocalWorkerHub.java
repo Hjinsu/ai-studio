@@ -28,6 +28,7 @@ import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.edit.EditPlan;
 import com.aistudio.production.edit.EditPlanValidator;
 import com.aistudio.production.edit.EditReview;
+import com.aistudio.production.worker.WorkerQualityReview;
 import com.aistudio.production.edit.EditTasks;
 import com.aistudio.production.research.EvidenceCollector;
 import com.aistudio.production.research.ResearchEvidence;
@@ -159,14 +160,14 @@ public class LocalWorkerHub {
         }
         var eligible = engines.eligible();
         return AiEngines.choose(AiEngines.Mode.valueOf(grant.engineMode()), slot, kind,
-                engine -> eligible.contains(engine) && (!real() || approvals.engineUsable(engine)),
-                engine -> real() ? approvals.visionModel(engine) != null : AiEngines.CODEX.equals(engine));
+                engine -> eligible.contains(engine) && (!real() || approvals.engineUsable(requestId, engine)),
+                engine -> real() ? approvals.visionModel(requestId, engine) != null : AiEngines.CODEX.equals(engine));
     }
 
     /** The approved Vision model a claimed Vision slot runs with on this AI, or null for any other exchange. */
     synchronized String visionModel(String instance, String token, String engine) {
         Claimed c = owned(instance, token);
-        return c == null || !VisionTasks.KIND.equals(c.kind()) || !real() ? null : approvals.visionModel(engine);
+        return c == null || !VisionTasks.KIND.equals(c.kind()) || !real() ? null : approvals.visionModel(c.requestId(), engine);
     }
 
     /** Every slot of an exchange can be run by some AI now; otherwise the request is not claimed and waits. */
@@ -180,6 +181,15 @@ public class LocalWorkerHub {
      */
     synchronized void recoverOnStart() {
         mapper.cancelAuthorized(mode);
+        if (real()) {
+            for (var row : mapper.recoverableResults()) {
+                try {
+                    recoverPublished(row);
+                } catch (RuntimeException unavailable) {
+                    log.warn("Published {} result of request {} remains unresolved after restart", row.kind(), row.requestId());
+                }
+            }
+        }
         for (long request : mapper.unconfirmedRequests(mode)) {
             transactions.run(() -> {
                 lockRequest(request);
@@ -189,6 +199,39 @@ public class LocalWorkerHub {
             log.warn("Local Worker run of request {} could not be confirmed ended; the request waits for a person",
                     request);
         }
+    }
+
+    /** Replays files from a confirmed child exit without starting a new CLI process. */
+    private void recoverPublished(LocalWorkerMapper.Recoverable row) {
+        if (!approvals.scoredRequest(row.requestId())) {
+            return;
+        }
+        var scope = approvals.scope(row.requestId());
+        if (scope == null) {
+            return;
+        }
+        boolean edit = EDIT.equals(row.kind());
+        String name = row.jobId() + "-" + row.attempt() + "-" + row.epoch() + ".json";
+        Path result = exchange.resolve(edit ? EDIT_RESULTS : "visionResult").resolve(name);
+        if (!Files.isRegularFile(result, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(exchange.resolve("workerQuality").resolve(row.kind() + "-" + name),
+                        LinkOption.NOFOLLOW_LINKS)
+                || edit && !Files.isRegularFile(exchange.resolve(EDIT_REVIEWS).resolve(name), LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        Instant now = clock.instant();
+        String token = HexFormat.of().formatHex(bytes(24));
+        var recovered = new Claimed(token, "recovery", row.kind(), null, row.requestId(), row.kind(),
+                row.jobId(), row.attempt(), row.epoch(), name, now, now, scope.version());
+        if (!runnable(recovered)) {
+            return;
+        }
+        if (edit) {
+            submittedEdit(recovered);
+        } else {
+            submittedVision(recovered);
+        }
+        lastAdoptedEdit.remove(recovered.instance());
     }
 
     /** True while this backend holds an exchange of the request: a resume must wait. */
@@ -222,10 +265,14 @@ public class LocalWorkerHub {
                 }
             }
         }
-        for (long taskId : edits.claimable(mode)) {
-            Map<String, Object> task = openEdit(taskId, instance);
-            if (task != null) {
-                return task;
+        long afterEdit = 0;
+        for (var page = edits.claimable(mode, afterEdit); !page.isEmpty(); page = edits.claimable(mode, afterEdit)) {
+            afterEdit = page.getLast();
+            for (long taskId : page) {
+                var task = openEdit(taskId, instance);
+                if (task != null) {
+                    return task;
+                }
             }
         }
         long after = 0;
@@ -288,7 +335,13 @@ public class LocalWorkerHub {
 
     private Map<String, Object> openEdit(long taskId, String instance) {
         EditTasks.Task task = edits.read(taskId);
-        if (!modeMatches(task.requestId()) || !covered(task.requestId(), EDIT, List.of("CLAUDE", "CODEX"))) {
+        int epoch = mapper.claims(EDIT, task.id(), task.revision());
+        boolean permitted = !real() || transactions.execute(() -> {
+            lockRequest(task.requestId());
+            return approvals.permitted(task.requestId(), EDIT, null, task.id(), task.revision(), (long) epoch);
+        });
+        if (!permitted || !modeMatches(task.requestId())
+                || !covered(task.requestId(), EDIT, List.of("CLAUDE", "CODEX"))) {
             return null;
         }
         var row = mapper.task(task.requestId(), EDIT);
@@ -296,7 +349,6 @@ public class LocalWorkerHub {
             mapper.pause(task.requestId(), "WORKER_FAILED");
             return null;
         }
-        int epoch = mapper.claims(EDIT, task.id(), task.revision());
         String name = task.id() + "-" + task.revision() + "-" + epoch + ".json";
         byte[] request = task.inputJson().getBytes(StandardCharsets.UTF_8);
         try {
@@ -338,7 +390,8 @@ public class LocalWorkerHub {
         java.util.Optional<WorkerPorts.Session> opened;
         try {
             opened = real() ? executor.openWorker(requestId, holder, stage ->
-                    approvals.permitted(requestId, stage.name(), null, null, null, null))
+                    approvals.permitted(requestId, stage.name(), null, null, null, null)
+                    && (!FILE_STAGES.contains(stage) || slotsCovered(requestId, STAGE, List.of("CLAUDE", "CODEX"))))
                     : sessions.open(requestId, holder);
         } catch (WorkerInstructions.StrategyChanged unavailable) {
             mapper.pause(requestId, "INSTRUCTIONS_UNAVAILABLE");
@@ -401,7 +454,8 @@ public class LocalWorkerHub {
             }
             Prepared prepared;
             try {
-                prepared = flow.prepare(session);
+                var retry = real() ? approvals.retryContract(requestId, session.owner().stepId(), mapper.stageAttempt(requestId, session.owner().stepId())) : null;
+                prepared = retry == null ? flow.prepare(session) : flow.prepareRetry(session, retry);
             } catch (WorkerInstructions.StrategyChanged unavailable) {
                 mapper.pause(requestId, "INSTRUCTIONS_UNAVAILABLE");
                 return null;
@@ -539,16 +593,31 @@ public class LocalWorkerHub {
             case "CANCELLED" -> "FAILED";
             default -> throw new IllegalArgumentException("exit");
         };
-        boolean finishedWithFailure = transactions.execute(() -> {
+        String result = transactions.execute(() -> {
             lockRequest(c.requestId());
             if (move(c, role, "STARTING", "EXITED", exitClass) != 1 || "OK".equals(exitClass)) {
-                return false;
+                return null;
             }
-            countFailure(c);
-            return true;
+            if (real() && (scoredScenes(c) || EDIT.equals(c.kind()) && scored(c)) && runnableLocked(c)) {
+                if (scoredScenes(c) && selectSavedScenes(c)) {
+                    return "ADOPTED";
+                }
+                if (real() && EDIT.equals(c.kind()) && scored(c)) {
+                    String selected = selectEditLocked(c, edits.read(c.jobId()), null, null, Map.of());
+                    if (selected != null) {
+                        return selected;
+                    }
+                }
+            }
+            boolean paused = countFailure(c);
+            if (real() && !paused && STAGE.equals(c.kind()) && "FAILED".equals(exit)) {
+                approvals.recordContractRetry(c.requestId(), c.prepared().session().owner().stepId(),
+                        c.jobId(), c.attempt(), c.epoch());
+            }
+            return "REJECTED";
         });
-        if (finishedWithFailure) {
-            release(c);
+        if (result != null) {
+            finishPlanningSubmission(c, result);
         }
     }
 
@@ -611,9 +680,14 @@ public class LocalWorkerHub {
             boolean adopted = transactions.execute(() -> {
                 guardAdoption(c);
                 try {
-                    if (!vision.adopt(vision.read(c.jobId()), result)) {
+                    var task = vision.read(c.jobId());
+                    String visionKind = json.readTree(task.input()).path("kind").asString();
+                    var kind = "IMAGE".equals(visionKind) ? WorkerQualityReview.Kind.IMAGE : WorkerQualityReview.Kind.VIDEO;
+                    var assessment = quality(c, kind, result);
+                    if (!vision.adopt(task, result)) {
                         return false;
                     }
+                    recordQuality(c, assessment, task.sha256());
                 } catch (IOException invalid) {
                     return false;
                 }
@@ -633,8 +707,22 @@ public class LocalWorkerHub {
     }
 
     private String submittedStage(Claimed c) {
-        Outcome outcome = real() ? flow.adoptPublished(c.prepared(), () -> guardAdoption(c), () -> recordAdopted(c))
-                : flow.adoptPublished(c.prepared());
+        Outcome outcome;
+        if (!real()) {
+            outcome = flow.adoptPublished(c.prepared());
+        } else if (scoredScenes(c)) {
+            try {
+                boolean adopted = flow.selectScenes(c.prepared(), () -> guardAdoption(c),
+                        reviewed -> chooseScenes(c, reviewed), () -> approvals.completeSingle(
+                                c.requestId(), c.approvalVersion(), c.task()));
+                release(c);
+                return adopted ? "ADOPTED" : "REVISION_REQUIRED";
+            } catch (IOException | IllegalArgumentException | tools.jackson.core.JacksonException invalid) {
+                return invalidScenes(c);
+            }
+        } else {
+            outcome = flow.adoptPublished(c.prepared(), () -> guardAdoption(c), () -> recordAdopted(c));
+        }
         if (outcome == null) {
             fail(c, Failure.RESULT_INVALID);
             return "RESULT_INVALID";
@@ -660,9 +748,11 @@ public class LocalWorkerHub {
         EditTasks.Task task = edits.read(c.jobId());
         EditPlan plan;
         String planSha256;
+        String planJson;
         try {
             byte[] bytes = readResult(exchange.resolve(EDIT_RESULTS).resolve(c.name()));
             planSha256 = LocalWorkerProtocol.sha256(bytes);
+            planJson = new String(bytes, StandardCharsets.UTF_8);
             plan = strict.readValue(bytes, EditPlan.class);
         } catch (IOException | RuntimeException invalid) {
             return rejectEdit(c, task, "UNREADABLE_PLAN");
@@ -683,15 +773,30 @@ public class LocalWorkerHub {
         if (!problems.isEmpty()) {
             return rejectEdit(c, task, "REVIEW_INVALID: " + String.join("; ", problems));
         }
+        String reviewPayload = com.aistudio.production.contract.PlanningJson.encode(review.review()).json();
+        Map<String, Object> assessment;
+        try {
+            assessment = quality(c, WorkerQualityReview.Kind.EDIT, reviewPayload);
+        } catch (IllegalArgumentException invalid) {
+            return rejectEdit(c, task, "QUALITY_EVIDENCE_INVALID");
+        }
         if (review.review().verdict() != EditReview.Verdict.PASS) {
             return rejectEdit(c, task, review.review().reason(
                     mapper.engine(c.kind(), c.jobId(), c.attempt(), c.epoch(), "CODEX")));
+        }
+        if (real() && scored(c)) {
+            if (!com.aistudio.production.contract.PlanningJson.matches(
+                    planJson, planSha256)) {
+                return rejectEdit(c, task, "INVALID_PLAN_ENCODING");
+            }
+            return selectEdit(c, task, planJson, review, assessment);
         }
         if (!edits.apply(task.id(), plan, () -> {
             if (real()) {
                 guardAdoption(c);
             }
         }, () -> {
+            recordQuality(c, assessment, planSha256);
             for (String role : c.roles()) {
                 if (move(c, role, "EXITED", "PUBLISHED", null) != 1
                         || move(c, role, "PUBLISHED", "ADOPTED", null) != 1) {
@@ -712,6 +817,214 @@ public class LocalWorkerHub {
         return "ADOPTED";
     }
 
+    private boolean scoredScenes(Claimed c) {
+        return real() && c.prepared() != null && c.prepared().session().stage() == ProductionStage.SCENES && scored(c);
+    }
+
+    private PlanningCandidates.Scope candidateScope(Claimed c, long id, String inputHash, String contract) {
+        var scope = approvals.scope(c.requestId());
+        String policy = com.aistudio.content.command.CanonicalJson.sha256(Map.of(
+                "policy", scope.policySha(), "profile", scope.profileSha(), "contract", contract));
+        return new PlanningCandidates.Scope(c.requestId(), c.kind(), id, inputHash, policy);
+    }
+
+    private static PlanningCandidates.Run candidateRun(Claimed c) {
+        return new PlanningCandidates.Run(c.jobId(), c.attempt(), c.epoch());
+    }
+
+    private boolean canRetryCandidate(Claimed c) {
+        var task = mapper.task(c.requestId(), c.task());
+        return approvals.scope(c.requestId()).level() == RealWorkerApprovals.Level.L2
+                && task != null && task.failureNo() < task.failureLimit() + task.approvedRetries()
+                && (!STAGE.equals(c.kind()) || c.attempt()
+                    < com.aistudio.production.execution.ExecutionProperties.MAX_ATTEMPTS);
+    }
+
+    private void spendCandidateRetry(Claimed c) {
+        var task = mapper.task(c.requestId(), c.task());
+        if (mapper.countFailure(task.id(), task.version()) != 1) {
+            throw new IllegalStateException("Planning retry allowance changed");
+        }
+    }
+
+    private void publishCandidate(Claimed c) {
+        for (String role : c.roles()) {
+            if (move(c, role, "EXITED", "PUBLISHED", null) != 1) {
+                throw new IllegalStateException("Planning result is no longer eligible");
+            }
+        }
+    }
+
+    private void selectCandidate(Claimed c, PlanningCandidates candidates, PlanningCandidates.Scope scope,
+            PlanningCandidates.Candidate selected) {
+        candidates.select(scope, selected, candidateRun(c));
+        var run = selected.run();
+        for (String role : c.roles()) {
+            if (mapper.move(c.kind(), run.job(), run.attempt(), run.epoch(), role, "PUBLISHED", "ADOPTED", null) != 1) {
+                throw new IllegalStateException("Selected planning review is no longer available");
+            }
+        }
+    }
+
+    private boolean selectSavedScenes(Claimed c) {
+        return flow.selectSavedScenes(c.prepared(), () -> guardAdoption(c), reviewed -> chooseScenes(c, reviewed),
+                () -> approvals.completeSingle(c.requestId(), c.approvalVersion(), c.task()));
+    }
+
+    private com.aistudio.production.execution.WorkerStageAdoption.ScenesCandidate chooseScenes(Claimed c,
+            com.aistudio.production.contract.WorkerExchange.Review reviewed) {
+        var identity = c.prepared().identity();
+        var scope = candidateScope(c, identity.stepId(), identity.inputSha256(), c.prepared().instructionsVersion());
+        var candidates = approvals.planningCandidates();
+        if (reviewed != null) {
+            var assessment = quality(c, WorkerQualityReview.Kind.SCENES, reviewed.payload());
+            Integer score = (Integer) assessment.get("score");
+            candidates.save(scope, candidateRun(c), reviewed.draftSha256(), reviewed.payload(), reviewed.payload(), score);
+            recordQuality(c, assessment, identity.inputSha256());
+            publishCandidate(c);
+            if (score != null && score < PlanningCandidates.TARGET_SCORE && canRetryCandidate(c)) {
+                spendCandidateRetry(c);
+                return null;
+            }
+        } else if (canRetryCandidate(c)) {
+            return null;
+        }
+        var selected = candidates.best(scope);
+        if (selected == null) {
+            return null;
+        }
+        if (reviewed == null) {
+            mark(c, "AUTHORIZED", "CANCELLED");
+            mark(c, "EXITED", "REJECTED");
+        }
+        selectCandidate(c, candidates, scope, selected);
+        return new com.aistudio.production.execution.WorkerStageAdoption.ScenesCandidate(selected.run().job(),
+                selected.authorHash(), selected.reviewHash(), selected.body());
+    }
+
+    private String invalidScenes(Claimed c) {
+        try {
+            if (selectSavedScenes(c)) {
+                release(c);
+                return "ADOPTED";
+            }
+        } catch (IllegalArgumentException invalid) {
+            log.warn("Stored scenes could not be selected for request {}", c.requestId());
+        }
+        fail(c, Failure.RESULT_INVALID);
+        return "RESULT_INVALID";
+    }
+
+    private String selectEdit(Claimed c, EditTasks.Task task, String plan, EditReview.Envelope review,
+            Map<String, Object> assessment) {
+        String status = transactions.execute(() -> {
+            guardAdoption(c);
+            return selectEditLocked(c, task, plan, review, assessment);
+        });
+        if (status != null) {
+            finishPlanningSubmission(c, status);
+        }
+        return status;
+    }
+
+    private String selectEditLocked(Claimed c, EditTasks.Task task, String plan, EditReview.Envelope review,
+            Map<String, Object> assessment) {
+        var scope = candidateScope(c, task.id(), task.inputSha256(), "edit-plan-1");
+        var candidates = approvals.planningCandidates();
+        if (plan != null) {
+            Integer score = (Integer) assessment.get("score");
+            candidates.save(scope, candidateRun(c), review.planSha256(),
+                    com.aistudio.production.contract.PlanningJson.encode(review).json(),
+                    plan, score);
+            recordQuality(c, assessment, review.planSha256());
+            publishCandidate(c);
+            if (score != null && score < PlanningCandidates.TARGET_SCORE && canRetryCandidate(c)) {
+                spendCandidateRetry(c);
+                return "REVISION_REQUIRED";
+            }
+        }
+        var selected = candidates.best(scope);
+        if (selected == null) {
+            return null;
+        }
+        if (plan == null && canRetryCandidate(c)) {
+            spendCandidateRetry(c);
+            mark(c, "AUTHORIZED", "CANCELLED");
+            mark(c, "EXITED", "REJECTED");
+            return "REVISION_REQUIRED";
+        }
+        var selectedPlan = strict.readValue(selected.body(), EditPlan.class);
+        var selectedReview = strict.readValue(selected.review(), EditReview.Envelope.class);
+        if (!com.aistudio.production.contract.PlanningJson.matches(selected.review(), selected.reviewHash())
+                || !EditReview.problems(selectedReview, task, selected.authorHash()).isEmpty()
+                || selectedReview.review().verdict() != EditReview.Verdict.PASS
+                || !com.aistudio.production.contract.PlanningJson.matches(selected.body(), selected.authorHash())
+                || !EditPlanValidator.validate(EditTasks.input(task, json), task.requestId(), task.revision(),
+                        selectedPlan).isEmpty()) {
+            throw new IllegalArgumentException("Stored edit plan is no longer valid");
+        }
+        if (plan == null) {
+            mark(c, "AUTHORIZED", "CANCELLED");
+            mark(c, "EXITED", "REJECTED");
+        }
+        var encoded = new com.aistudio.production.contract.PlanningJson.Encoded(selected.body(), selected.authorHash());
+        if (!edits.applyLocked(task.id(), encoded, () -> {
+            selectCandidate(c, candidates, scope, selected);
+            approvals.completeSingle(c.requestId(), c.approvalVersion(), c.task());
+        })) {
+            throw new IllegalStateException("Edit revision no longer eligible for selection");
+        }
+        return "ADOPTED";
+    }
+
+    private void finishPlanningSubmission(Claimed c, String status) {
+        release(c);
+        if (EDIT.equals(c.kind()) && "ADOPTED".equals(status)) {
+            lastAdoptedEdit.put(c.instance(), c.token());
+        }
+    }
+
+    private boolean scored(Claimed c) {
+        return approvals.scoredRequest(c.requestId()) || c.prepared() != null
+                && com.aistudio.production.content.ExpertPrompts.VERSION_8_1.equals(c.prepared().instructionsVersion());
+    }
+
+    private Map<String, Object> quality(Claimed c, WorkerQualityReview.Kind kind, String result) {
+        if (!real() || !scored(c)) {
+            return Map.of();
+        }
+        try {
+            var file = exchange.resolve("workerQuality").resolve(c.kind() + "-" + c.name());
+            var evidence = strict.readTree(readResult(file));
+            String hash = com.aistudio.content.command.CanonicalJson.sha256Hex(result);
+            if (evidence.size() != 2 || !hash.equals(evidence.path("resultSha256").asString())) {
+                throw new IllegalArgumentException("Quality assessment does not match the result");
+            }
+            var wrapper = strict.createObjectNode();
+            wrapper.set("result", strict.readTree(result));
+            wrapper.set("quality", evidence.path("assessment"));
+            var scored = WorkerQualityReview.read(kind, wrapper.toString());
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("kind", kind.name());
+            detail.put("resultSha256", hash);
+            detail.put("assessment", strict.readTree(scored.assessment()));
+            detail.put("score", scored.score());
+            return detail;
+        } catch (IOException invalid) {
+            throw new IllegalArgumentException("Unable to read quality assessment", invalid);
+        }
+    }
+
+    private void recordQuality(Claimed c, Map<String, Object> detail, String subjectSha256) {
+        if (!detail.isEmpty()) {
+            detail.put("job", c.jobId());
+            detail.put("attempt", c.attempt());
+            detail.put("epoch", c.epoch());
+            detail.put("subjectSha256", subjectSha256);
+            approvals.recordQuality(c.requestId(), detail);
+        }
+    }
+
     private static byte[] readResult(Path file) throws IOException {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_FILE) {
             throw new IOException("Result file is missing");
@@ -720,6 +1033,12 @@ public class LocalWorkerHub {
     }
 
     private String rejectEdit(Claimed c, EditTasks.Task task, String reason) {
+        if (real() && scored(c) && runnable(c)) {
+            String selected = selectEdit(c, task, null, null, Map.of());
+            if (selected != null) {
+                return selected;
+            }
+        }
         transactions.run(() -> {
             lockRequest(c.requestId());
             edits.reject(task.id(), reason);
@@ -768,6 +1087,8 @@ public class LocalWorkerHub {
             case "RESULT_INVALID" -> {
                 if (EDIT.equals(c.kind())) {
                     rejectEdit(c, edits.read(c.jobId()), "RESULT_INVALID");
+                } else if (scoredScenes(c) && runnable(c)) {
+                    invalidScenes(c);
                 } else {
                     fail(c, Failure.RESULT_INVALID);
                 }

@@ -182,7 +182,15 @@ interface LocalWorkerMapper {
                OR (w.exchange_kind = 'EDIT' AND w.exit_class = 'OK' AND w.state IN ('EXITED', 'PUBLISHED')
                    AND EXISTS (SELECT 1 FROM production_edit_task t
                                WHERE t.id = w.job_id AND t.production_request_id = w.production_request_id
-                                 AND t.state = 'ISSUED')))
+                                 AND t.state = 'ISSUED')
+                   AND NOT (w.state = 'PUBLISHED' AND EXISTS (
+                       SELECT 1 FROM v8_planning_candidate c JOIN worker_run review ON review.id = c.review_run_id
+                       WHERE c.scope_id = w.job_id AND c.selected_by_run_id IS NULL
+                         AND review.production_request_id = w.production_request_id
+                         AND review.exchange_kind = w.exchange_kind AND review.job_id = w.job_id
+                         AND review.exchange_attempt = w.exchange_attempt AND review.lease_epoch = w.lease_epoch
+                         AND review.role = 'CODEX' AND review.state = 'PUBLISHED' AND review.exit_class = 'OK'
+                   ))))
             """)
     List<Long> unconfirmedRequests(String mode);
 
@@ -191,6 +199,32 @@ interface LocalWorkerMapper {
             WHERE state IN ('STARTING', 'RUNNING') AND production_request_id = #{requestId}
             """)
     int unconfirm(long requestId);
+
+    @Select("SELECT attempts FROM production_step WHERE production_request_id = #{requestId} AND id = #{stepId}")
+    int stageAttempt(long requestId, long stepId);
+
+    record Recoverable(String kind, long requestId, long jobId, int attempt, long epoch) {}
+
+    @Select("""
+            SELECT w.exchange_kind AS kind, w.production_request_id AS request_id, w.job_id,
+                   w.exchange_attempt AS attempt, w.lease_epoch AS epoch
+            FROM worker_run w JOIN request_automation_grant g ON g.production_request_id = w.production_request_id
+            WHERE g.mode = 'REAL' AND g.state = 'ACTIVE' AND w.role = 'CODEX'
+              AND w.exit_class = 'OK' AND w.state = 'EXITED'
+              AND NOT EXISTS (SELECT 1 FROM worker_run u WHERE u.production_request_id = w.production_request_id
+                              AND u.state IN ('STARTING', 'RUNNING', 'UNCONFIRMED'))
+              AND ((w.exchange_kind = 'VISION' AND EXISTS (
+                     SELECT 1 FROM production_vision_task t WHERE t.id = w.job_id
+                         AND t.production_request_id = w.production_request_id AND t.result_json IS NULL))
+                OR (w.exchange_kind = 'EDIT' AND EXISTS (
+                     SELECT 1 FROM production_edit_task t WHERE t.id = w.job_id
+                         AND t.production_request_id = w.production_request_id AND t.state = 'ISSUED')
+                    AND EXISTS (SELECT 1 FROM worker_run a WHERE a.exchange_kind = w.exchange_kind
+                         AND a.job_id = w.job_id AND a.exchange_attempt = w.exchange_attempt AND a.lease_epoch = w.lease_epoch
+                         AND a.role = 'CLAUDE' AND a.state = 'EXITED' AND a.exit_class = 'OK')))
+            ORDER BY w.id DESC
+            """)
+    List<Recoverable> recoverableResults();
 
     /** The AUTHORIZED slot starts on the chosen AI; the AI is recorded with the start, once. */
     @Update("""

@@ -42,6 +42,7 @@ import com.aistudio.shared.api.ErrorCode;
  * continues where the records end.
  */
 public final class AttemptMediaWork implements AttemptStageWork {
+    private static final tools.jackson.databind.json.JsonMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     /** @param script the approved script body; @param specHash production revision the effects belong to */
     public record Plan(Script script, String scriptHash, ProductionSpec spec, String specHash, List<Reference> catalog,
             int bucketMarginFrames) {}
@@ -347,19 +348,42 @@ public final class AttemptMediaWork implements AttemptStageWork {
             long policy = attempts.policyGeneration();
             if (real != null) {
                 var evidence = operationalEvidence(context, plan, key, result, vision, policy);
-                Review verdict = attempts.recordOperationalVision(owner, result.operationId(), policy, evidence.verdict(),
-                        evidence.sha256());
+                Integer score = evidence.operational().qualityScore();
+                Review verdict = attempts.recordScoredVision(owner, result.operationId(), policy, evidence.verdict(),
+                        evidence.sha256(), score, PlanningJson.encode(evidence).json());
                 if (verdict == null) {
                     continue;
                 }
                 if (verdict == Review.UNCERTAIN) {
                     decided(owner, "MEDIA_REVIEW_UNCERTAIN", "vision:" + evidence.sha256());
                 }
-                if (verdict != Review.REJECT) {
-                    vision.evidence().add(new VisionQuality.Adopted(result.operationId(), null, policy, evidence));
-                    return result;
+                if (verdict != Review.REJECT && (verdict != Review.PASS || score == null || score >= 80)) {
+                    return useCandidate(vision, result, policy, evidence);
                 }
-                authorize(owner, Kind.QUALITY_RETRY, target, null, maximum, after, "MEDIA_QUALITY_LIMIT");
+                try {
+                    attempts.authorize(owner, Kind.QUALITY_RETRY, target, null, null, maximum, after);
+                } catch (ApiException limit) {
+                    if (limit.errorCode() != ErrorCode.POLICY_VIOLATION
+                            && limit.errorCode() != ErrorCode.BUDGET_EXCEEDED) {
+                        if (limit.errorCode() == ErrorCode.PREREQUISITE_NOT_MET) {
+                            throw new Stop(State.HOLD, "MEDIA_RETRY_SUPERSEDED");
+                        }
+                        throw limit;
+                    }
+                    var selected = attempts.bestScored(owner, target, input);
+                    if (selected == null) {
+                        var expert = evidence.operational().input().expertPrompts();
+                        boolean v8 = expert != null && com.aistudio.production.content.ExpertPrompts.VERSION_8_1.equals(expert.version());
+                        throw new Stop(v8 ? State.FAILED : State.HOLD, limit.errorCode() == ErrorCode.BUDGET_EXCEEDED
+                                ? "MEDIA_BUDGET_EXCEEDED" : "MEDIA_QUALITY_LIMIT");
+                    }
+                    technical.accept(selected.result());
+                    var selectedEvidence = JSON.readValue(selected.evidence(), VisionQuality.Evidence.class);
+                    if (selectedEvidence.verdict() != Review.PASS) {
+                        throw new Stop(State.HOLD, "MEDIA_RETRY_SUPERSEDED");
+                    }
+                    return useCandidate(vision, selected.result(), policy, selectedEvidence);
+                }
                 continue;
             }
             String subject = "review:" + key + "." + target.generation() + "." + target.retry() + ".p" + policy;
@@ -391,6 +415,11 @@ public final class AttemptMediaWork implements AttemptStageWork {
             }
             authorize(owner, Kind.QUALITY_RETRY, target, null, maximum, after.add(prices.review()), "MEDIA_QUALITY_LIMIT");
         }
+    }
+
+    private static Adopted useCandidate(VisionTarget target, Adopted selected, long policy, VisionQuality.Evidence evidence) {
+        target.evidence().add(new VisionQuality.Adopted(selected.operationId(), null, policy, evidence));
+        return selected;
     }
 
     private VisionQuality.Evidence fixtureEvidence(Context context, Plan plan, String key, Adopted result,

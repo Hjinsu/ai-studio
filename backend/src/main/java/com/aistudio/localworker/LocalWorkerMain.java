@@ -123,7 +123,8 @@ public final class LocalWorkerMain {
             // every answer is kept as received under the exchange folder before it is read (2026-12-10)
             return new SubscriptionCli(codec, cliPin(options, "claude"), cliPin(options, "codex"),
                     cliPin(options, "codex-node"), SubscriptionCli.Child.of(runner),
-                    options.containsKey("exchange-root") ? Path.of(options.get("exchange-root")).resolve(ANSWERS) : null);
+                    options.containsKey("exchange-root") ? Path.of(options.get("exchange-root")).resolve(ANSWERS) : null,
+                    "true".equals(options.get("structured-output")));
         }
         if (!"FAKE".equals(requestedMode)) {
             throw new IllegalStateException("Unsupported Worker role mode");
@@ -206,12 +207,12 @@ public final class LocalWorkerMain {
             }
         }, 5, 5, TimeUnit.SECONDS);
         try {
-            String draft = role(token, "CLAUDE", Map.of("role", "CLAUDE", "request", requestText), cancelled);
+            String draft = role(token, "CLAUDE", Map.of("role", "CLAUDE", "request", requestText), cancelled, name);
             if (draft == null) {
                 return true;
             }
             String review = role(token, "CODEX", Map.of("role", "CODEX", "request", requestText, "draft", draft),
-                    cancelled);
+                    cancelled, name);
             if (review == null) {
                 return true;
             }
@@ -266,7 +267,7 @@ public final class LocalWorkerMain {
         try {
             var job = Map.<String, Object>of("kind", "VISION", "request", new String(request, StandardCharsets.UTF_8),
                     "inputSha256", hash, "imageDirectory", exchange.resolve("visionAssets").resolve(requestId + "-" + hash));
-            String result = editRole(token, "CODEX", job, cancelled);
+            String result = editRole(token, "CODEX", job, cancelled, name);
             if (result != null) {
                 publish(exchange.resolve("visionResult").resolve(name), result);
                 var submission = Map.of("token", token);
@@ -330,7 +331,7 @@ public final class LocalWorkerMain {
             if (task.hasNonNull("feedback")) {
                 job.put("feedback", task.path("feedback").asString());
             }
-            String plan = editRole(token, "CLAUDE", job, cancelled);
+            String plan = editRole(token, "CLAUDE", job, cancelled, name);
             if (plan == null) {
                 return true;
             }
@@ -338,7 +339,7 @@ public final class LocalWorkerMain {
             reviewJob.put("role", "CODEX");
             reviewJob.remove("feedback");
             reviewJob.put("plan", plan);
-            String review = editRole(token, "CODEX", reviewJob, cancelled);
+            String review = editRole(token, "CODEX", reviewJob, cancelled, name);
             if (review == null) {
                 return true;
             }
@@ -365,7 +366,7 @@ public final class LocalWorkerMain {
     }
 
     /** One role of an edit after the backend allows it; null when it did not end with a usable output. */
-    private String editRole(String token, String role, Map<String, Object> job, AtomicBoolean cancelled)
+    private String editRole(String token, String role, Map<String, Object> job, AtomicBoolean cancelled, String name)
             throws IOException, InterruptedException {
         var begun = client.call("begin", Map.of("token", token, "role", role));
         if (!begun.path("allowed").asBoolean(false)) {
@@ -378,6 +379,11 @@ public final class LocalWorkerMain {
             run.put("engineModel", begun.path("model").asString());
         }
         CliRunner.Result result = runApproved(token, role, begun.path("engine").asString(role), run, cancelled);
+        try {
+            publishAssessment(job, name, result);
+        } catch (IOException | RuntimeException invalid) {
+            result = new CliRunner.Result(CliRunner.Exit.FAILED, null, result.pid());
+        }
         client.call("ended", Map.of("token", token, "role", role, "exit", result.exit().name(), "pid", result.pid()));
         return result.exit() == CliRunner.Exit.OK ? result.output() : null;
     }
@@ -434,13 +440,18 @@ public final class LocalWorkerMain {
     }
 
     /** Runs one role after the backend allows it; null when the role did not end with a usable output. */
-    private String role(String token, String role, Map<String, String> job, AtomicBoolean cancelled)
+    private String role(String token, String role, Map<String, String> job, AtomicBoolean cancelled, String name)
             throws IOException, InterruptedException {
         var begun = client.call("begin", Map.of("token", token, "role", role));
         if (!begun.path("allowed").asBoolean(false)) {
             return null;
         }
         CliRunner.Result result = runApproved(token, role, begun.path("engine").asString(role), job, cancelled);
+        try {
+            publishAssessment(job, name, result);
+        } catch (IOException | RuntimeException invalid) {
+            result = new CliRunner.Result(CliRunner.Exit.FAILED, null, result.pid());
+        }
         client.call("ended", Map.of("token", token, "role", role, "exit", result.exit().name(), "pid", result.pid()));
         return result.exit() == CliRunner.Exit.OK ? result.output() : null;
     }
@@ -452,6 +463,19 @@ public final class LocalWorkerMain {
             return new CliRunner.Result(CliRunner.Exit.CANCELLED, null, -1);
         }
         return roles.run(role, engine, job, () -> stopping.get() || cancelled.get());
+    }
+
+    private void publishAssessment(Map<String, ?> job, String name, CliRunner.Result result) throws IOException {
+        if (result.exit() != CliRunner.Exit.OK || result.assessment() == null) {
+            return;
+        }
+        String kind = job.containsKey("kind") ? (String) job.get("kind") : "STAGE";
+        if (!List.of("STAGE", "EDIT", "VISION").contains(kind)) {
+            throw new IllegalArgumentException("Unknown quality assessment exchange");
+        }
+        publish(exchange.resolve("workerQuality").resolve(kind + "-" + name), CODEC.writeValueAsString(Map.of(
+                "resultSha256", CanonicalJson.sha256Hex(result.output()),
+                "assessment", CODEC.readTree(result.assessment()))));
     }
 
     private static WorkerExchange.Identity identity(JsonNode id) {

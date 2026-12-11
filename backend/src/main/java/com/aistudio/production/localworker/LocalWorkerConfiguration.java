@@ -84,6 +84,9 @@ class LocalWorkerConfiguration {
                 "--fake-edit-verdict", editVerdict));
         if ("REAL".equals(mode)) {
             options.addAll(List.of("--role-mode", "REAL"));
+            if (environment.getProperty("ai-studio.local-worker.cli.structured-output", Boolean.class, false)) {
+                options.addAll(List.of("--structured-output", "true"));
+            }
             for (String name : List.of("claude", "codex", "codex-node")) {
                 for (String property : List.of(name + "-path", name + "-sha256")) {
                     options.addAll(List.of("--" + property,

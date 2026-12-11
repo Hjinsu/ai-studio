@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.file.Files;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -47,6 +48,8 @@ import com.aistudio.production.contract.PlanningJson;
 import com.aistudio.production.contract.ProductionCostPort.StepOwner;
 import com.aistudio.production.contract.ProductionStage;
 import com.aistudio.production.contract.WorkerExchange.Identity;
+import com.aistudio.production.edit.EditPlan;
+import com.aistudio.production.edit.EditReview;
 import com.aistudio.production.edit.EditTasks;
 import com.aistudio.production.execution.ProductionExecutor;
 import com.aistudio.production.media.storage.MediaProfileMapper;
@@ -59,7 +62,10 @@ import com.aistudio.shared.db.LockRetryingTransactions;
 import tools.jackson.databind.json.JsonMapper;
 
 @Tag("integration")
-@SpringBootTest
+@SpringBootTest(properties = {
+        "ai-studio.production.executor.enabled=true",
+        "ai-studio.production.executor.auto-start=false",
+        "ai-studio.production.planning-enabled=true" })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(RealWorkerApprovalsIT.Fixtures.class)
@@ -90,12 +96,15 @@ class RealWorkerApprovalsIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired RealWorkerApprovals approvals;
     @Autowired AiEngines engines;
+    @Autowired EditTasks realEdits;
+    @Autowired ProductionExecutor realExecutor;
     @Autowired LocalWorkerMapper mapper;
     @Autowired MediaProfileMapper profiles;
     @Autowired ChannelService channels;
     @Autowired AdminAccountService accounts;
     @Autowired MockMvc mvc;
     @Autowired JsonMapper json;
+    @Autowired AuditService audit;
     @Autowired BudgetControlLock control;
     @Autowired LockRetryingTransactions transactions;
     @TempDir java.nio.file.Path exchange;
@@ -269,7 +278,236 @@ class RealWorkerApprovalsIT {
                 """, Integer.class)).isEqualTo(4);
         hub.closeAll();
         verifyVisionExchange(actor, admin.id());
+        verifyAutomaticPolicy(actor);
+        verifyContractRetry(actor);
+        verifyPlanningCandidates(actor);
         READY.set(false);
+    }
+
+    private void verifyPlanningCandidates(Actor actor) {
+        long request = request(actor);
+        var candidates = approvals.planningCandidates();
+        transactions.run(() -> {
+            control.shared();
+            mapper.lockRequest(request);
+            for (String stage : List.of("SCENES", "EDIT")) {
+                String kind = "EDIT".equals(stage) ? "EDIT" : "STAGE";
+                long scopeId = 5000 + request;
+                mapper.addTask(request, stage, 2);
+                long task = mapper.task(request, stage).id();
+                var scope = new PlanningCandidates.Scope(request, kind, scopeId, EVIDENCE, EVIDENCE);
+                List<Integer> scores = List.of(77, 77, 69);
+                for (int i = 0; i < scores.size(); i++) {
+                    var run = new PlanningCandidates.Run(scopeId + (kind.equals("STAGE") ? i : 0),
+                            kind.equals("STAGE") ? i + 1 : 1, i + 1);
+                    mapper.authorize(request, task, kind, run.job(), run.attempt(), run.epoch(), "CODEX", "fixture", 1);
+                    assertThat(mapper.move(kind, run.job(), run.attempt(), run.epoch(), "CODEX", "AUTHORIZED", "EXITED",
+                            "OK")).isEqualTo(1);
+                    String verdict = PlanningJson.encode(Map.of("verdict", "PASS", "attempt", i + 1)).json();
+                    candidates.save(scope, run, EVIDENCE, verdict, verdict, scores.get(i));
+                    assertThat(mapper.move(kind, run.job(), run.attempt(), run.epoch(), "CODEX", "EXITED", "PUBLISHED",
+                            null)).isEqualTo(1);
+                }
+                var winner = candidates.best(scope);
+                assertThat(winner.score()).isEqualTo(77);
+                assertThat(winner.run().epoch()).isEqualTo(1);
+                assertThat(candidates.best(new PlanningCandidates.Scope(request, kind, scopeId, EVIDENCE,
+                        "0".repeat(64)))).isNull();
+                assertThat(candidates.best(new PlanningCandidates.Scope(request, kind, scopeId + 1, EVIDENCE,
+                        EVIDENCE))).isNull();
+                long decidingJob = kind.equals("STAGE") ? scopeId + 2 : scopeId;
+                candidates.select(scope, winner, new PlanningCandidates.Run(decidingJob, kind.equals("STAGE") ? 3 : 1, 3));
+                assertThat(jdbc.queryForObject("""
+                        SELECT deciding.lease_epoch FROM v8_planning_candidate c
+                        JOIN worker_run deciding ON deciding.id = c.selected_by_run_id WHERE c.id = ?
+                        """, Integer.class, winner.id())).isEqualTo(3);
+                assertThat(candidates.best(scope).run().epoch()).isEqualTo(2);
+            }
+        });
+    }
+
+    private void verifyContractRetry(Actor actor) {
+        var original = com.aistudio.production.content.ExpertPrompts.forVersion(
+                com.aistudio.production.content.ExpertPrompts.VERSION_8);
+        long request = request(actor, config -> {
+            var profile = new com.aistudio.production.contract.RealMediaProfile(1, config,
+                    "en-US", "Puck", "CINEMATIC_COMEDY", false, "price-1",
+                    com.aistudio.production.contract.RealMediaProfile.ExecutionMode.USER_FILE_WORKER, List.of());
+            return profile.withPrompts(new com.aistudio.production.contract.FrozenPrompts(
+                    1, "worker-output-2", Map.of(ProductionStage.DISCOVER,
+                            new com.aistudio.production.contract.FrozenPrompts.Prompt(original.version(),
+                                    com.aistudio.content.command.CanonicalJson.sha256Hex("Frozen"), "Frozen")),
+                    "Style", "Hook", original));
+        });
+        var ids = jdbc.queryForList("SELECT id FROM production_step WHERE production_request_id = ? ORDER BY id",
+                Long.class, request);
+        String frozenHash = profiles.find(request).hash();
+        transactions.run(() -> {
+            control.shared();
+            mapper.lockRequest(request);
+            assertThat(approvals.retryContract(request, ids.getFirst(), 2)).isNull();
+            approvals.recordContractRetry(request, ids.getFirst(), 12, 1, 3L);
+            approvals.recordContractRetry(request, ids.getFirst(), 12, 1, 3L);
+            assertThat(approvals.retryContract(request, ids.getFirst(), 1)).isNull();
+            assertThat(approvals.retryContract(request, ids.getLast(), 2)).isNull();
+            assertThat(approvals.retryContract(request, ids.getFirst(), 2).version())
+                    .isEqualTo(com.aistudio.production.content.ExpertPrompts.VERSION_8_1);
+        });
+        assertThat(profiles.find(request).hash()).isEqualTo(frozenHash);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_event WHERE action = ? AND entity_id = ?",
+                Integer.class, "V8_WORKER_STAGE_CONTRACT_TRANSITION", Long.toString(request))).isEqualTo(1);
+    }
+
+    private void verifyAutomaticPolicy(Actor actor) throws Exception {
+        var document = java.nio.file.Files.writeString(exchange.resolve("fixture-readiness.txt"), "fixture readiness");
+        String evidence = com.aistudio.content.command.CanonicalJson.sha256Hex("fixture readiness");
+        jdbc.update("""
+                UPDATE worker_automation_feature SET execution_level = 'OFF', policy_sha256 = NULL,
+                    expires_at = NULL, readiness_sha256 = ? WHERE id = 1
+                """, evidence);
+        var live = new AtomicBoolean(true);
+        var automatic = new RealWorkerApprovals(jdbc, control, transactions, mapper, profiles, audit, json, () -> false)
+                .withReadinessDocument(document.toString())
+                .withAutomaticPolicy(() -> new RealCliGate.Report(List.of(
+                        new RealCliGate.Condition("SUBSCRIPTION_CLAUDE", live.get(), ""),
+                        new RealCliGate.Condition("SUBSCRIPTION_CODEX", live.get(), ""))));
+        long id = automaticRequest(actor);
+        transactions.run(() -> {
+            control.shared();
+            assertThat(automatic.feature().level()).isEqualTo(RealWorkerApprovals.Level.OFF);
+            automatic.grantUserStart(id, actor.userId());
+            assertThat(automatic.permitted(id, "DISCOVER", null, null, null, null)).isTrue();
+            live.set(false);
+            assertThat(automatic.permitted(id, "DISCOVER", null, null, null, null)).isFalse();
+        });
+        verifyAutomaticEditAndRestart(id, automatic, live);
+        verifyUnavailablePlanningEngines(actor, automatic);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM provider_operation", Integer.class)).isZero();
+    }
+
+    private long automaticRequest(Actor actor) {
+        return request(actor, config -> {
+            var profile = com.aistudio.production.contract.RealMediaProfile.fromChannel(config, "en-US", "Puck",
+                    "price-1", com.aistudio.production.contract.RealMediaProfile.ExecutionMode.USER_FILE_WORKER, List.of(),
+                    com.aistudio.channel.ChannelMediaOptions.from(Map.of("realMedia",
+                            Map.of("contentStrategy", com.aistudio.production.content.ContentStrategies.IFNOVA))),
+                    com.aistudio.production.contract.RealMediaProfile.SupplierMode.REAL);
+            return profile.withPrompts(com.aistudio.production.worker.WorkerInstructions.freezeAttempts(profile, true, true));
+        });
+    }
+
+    private void verifyAutomaticEditAndRestart(long request, RealWorkerApprovals automatic, AtomicBoolean ready)
+            throws Exception {
+        jdbc.update("UPDATE production_request SET status = 'RUNNING' WHERE id = ?", request);
+        jdbc.update("""
+                INSERT INTO production_step(production_request_id, stage, status, attempts, last_error_code)
+                VALUES (?, 'RENDER', 'RETRY_WAIT', 1, ?)
+                """, request, EditTasks.PENDING);
+        var allowance = mapper.task(request, "EDIT");
+        assertThat(mapper.approveRetry(allowance.id(), allowance.version())).isEqualTo(1);
+        var task = realEdits.issue(request, Map.of("totalSamples", 1600));
+        assertThat(mapper.read(request).mode()).isEqualTo("REAL");
+
+        String instance = UUID.randomUUID().toString();
+        var hub = realHub(automatic);
+        assertThat(hub.claim(instance)).isNull(); // effective readiness is off, although the request grant is active
+        assertThat(mapper.claims("EDIT", task.id(), task.revision())).isZero();
+        ready.set(true);
+        var first = hub.claim(instance);
+        assertThat(first).containsEntry("kind", "EDIT").containsEntry("requestId", request);
+        String firstHash = submitEdit(hub, instance, first, task, 19, EditPlan.Ducking.STANDARD, "REVISION_REQUIRED");
+        assertThat(realEdits.current(request).state()).isEqualTo("ISSUED");
+        assertThat(mapper.task(request, "EDIT").failureNo()).isEqualTo(1);
+
+        var restarted = realHub(automatic);
+        restarted.recoverOnStart();
+        assertThat(mapper.read(request).state()).isEqualTo("ACTIVE");
+        assertThat(realEdits.current(request).id()).isEqualTo(task.id());
+        var second = restarted.claim(instance);
+        assertThat(second).containsEntry("kind", "EDIT").containsEntry("requestId", request);
+        assertThat(second.get("requestFile")).isNotEqualTo(first.get("requestFile"));
+        submitEdit(restarted, instance, second, task, 15, EditPlan.Ducking.STRONG, "ADOPTED");
+        assertThat(realEdits.current(request).planSha256()).isEqualTo(firstHash);
+        assertThat(realEdits.adoptedReview(task).leaseEpoch()).isZero();
+        assertThat(mapper.task(request, "EDIT").failureNo()).isEqualTo(1);
+        mapper.pause(request, "FIXTURE_COMPLETE");
+    }
+
+    private String submitEdit(LocalWorkerHub hub, String instance, Map<String, Object> offer, EditTasks.Task task,
+            int points, EditPlan.Ducking ducking, String expectedStatus) throws Exception {
+        String token = (String) offer.get("token");
+        String name = (String) offer.get("requestFile");
+        for (String role : List.of("CLAUDE", "CODEX")) {
+            assertThat(hub.begin(instance, token, role)).isTrue();
+            hub.ended(instance, token, role, "OK");
+        }
+        var plan = PlanningJson.encode(new EditPlan(EditPlan.SCHEMA, task.requestId(), task.revision(),
+                task.inputSha256(), List.of(), List.of(), new EditPlan.Mix(List.of(), ducking, List.of())));
+        var checks = new java.util.EnumMap<EditReview.Check, EditReview.Result>(EditReview.Check.class);
+        for (var check : EditReview.Check.values()) {
+            checks.put(check, EditReview.Result.PASS);
+        }
+        var verdict = new EditReview(EditReview.Verdict.PASS, checks, List.of());
+        var review = new EditReview.Envelope(EditReview.SCHEMA, task.requestId(), task.revision(),
+                task.inputSha256(), plan.hash(), verdict);
+        var scores = new java.util.LinkedHashMap<String, Object>();
+        for (String criterion : List.of("science", "visual", "consistency", "motion", "direction", "sound")) {
+            var score = new java.util.LinkedHashMap<String, Object>();
+            score.put("points", "science".equals(criterion) ? points : null);
+            score.put("reason", "Fixture evidence");
+            scores.put(criterion, score);
+        }
+        LocalWorkerHub.publish(exchange.resolve(LocalWorkerHub.EDIT_RESULTS).resolve(name), plan.json().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        LocalWorkerHub.publish(exchange.resolve(LocalWorkerHub.EDIT_REVIEWS).resolve(name), json.writeValueAsBytes(review));
+        LocalWorkerHub.publish(exchange.resolve("workerQuality").resolve("EDIT-" + name),
+                json.writeValueAsBytes(Map.of("resultSha256", PlanningJson.encode(verdict).hash(), "assessment", scores)));
+        assertThat(hub.submitted(instance, token)).isEqualTo(expectedStatus);
+        return plan.hash();
+    }
+
+    private void verifyUnavailablePlanningEngines(Actor actor, RealWorkerApprovals automatic) throws Exception {
+        // Earlier tests use a mocked executor and leave its fixture leases behind.
+        jdbc.update("UPDATE production_request SET lease_until = UTC_TIMESTAMP(6) WHERE lease_owner IS NOT NULL");
+        for (var stage : List.of(ProductionStage.DISCOVER, ProductionStage.RESEARCH, ProductionStage.SCRIPT)) {
+            long request = automaticRequest(actor);
+            jdbc.update("UPDATE production_step SET stage = ? WHERE production_request_id = ? AND stage = 'DISCOVER'",
+                    stage.name(), request);
+            transactions.run(() -> {
+                control.shared();
+                automatic.grantUserStart(request, actor.userId());
+            });
+            var hub = realHub(automatic);
+            String instance = UUID.randomUUID().toString();
+            jdbc.update("UPDATE ai_engine_status SET state='UNAVAILABLE', reason='USAGE_LIMIT', reset_at=NULL");
+            for (int i = 0; i < 4; i++) {
+                assertThat(hub.claim(instance)).isNull();
+            }
+            assertThat(mapper.stageAttempt(request, jdbc.queryForObject(
+                    "SELECT id FROM production_step WHERE production_request_id=? AND stage=?", Long.class,
+                    request, stage.name()))).isZero();
+            jdbc.update("UPDATE ai_engine_status SET state='AVAILABLE', reason=NULL, reset_at=NULL");
+            assertThat(hub.claim(instance)).as("offer after restoring engines for %s", stage)
+                    .containsEntry("stage", stage.name()).containsEntry("requestId", request);
+            assertThat(jdbc.queryForObject("SELECT attempts FROM production_step WHERE production_request_id=? AND stage=?",
+                    Integer.class, request, stage.name())).isEqualTo(1);
+            hub.closeAll();
+            mapper.pause(request, "FIXTURE_COMPLETE");
+        }
+    }
+
+    private LocalWorkerHub realHub(RealWorkerApprovals automatic) throws Exception {
+        var files = mock(WorkerPorts.Files.class);
+        var flow = mock(UserWorkerFlow.class);
+        when(files.read(any(), any())).thenReturn("{}");
+        when(flow.prepare(any())).thenAnswer(call -> {
+            WorkerPorts.Session session = call.getArgument(0);
+            var owner = session.owner();
+            return new UserWorkerFlow.Prepared(session, new Identity(1, owner.stepId(), owner.requestId(),
+                    owner.stepId(), session.stage(), 1, owner.leaseEpoch(), EVIDENCE,
+                    session.stage() == ProductionStage.DISCOVER ? null : EVIDENCE), "fixture.json", "{}");
+        });
+        return new LocalWorkerHub(mapper, realExecutor, files, flow, owner -> false, realEdits, exchange, json,
+                Duration.ofSeconds(45), Clock.systemUTC(), transactions, control, "REAL", automatic).withEngines(engines);
     }
 
     private void verifyVisionExchange(Actor actor, long adminId) throws Exception {
@@ -405,7 +643,7 @@ class RealWorkerApprovalsIT {
         var files = mock(WorkerPorts.Files.class);
         var flow = mock(UserWorkerFlow.class);
         var edits = mock(EditTasks.class);
-        when(edits.claimable("REAL")).thenReturn(java.util.List.of());
+        when(edits.claimable(org.mockito.ArgumentMatchers.eq("REAL"), anyLong())).thenReturn(java.util.List.of());
         when(executor.openWorker(anyLong(), any(), any())).thenAnswer(call -> transactions.execute(() -> {
             long id = call.getArgument(0);
             String holder = call.getArgument(1);
@@ -458,6 +696,10 @@ class RealWorkerApprovalsIT {
     }
 
     private long request(Actor actor) {
+        return request(actor, config -> Map.of("supplierMode", "REAL"));
+    }
+
+    private long request(Actor actor, java.util.function.LongFunction<?> profile) {
         var channel = channels.create(ApiTestSupport.uniqueKey("approval"), "en", "UTC", null, actor).channel();
         long config = jdbc.queryForObject("SELECT MAX(id) FROM channel_config WHERE channel_id=?", Long.class, channel.id());
         String key = UUID.randomUUID().toString();
@@ -468,7 +710,7 @@ class RealWorkerApprovalsIT {
                 """, channel.id(), config, actor.userId(), key, EVIDENCE);
         long id = jdbc.queryForObject("SELECT id FROM production_request WHERE request_key=?", Long.class, key);
         jdbc.update("INSERT INTO production_step(production_request_id, stage) VALUES (?, 'DISCOVER'), (?, 'IMAGE')", id, id);
-        assertThat(profiles.insert(id, PlanningJson.encode(Map.of("supplierMode", "REAL")))).isEqualTo(1);
+        assertThat(profiles.insert(id, PlanningJson.encode(profile.apply(config)))).isEqualTo(1);
         return id;
     }
 
