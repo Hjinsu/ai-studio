@@ -410,7 +410,8 @@ final class RealComposer {
                 "loudnorm=" + FilterGraphs.LOUDNORM + ":print_format=json", "-f", "null", "-")));
         if (allowSilence && "-inf".equals(text(first, "input_i"))) {
             tools.ffmpeg(Purpose.RENDER, List.of("-hide_banner", "-i", MIX, "-c:a", "pcm_s24le", NORMALIZED));
-            return Map.of("normalization", "SILENCE", "layers", layers.size(), "silenceWindows", silences.size());
+            String normalization = "-inf".equals(text(first, "input_tp")) ? "SILENCE" : "BELOW_MEASUREMENT";
+            return Map.of("normalization", normalization, "layers", layers.size(), "silenceWindows", silences.size());
         }
         var measured = new FilterGraphs.Measured(text(first, "input_i"), text(first, "input_tp"),
                 text(first, "input_lra"), text(first, "input_thresh"), text(first, "target_offset"));
