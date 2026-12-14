@@ -10,7 +10,7 @@
 - 재사용 경계는 `FalQueueSupplier`의 인증·큐·결과 회수·요청 ID 기반 청구 대조와 `EffectAttemptService`의 예약·발송 permit·불명 결과·정산이다. 새 입력 형식과 과금 단위는 SKU별로 구분한다. 대체 모델은 채널의 동결 허용 목록, 현시점 권리·가격 승인, 예약 성공 및 선행 발송 상태를 모두 충족할 때만 선택한다. 접수 여부가 불명인 작업에는 대체 발송을 허용하지 않는다.
 - LongCat Distilled I2V 720p 공식 OpenAPI 요청 범위는 `num_frames` 17~961, `fps` 1~60이다. 162와 30은 각각 기본값이다. fal 공개 요금은 30프레임당 $0.01이다. 예상 예약에는 확인된 최대 과금 프레임을 사용하며, 실제 프레임과 요청 프레임 차이 및 청구 수량 반올림에 대한 근거가 없는 동안 유료 SKU를 열지 않는다. 반환 시 MP4·코덱·해상도·프레임 수·시간을 검사한다. 스키마에는 별도 화면비 인자가 없다. [API](https://fal.ai/models/fal-ai/longcat-video/distilled/image-to-video/720p/api) · [가격](https://fal.ai/models/fal-ai/longcat-video/distilled/image-to-video/720p)
 - FLUX.3 Klein 양쪽 공식 OpenAPI는 한 변 256~4096px, 16의 배수, 면적 최대 16,777,216px²를 기재한다. Edit의 `image_urls`는 1~10장이다. 출력 가격은 크기 등급별 장당 $0.008/$0.009/$0.011/$0.014/$0.036이다. 임의 크기에서 적용되는 가격 등급을 추정해 예약하지 않는다. LongCat 및 Klein Text/Edit의 공개 OpenAPI에 `prompt.maxLength`가 없다. 공급자 확인 전에는 앱의 내부 상한을 공급자 한계로 취급하지 않는다. [Text API](https://fal.ai/models/blackforestlabs/flux-3/klein/text-to-image/api) · [Edit API](https://fal.ai/models/blackforestlabs/flux-3/klein/edit-image/api) · [Klein 가격](https://fal.ai/models/blackforestlabs/flux-3/klein/edit-image)
-- 작업 지시에서 그대로 사용하도록 지정한 신규 창작 프롬프트 원문은 첨부나 확인 범위 내 저장소에 없다. 기존 IFNOVA 기술 계약과 비교에 사용한 V8-3 원문은 기존 자료다. 신규 원문을 받으면 해당 단계에만 연결하고, 설계 충돌이 있는 위 계약을 기준으로 변경한 뒤 모의 16:9 무언극 → EDIT → QC → MYBOX와 기존 내레이션 회귀를 검증한다.
+- 사용자가 제공한 신규 창작 프롬프트는 [IFNOVA 2D 설정용 원문](docs/v2/channel-presets/ifnova-2d-prompts.json)에 보존한다. 신규 모드의 해당 단계에 연결한다. 기존 V8-3 계약과 프롬프트는 해당 버전의 요청에서 계속 사용한다. 신규 계약의 수용 시험은 모의 16:9 무언극 → EDIT → QC → MYBOX와 기존 내레이션 회귀다.
 
 ## 2026-12-14 · V2-05C-BUDGET-CHANNEL · 혼합 미디어와 기존 산출물 승계
 

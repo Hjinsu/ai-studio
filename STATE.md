@@ -1,5 +1,11 @@
 # 작업 상태
 
+## 2026-12-14 · CHANNEL-PRODUCTION-ENGINE · IFNOVA 2D 프롬프트 원문 수령
+
+- 기준 `7552d3e`, 브랜치 `feat/channel-production-engine`. 사용자가 제공한 채널 공통·IMAGE·VIDEO·EDIT·AUDIO·VISION과 NOVA 2D 캐릭터 문구를 [설정용 원문](docs/v2/channel-presets/ifnova-2d-prompts.json)에 보존했다. 장면 생성·개발 지시와 분리하고 캐릭터 문구는 별도 항목으로 유지했다.
+- UTF-8 JSON 파싱, 일곱 원문의 입력 문자열 대조와 기존 채널 텍스트 길이 상한을 확인했다. 제품 테스트와 CI는 이 원문 수록 변경에서 실행하지 않았다. 채널 설정 revision, 캐릭터 자산, DB, 기존 요청 및 V8 전문가 원문 변경 없음.
+- 이 파일은 신규 모드에 적재할 설정 원문이다. 현행 화면은 기획 단계의 채널 공통·DISCOVER·RESEARCH·SCRIPT·SCENES 지침을 적용하며, 행동 기반 제작과 IMAGE·VIDEO·EDIT·AUDIO·VISION 및 캐릭터 원문의 실행 연결은 미구현이다. 2D 승인 참조 이미지나 캐릭터 버전 ID는 이번 제공 범위에 포함되지 않았다. 다음은 신규 동결 계약과 행동 타임라인에 원문을 연결하는 작업이다.
+
 ## 2026-12-14 · CHANNEL-PRODUCTION-ENGINE · 기준선 검증 및 계약 제안
 
 - 사용자 배정. 기준 `f7f71f8`(PR #42), 작업 브랜치 `feat/channel-production-engine`, 작업 트리 `C:/AI-Studio/app-channel-engine`. 제품 구현 착수 전 기존 TTS·Shorts 동결 계약 충돌 및 확인된 fal 규격을 DECISIONS.md에 기록했다. 첨부에서 지정한 신규 창작 프롬프트 원문은 제공되지 않았다.
