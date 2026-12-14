@@ -32,6 +32,8 @@ import tools.jackson.databind.json.JsonMapper;
 /** Common worker adoption. No CLI, filesystem or network activity occurs in the transaction. */
 @Service
 public class WorkerStageAdoption {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(WorkerStageAdoption.class);
+
     private final ManualWorkerExchange exchanges;
     private final ExecutionMapper requests;
     private final DiscoveryExecutionPort discovery;
@@ -43,6 +45,8 @@ public class WorkerStageAdoption {
     private final ProductionHoldMapper holds;
     private final com.aistudio.production.media.storage.MediaProfileMapper profiles;
     private final WorkerExchangeMapper jobs;
+    private final com.aistudio.production.media.product.RealMediaWork media;
+    private final java.time.Clock clock;
     private final com.aistudio.production.planning.PlanningResultMapper results;
 
     WorkerStageAdoption(ManualWorkerExchange exchanges, ExecutionMapper requests,
@@ -50,7 +54,10 @@ public class WorkerStageAdoption {
             ObjectProvider<PlanningReview> review, JsonMapper json,
             com.aistudio.production.script.ScriptApprovalService scripts, ProductionHoldMapper holds,
             WorkerExchangeMapper jobs, com.aistudio.production.planning.PlanningResultMapper results,
-            com.aistudio.production.media.storage.MediaProfileMapper profiles) {
+            com.aistudio.production.media.storage.MediaProfileMapper profiles,
+            com.aistudio.production.media.product.RealMediaWork media, java.time.Clock clock) {
+        this.media = media;
+        this.clock = clock;
         this.profiles = profiles;
         this.scripts = scripts;
         this.holds = holds;
@@ -197,7 +204,10 @@ public class WorkerStageAdoption {
         if (value.spec() == null) {
             throw new IllegalArgumentException("Worker scenes require a production specification");
         }
-        var decision = value.spec().review(input.script(), input.scriptRef().bodyHash(), references(requestId),
+        var profile = scenesProfile(requestId);
+        var references = profile.references() == null ? java.util.List.<com.aistudio.production.contract.ProductionSpec.Reference>of()
+                : profile.references();
+        var decision = value.spec().review(input.script(), input.scriptRef().bodyHash(), references,
                 expertReviewed(requestId));
         if (decision.decision() == com.aistudio.production.contract.ProductionSpec.Decision.BLOCK) {
             throw new IllegalArgumentException(ProductionPlanning.BLOCKED + " " + decision.findings().stream()
@@ -207,16 +217,26 @@ public class WorkerStageAdoption {
                 .equals(value.scenes().stream().map(ProductionPlanning.Scene::id).toList())) {
             throw new IllegalArgumentException("The specification must follow the reviewed scenes");
         }
+        if (profile.supplierMode() == com.aistudio.production.contract.RealMediaProfile.SupplierMode.REAL
+                && profile.prompts() != null && profile.prompts().planningAvailableKrw() != null) {
+            var available = new java.math.BigDecimal(profile.prompts().planningAvailableKrw());
+            media.minimumAttemptKrw(profile, input.script(), value.spec(), clock.instant()).ifPresent(minimum -> {
+                if (minimum.compareTo(available) > 0) {
+                    log.info("SCENES of request {} needs at least {} KRW with {} KRW available at planning",
+                            requestId, minimum.toPlainString(), available.toPlainString());
+                    throw new IllegalArgumentException("MEDIA_BUDGET_EXCEEDED");
+                }
+            });
+        }
         return aligned(new Scenes(value.visualStyle(), value.scenes(), value.dynamicPlan()));
     }
 
-    private java.util.List<com.aistudio.production.contract.ProductionSpec.Reference> references(long requestId) {
+    private com.aistudio.production.contract.RealMediaProfile scenesProfile(long requestId) {
         var profile = profiles.find(requestId);
         if (profile == null || !PlanningJson.matches(profile.json(), profile.hash())) {
             throw new IllegalStateException("The request profile is unavailable");
         }
-        var frozen = json.readValue(profile.json(), com.aistudio.production.contract.RealMediaProfile.class).references();
-        return frozen == null ? java.util.List.of() : frozen;
+        return json.readValue(profile.json(), com.aistudio.production.contract.RealMediaProfile.class);
     }
 
     /** SCRIPT of v2-media-3: the draft is the script, the review is its verdict; the server decides (ADR-094). */

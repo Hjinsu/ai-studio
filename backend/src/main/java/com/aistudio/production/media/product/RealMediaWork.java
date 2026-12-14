@@ -1,6 +1,8 @@
 package com.aistudio.production.media.product;
 
+import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -66,6 +68,13 @@ public class RealMediaWork {
         this.audioRoot = audioRoot;
         this.reviews = reviews;
         this.motionReviews = motionReviews;
+    }
+
+    public List<ApprovedSku> planningPrices() {
+        return suppliers.approved().stream()
+                .filter(sku -> approvedSkus().contains(sku.sku()) || ProviderInputs.nanoBanana(sku.sku()))
+                .sorted(java.util.Comparator.comparing(ApprovedSku::sku))
+                .toList();
     }
 
     public List<String> approvedSkus() {
@@ -136,6 +145,44 @@ public class RealMediaWork {
             return AudioReadiness.problem(cues, audioLibrary());
         } catch (MediaFailure failure) {
             return failure.code();
+        }
+    }
+
+    /** Minimum first-pass reservation before measured narration determines the final Wan buckets. */
+    public Optional<BigDecimal> minimumAttemptKrw(RealMediaProfile profile,
+            ProductionPlanning.Script script, com.aistudio.production.contract.ProductionSpec spec,
+            java.time.Instant now) {
+        var video = suppliers.sku("fal", VIDEO_SKU);
+        var tts = suppliers.sku("gemini", NARRATION_SKU);
+        var narration = narration(profile, script);
+        if (video.isEmpty() || tts.isEmpty() || narration == null) {
+            return Optional.empty();
+        }
+        try {
+            var clip = video.orElseThrow();
+            BigDecimal secondsPrice = clip.unitPrices().get(ApprovedSku.Unit.SECOND);
+            if (secondsPrice == null) {
+                return Optional.empty();
+            }
+            BigDecimal original = secondsPrice.multiply(BigDecimal.valueOf(ProviderInputs.VIDEO_SECONDS.getFirst()))
+                    .setScale(6, java.math.RoundingMode.CEILING);
+            BigDecimal clipPrice = rates.productionMaximumKrw(clip.currency(), original);
+            var quote = ProviderInputs.quote(tts.orElseThrow(),
+                    json.readValue(narration.input().json(), ProviderInputs.Narration.class), now);
+            BigDecimal total = rates.productionMaximumKrw(quote.currency(), quote.maximumAmount());
+            for (var shot : spec.shots()) {
+                var image = suppliers.nanoImageEstimate(shot.characters().isEmpty()
+                        ? ProviderInputs.NANO_BANANA_TEXT : ProviderInputs.NANO_BANANA_EDIT);
+                if (image.isEmpty()) {
+                    return Optional.empty();
+                }
+                var frame = image.orElseThrow();
+                total = total.add(clipPrice).add(rates.productionMaximumKrw(frame.currency(), frame.maximumAmount()));
+            }
+            return Optional.of(total);
+        } catch (ProviderBlocked | ApiException unavailable) {
+            // Lack of a usable price remains a dispatch prerequisite, separate from an over-budget plan.
+            return Optional.empty();
         }
     }
 

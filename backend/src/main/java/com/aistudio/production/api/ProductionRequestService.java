@@ -73,6 +73,9 @@ class ProductionRequestService {
     /** New requests freeze ifnova-expert-prompts-5 and collect research evidence when this is on (V2-05C). */
     private final boolean researchEvidence;
     private final boolean v8Prompts;
+    private final com.aistudio.budget.BudgetUsageService budgetUsage;
+    private final com.aistudio.budget.ExchangeRateService rates;
+    private final java.time.Clock clock;
     private final com.aistudio.production.research.ResearchEvidence evidence;
 
     ProductionRequestService(ProductionRequestMapper mapper, ChannelService channels,
@@ -89,7 +92,12 @@ class ProductionRequestService {
             @Value("${ai-studio.production.research.collection.enabled:false}") boolean researchEvidence,
             com.aistudio.production.research.ResearchEvidence evidence,
             @Value("${ai-studio.production.worker.v8-prompts:false}") boolean v8Prompts,
-            @Value("${ai-studio.local-worker.cli.structured-output:false}") boolean structuredOutput) {
+            @Value("${ai-studio.local-worker.cli.structured-output:false}") boolean structuredOutput,
+            com.aistudio.budget.BudgetUsageService budgetUsage, com.aistudio.budget.ExchangeRateService rates,
+            java.time.Clock clock) {
+        this.budgetUsage = budgetUsage;
+        this.rates = rates;
+        this.clock = clock;
         if (v8Prompts && (!researchEvidence || !structuredOutput)) {
             throw new IllegalArgumentException("V8 requires structured output and server-collected research evidence");
         }
@@ -247,11 +255,16 @@ class ProductionRequestService {
                                         : realMedia.supplierMode());
                         // A-H02: the final Worker instructions and TTS styles of this request are frozen now.
                         if (attempts) {
-                            base = base.withReferences(references.load()); // the instructions list them
+                            var catalog = references.load();
+                            base = base.withReferences("ifnova".equals(base.contentStrategy()) ? catalog
+                                    : catalog.stream().filter(reference -> !"NOVA".equalsIgnoreCase(reference.characterId())).toList());
                         }
-                        profile = base.withPrompts(attempts
+                        var prompts = attempts
                                 ? com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base, researchEvidence, v8Prompts)
-                                : com.aistudio.production.worker.WorkerInstructions.freeze(base));
+                                : com.aistudio.production.worker.WorkerInstructions.freeze(base);
+                        profile = base.withPrompts(com.aistudio.production.worker.WorkerInstructions.withChannelContext(
+                                prompts, com.aistudio.channel.ChannelPrompts.from(options),
+                                planningBudget(channelId, type, request.limitKrw(), base.supplierMode(), attempts)));
                     } else {
                         profile = media.snapshot(configId, channel.language());
                     }
@@ -273,6 +286,31 @@ class ProductionRequestService {
             }
             return replay(previous, hash);
         }
+    }
+
+    private java.util.Map<String, Object> planningBudget(long channel, String type, BigDecimal limit,
+            RealMediaProfile.SupplierMode mode, boolean attempts) {
+        BigDecimal available = budgetUsage.currentUsage(channel).stream()
+                .filter(bucket -> bucket.policy().contentType() == null || type.equals(bucket.policy().contentType()))
+                .map(com.aistudio.budget.BudgetUsageService.UsageBucket::remainingKrw)
+                .reduce(limit, BigDecimal::min).max(BigDecimal.ZERO);
+        var at = clock.instant();
+        var prices = realMedia.planningPrices().stream().map(sku -> {
+            var item = new java.util.LinkedHashMap<String, Object>();
+            item.put("sku", sku.sku());
+            item.put("priceVersion", sku.priceVersion());
+            item.put("currency", sku.currency());
+            item.put("unitPrices", sku.unitPrices().entrySet().stream().collect(java.util.stream.Collectors.toMap(
+                    entry -> entry.getKey().name(), entry -> entry.getValue().toPlainString())));
+            item.put("validUntil", sku.validUntil().toString());
+            item.put("dispatchable", sku.dispatchBlocker(at) == null);
+            rates.reservationRate(sku.currency(), at).ifPresent(rate ->
+                    item.put("reservationKrwPerUnit", rate.toPlainString()));
+            return item;
+        }).toList();
+        return java.util.Map.of("capturedAt", at.toString(), "limitKrw", limit.toPlainString(),
+                "availableKrw", available.toPlainString(), "supplierMode", mode.name(),
+                "attemptBased", attempts, "wanSeconds", List.of(5, 10), "prices", prices);
     }
 
     /** The channel row is locked, so two creations of the same day cannot both find room. */

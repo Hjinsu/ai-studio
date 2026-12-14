@@ -45,7 +45,7 @@ class WorkerStageAdoptionContractTest {
     @SuppressWarnings("unchecked")
     final ObjectProvider<PlanningReview> review = mock(ObjectProvider.class);
     final WorkerStageAdoption adoption = new WorkerStageAdoption(exchanges, requests, discovery, evaluator, planning,
-            review, JSON, null, null, null, null, null);
+            review, JSON, null, null, null, null, null, null, java.time.Clock.systemUTC());
 
     @Test
     @SuppressWarnings("unchecked")

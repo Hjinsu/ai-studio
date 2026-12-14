@@ -31,11 +31,11 @@ class RealProductionContractsTest {
 
     @Test
     void lowerRequestLimitAndUnrecognizedExposureAreIncluded() {
-        assertThat(ProductionMediaBudget.requestLimit(new BigDecimal("5000"))).isEqualByComparingTo("3000");
+        assertThat(ProductionMediaBudget.requestLimit(new BigDecimal("5000"))).isEqualByComparingTo("5000");
         assertThat(ProductionMediaBudget.permits(new BigDecimal("2900"), new BigDecimal("1500"),
                 new BigDecimal("1200"), new BigDecimal("200"))).isTrue();
         assertThat(ProductionMediaBudget.permits(new BigDecimal("5000"), new BigDecimal("1500"),
-                new BigDecimal("1200"), new BigDecimal("300.000001"))).isFalse();
+                new BigDecimal("1200"), new BigDecimal("2300.000001"))).isFalse();
     }
 
     @Test

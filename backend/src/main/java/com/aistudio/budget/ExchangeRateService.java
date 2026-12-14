@@ -91,6 +91,10 @@ public class ExchangeRateService {
                 ErrorCode.PREREQUISITE_NOT_MET, "No valid exchange rate for " + baseCurrency + "."));
     }
 
+    public Optional<BigDecimal> reservationRate(String currency, Instant at) {
+        return Money.KRW.equals(currency) ? Optional.of(BigDecimal.ONE) : validAt(currency, at).map(BudgetMapper.Rate::rate);
+    }
+
     public BigDecimal productionMaximumKrw(String currency, BigDecimal original) {
         return Money.reserveKrw(original, Money.KRW.equals(currency) ? BigDecimal.ONE : current(currency).rate());
     }
