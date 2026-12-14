@@ -24,7 +24,11 @@ public final class WorkerInstructions {
     public static final String VERSION = "worker-instructions-9";
     static final String CREATIVE_VERSION = "worker-instructions-10";
 
-    public record Instruction(String version, String sha256, String text) {}
+    public record Instruction(String version, String sha256, String text, boolean composed) {
+        public Instruction(String version, String sha256, String text) {
+            this(version, sha256, text, false);
+        }
+    }
 
     /** Version of the Worker result contracts the frozen prompts were written for (exchange 1, planning 1, scene plan 1). */
     public static final String OUTPUT_SCHEMA = "worker-output-1";
@@ -263,7 +267,8 @@ public final class WorkerInstructions {
             throw new StrategyChanged(problem);
         }
         var prompt = session.profile().prompts().worker().get(session.stage());
-        return new Instruction(prompt.version(), prompt.sha256(), prompt.text());
+        return new Instruction(prompt.version(), prompt.sha256(), prompt.text(),
+                session.profile().prompts().planningAvailableKrw() != null);
     }
 
     /** Switches only the issued retry instruction. The request profile and narration remain frozen. */

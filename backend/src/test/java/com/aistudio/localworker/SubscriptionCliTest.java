@@ -52,6 +52,25 @@ class SubscriptionCliTest {
             Map.entry("video-vision", "0158ec22e209a04ad0dccf8179cceb6856b60f02d97c4329911d18bd6c8411eb"));
 
     @Test
+    void composedChannelAndBudgetInstructionsReachBothRolesAsGuidance() {
+        var json = JsonMapper.builder().build();
+        var cli = new SubscriptionCli(json, null, null, null, null);
+        String instructions = "Keep related actions together. Available KRW: 4500.";
+        String hash = LocalWorkerProtocol.sha256(instructions.getBytes(StandardCharsets.UTF_8));
+        var request = json.createObjectNode().put("instructionComposition", "channel-budget-1")
+                .put("instructions", instructions).put("instructionsSha256", hash);
+        for (boolean author : List.of(true, false)) {
+            String prompt = new String(cli.prompt(author, false, false, Map.of("request", request.toString())),
+                    StandardCharsets.UTF_8);
+            assertThat(prompt).containsOnlyOnce(instructions)
+                    .contains("server-issued frozen production instructions", "Job payload follows.");
+        }
+        request.put("instructions", "A modified instruction");
+        assertThatThrownBy(() -> cli.prompt(true, false, false, Map.of("request", request.toString())))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("Invalid composed production instructions");
+    }
+
+    @Test
     void expertPromptsUseTheActualCliSerializerAndKeepTheLegacyContract() throws Exception {
         var profile = RealMediaProfile.fromChannel(7, "en-US", "Puck", "fixture-price",
                 RealMediaProfile.ExecutionMode.USER_FILE_WORKER, List.of("fixture-tts"),

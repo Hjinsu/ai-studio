@@ -40,6 +40,9 @@ public final class WorkerEnvelopes {
         body.put("instructionsVersion", instruction.version());
         body.put("instructionsSha256", instruction.sha256());
         body.put("instructions", instruction.text());
+        if (instruction.composed()) {
+            body.put("instructionComposition", "channel-budget-1");
+        }
         if (expert != null) {
             body.put(com.aistudio.production.content.ExpertPrompts.FIELD, expert);
         }
