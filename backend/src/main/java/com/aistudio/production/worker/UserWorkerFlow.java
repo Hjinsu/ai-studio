@@ -190,7 +190,7 @@ public class UserWorkerFlow {
     }
 
     public boolean selectScenes(Prepared prepared, Runnable guard,
-            java.util.function.Function<WorkerExchange.Review, WorkerStageAdoption.ScenesCandidate> choose,
+            WorkerStageAdoption.ScenesSelection choose,
             Runnable onAdopted) throws IOException {
         var identity = prepared.identity();
         var draft = WorkerEnvelopes.draft(files.read(Kind.DRAFT, identity), json);
@@ -200,7 +200,7 @@ public class UserWorkerFlow {
     }
 
     public boolean selectSavedScenes(Prepared prepared, Runnable guard,
-            java.util.function.Function<WorkerExchange.Review, WorkerStageAdoption.ScenesCandidate> choose,
+            WorkerStageAdoption.ScenesSelection choose,
             Runnable onAdopted) {
         return adoption.selectScenes(prepared.session().owner(), prepared.canonicalInput(), prepared.identity(), null,
                 null, guard, choose, onAdopted);

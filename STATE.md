@@ -1,5 +1,12 @@
 # 작업 상태
 
+## 2026-12-14 · V2-05C-BUDGET-CHANNEL · SCENES 후보 비용 재검증
+
+- **IMPLEMENTED**. 사용자 배정, Codex, PR #42 작업 브랜치 `feat/v2-05c-budget-channel`, 수정 기준 `183948e`. 동일 요청·입력·정책의 저장 후보를 점수 내림차순, 동점이면 저장 순서로 검증한다. 기존 후보가 최신 단가·환율에서 한도를 넘거나 견적을 확인할 수 없으면 다음 후보를 검사한다. 후보 선택과 결과 채택은 현재 lease에서 검증을 통과한 동일 후보에만 적용한다.
+- `WorkerStageAdoption`, `UserWorkerFlow`, `LocalWorkerHub`, `PlanningCandidates`에 정상 제출·저장 후보 복구 공통 선택 조건을 연결했다. `RealMediaWork`는 시도 기반 TTS 발송과 동일한 현재 SKU에서 가격을 구하고, 동결된 대본·낭독 스타일·요청 예산을 사용한다. 발송 시 예약·중복 방지, 기존 승인·해시·시도 한도는 유지한다.
+- Windows Java 21에서 표적 단위 14건, 격리 MariaDB 11.8 통합 2건, bootJar 통과. 관련 테스트는 `WorkerStageAdoptionContractTest`, `RealAttemptSuppliersTest`, `UserWorkerFlowTest`, `RealWorkerApprovalsIT`, `PlanningExecutionIT.selectsAnEarlierScenesExchangeOnlyThroughTheCurrentLease`다. 단가·환율 상승, 견적 만료, 신규 후보 채택, 저장 후보 복구와 현재 lease를 검증했다. 실제 유료 호출·운영 DB 변경·새 migration 없음.
+- 혼합 미디어 전환 및 기존 산출물 승계는 사용자 지시에 따라 범위에서 제외했다. 후속 검증은 PR #42 최신 HEAD의 CI와 별도 세션 독립 리뷰다.
+
 ## 2026-12-14 · V2-05C-BUDGET-CHANNEL · 제작비와 채널 프롬프트
 
 - 상태 **부분 IMPLEMENTED**. Codex, 사용자 직접 배정. 기준 `2054e38`, 브랜치 `feat/v2-05c-budget-channel`, 별도 작업 트리 `C:/AI-Studio/app-budget-channel`.

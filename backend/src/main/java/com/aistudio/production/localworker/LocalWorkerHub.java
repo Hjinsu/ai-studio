@@ -713,7 +713,7 @@ public class LocalWorkerHub {
         } else if (scoredScenes(c)) {
             try {
                 boolean adopted = flow.selectScenes(c.prepared(), () -> guardAdoption(c),
-                        reviewed -> chooseScenes(c, reviewed), () -> approvals.completeSingle(
+                        (reviewed, eligible) -> chooseScenes(c, reviewed, eligible), () -> approvals.completeSingle(
                                 c.requestId(), c.approvalVersion(), c.task()));
                 release(c);
                 return adopted ? "ADOPTED" : "REVISION_REQUIRED";
@@ -867,12 +867,13 @@ public class LocalWorkerHub {
     }
 
     private boolean selectSavedScenes(Claimed c) {
-        return flow.selectSavedScenes(c.prepared(), () -> guardAdoption(c), reviewed -> chooseScenes(c, reviewed),
+        return flow.selectSavedScenes(c.prepared(), () -> guardAdoption(c), (reviewed, eligible) -> chooseScenes(c, reviewed, eligible),
                 () -> approvals.completeSingle(c.requestId(), c.approvalVersion(), c.task()));
     }
 
     private com.aistudio.production.execution.WorkerStageAdoption.ScenesCandidate chooseScenes(Claimed c,
-            com.aistudio.production.contract.WorkerExchange.Review reviewed) {
+            com.aistudio.production.contract.WorkerExchange.Review reviewed,
+            java.util.function.Predicate<com.aistudio.production.execution.WorkerStageAdoption.ScenesCandidate> eligible) {
         var identity = c.prepared().identity();
         var scope = candidateScope(c, identity.stepId(), identity.inputSha256(), c.prepared().instructionsVersion());
         var candidates = approvals.planningCandidates();
@@ -889,7 +890,7 @@ public class LocalWorkerHub {
         } else if (canRetryCandidate(c)) {
             return null;
         }
-        var selected = candidates.best(scope);
+        var selected = candidates.best(scope, candidate -> eligible.test(scenesCandidate(candidate)));
         if (selected == null) {
             return null;
         }
@@ -898,8 +899,13 @@ public class LocalWorkerHub {
             mark(c, "EXITED", "REJECTED");
         }
         selectCandidate(c, candidates, scope, selected);
-        return new com.aistudio.production.execution.WorkerStageAdoption.ScenesCandidate(selected.run().job(),
-                selected.authorHash(), selected.reviewHash(), selected.body());
+        return scenesCandidate(selected);
+    }
+
+    private static com.aistudio.production.execution.WorkerStageAdoption.ScenesCandidate scenesCandidate(
+            PlanningCandidates.Candidate candidate) {
+        return new com.aistudio.production.execution.WorkerStageAdoption.ScenesCandidate(candidate.run().job(),
+                candidate.authorHash(), candidate.reviewHash(), candidate.body());
     }
 
     private String invalidScenes(Claimed c) {

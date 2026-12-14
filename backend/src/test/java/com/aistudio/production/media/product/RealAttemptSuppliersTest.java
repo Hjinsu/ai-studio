@@ -146,6 +146,36 @@ class RealAttemptSuppliersTest {
         assertThat(calls).isEmpty();
     }
 
+    @Test
+    void requotesScenesUsingTheCurrentUnitPriceAndExchangeRate() {
+        var calls = new ArrayList<ProviderHttp.Call>();
+        var suppliers = org.mockito.Mockito.spy(suppliers(calls, "{}"));
+        var rates = mock(ExchangeRateService.class);
+        var exchangeRate = new java.util.concurrent.atomic.AtomicReference<>(new BigDecimal("1000"));
+        when(rates.productionMaximumKrw(org.mockito.ArgumentMatchers.eq("USD"), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(call -> call.<BigDecimal>getArgument(1).multiply(exchangeRate.get()));
+        var media = new RealMediaWork(null, null, suppliers, null, JSON, null, null, null, null, rates,
+                null, null, "");
+        var profile = JSON.readValue(context(ProductionStage.SCENES).profileJson(), RealMediaProfile.class);
+        var shot = new Shot("shot-1", List.of("s1"), "Earth", "Earth turns", List.of(), List.of(), 0);
+        var scene = new com.aistudio.production.contract.ProductionSpec.Scene("scene-1", "Opening", List.of("s1"), List.of(shot));
+        var spec = new com.aistudio.production.contract.ProductionSpec("test", "neutral", List.of(scene),
+                List.of(), List.of(), null, List.of());
+        var original = media.minimumAttemptKrw(profile, SCRIPT, spec, NOW).orElseThrow();
+        var wan = suppliers.sku("fal", RealAttemptSuppliers.VIDEO).orElseThrow();
+        var increased = new ApprovedSku(true, wan.namespace(), wan.sku(), wan.output(), wan.endpoint(), "test-new-price",
+                wan.currency(), Map.of(Unit.SECOND, new BigDecimal("0.08")), wan.validUntil(), true, true, wan.rights(),
+                wan.queueAppPath());
+        org.mockito.Mockito.doReturn(java.util.Optional.of(increased)).when(suppliers).sku("fal", RealAttemptSuppliers.VIDEO);
+        assertThat(media.minimumAttemptKrw(profile, SCRIPT, spec, NOW).orElseThrow())
+                .isEqualByComparingTo(original.add(new BigDecimal("150")));
+        exchangeRate.set(new BigDecimal("2000"));
+        assertThat(media.minimumAttemptKrw(profile, SCRIPT, spec, NOW).orElseThrow())
+                .isEqualByComparingTo(original.add(new BigDecimal("150")).multiply(BigDecimal.TWO));
+        assertThat(media.minimumAttemptKrw(profile, SCRIPT, spec, wan.validUntil())).isEmpty();
+        assertThat(calls).isEmpty();
+    }
+
     private static MediaSuppliers suppliers(List<ProviderHttp.Call> calls, String response) {
         var rights = new ApprovedSku.Rights("test", "test", "test", NOW, "test");
         var tts = new ApprovedSku(true, "gemini", RealAttemptSuppliers.NARRATION, Output.NARRATION,
