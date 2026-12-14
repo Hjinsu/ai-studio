@@ -34,6 +34,10 @@ public final class ScenesReview {
             "\\b(real|actual|authentic|genuine|unedited)\\s+(photo|photograph|footage|image|recording|video)s?\\b"
                     + "|\\b(nasa|esa|telescope|satellite|news)\\s+(photo|photograph|footage|image)s?\\b");
     public Validation review(ScenesInput input, Scenes scenes) {
+        return review(input, scenes, false);
+    }
+
+    Validation review(ScenesInput input, Scenes scenes, boolean expertReviewed) {
         Findings findings = new Findings();
         List<Segment> segments = list(input.script().segments());
         List<Scene> items = scenes == null ? List.of() : list(scenes.scenes());
@@ -74,7 +78,7 @@ public final class ScenesReview {
                 findings.block("SCENE_TEXT_MISMATCH", location, sceneSegments,
                         "Narration and subtitle text must be the fixed script text of the scene's segments.");
             }
-            visual(scene, location, findings);
+            visual(scene, location, findings, expertReviewed);
         }
         coverage(segments, covered, findings);
         int expectedTotal = input.script().estimatedDurationMs();
@@ -114,13 +118,16 @@ public final class ScenesReview {
         }
     }
 
-    private static void visual(Scene scene, String location, Findings findings) {
+    private static void visual(Scene scene, String location, Findings findings, boolean expertReviewed) {
         if (blank(scene.visualDescription()) || blank(scene.imagePrompt()) || blank(scene.direction())) {
             findings.block("SCENE_VISUAL_MISSING", location, List.of(),
                     "Describe the subject, background, composition, camera and lighting, and give an image prompt.");
         }
         if (blank(scene.transition())) {
             findings.recommend("SCENE_TRANSITION_MISSING", location, List.of(), "Name the transition into the next scene.");
+        }
+        if (expertReviewed) {
+            return;
         }
         Set<String> narrated = Statements.numbers(scene.narration());
         Function<String, Set<String>> added = text -> {

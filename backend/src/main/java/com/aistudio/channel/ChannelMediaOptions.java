@@ -18,6 +18,7 @@ public record ChannelMediaOptions(boolean subtitlesEnabled, String audioStyle, C
      * trusted. Channels without a strategy are not affected.
      */
     public static void requireCompatible(Map<String, Object> providerOptions, String language, String contentType) {
+        ChannelPrompts.from(providerOptions);
         String strategy = from(providerOptions).contentStrategy();
         if (strategy == null) {
             return;

@@ -53,7 +53,7 @@ public class EffectAttemptService {
 
     public enum Basis { NEVER_DISPATCHED, PROVIDER_RESULT, BILLING_EVENT, AUTHORITATIVE_NOT_FOUND, DOCUMENTED_REJECTION }
 
-    public enum Status { SETTLED, WAITING, REJECTED, RECOVERY_REQUIRED }
+    public enum Status { SETTLED, WAITING, REJECTED, RECOVERY_REQUIRED, PROOF_UNOWNED }
 
     /** @param generation input generation, 1 for the first input; @param retry attempt of that input, from 1 */
     public record Target(String key, int generation, int retry) {}
@@ -61,14 +61,26 @@ public class EffectAttemptService {
     /**
      * @param revisionSha256 production revision the caller works on; must be the request's current one
      * @param requiredRemainingKrw maximum cost of the mandatory later effects (QC included), kept inside the request limit
+     * @param price the supplier price this send is quoted at, recorded with the dispatch (V2-04 binding); null for none
      */
     public record Call(Target target, String inputSha256, String revisionSha256, String currency, BigDecimal maximum,
-            BigDecimal requiredRemainingKrw, Long itemId) {
+            BigDecimal requiredRemainingKrw, Long itemId, DispatchPrice price) {
         public Call(Target target, String inputSha256, String revisionSha256, String currency, BigDecimal maximum,
                 BigDecimal requiredRemainingKrw) {
-            this(target, inputSha256, revisionSha256, currency, maximum, requiredRemainingKrw, null);
+            this(target, inputSha256, revisionSha256, currency, maximum, requiredRemainingKrw, null, null);
+        }
+
+        public Call(Target target, String inputSha256, String revisionSha256, String currency, BigDecimal maximum,
+                BigDecimal requiredRemainingKrw, Long itemId) {
+            this(target, inputSha256, revisionSha256, currency, maximum, requiredRemainingKrw, itemId, null);
         }
     }
+
+    /** Supplier mode, route and price version of a send, frozen in the transaction that commits the dispatch. */
+    public record DispatchPrice(String mode, String route, String priceVersion) {}
+
+    /** Currency and maximum an attempt was reserved at; its request stays the same whatever the price is now. */
+    public record Reserved(String currency, BigDecimal maximum) {}
 
     /** What the provider demonstrably said. Anything that does not prove execution or non-execution is {@link Unknown}. */
     public sealed interface Observation {
@@ -114,6 +126,7 @@ public class EffectAttemptService {
     private final AuditService audit;
     private final AttemptFiles files;
     private final JsonMapper json;
+    private final ProductionProviderJobMapper bindings;
     private final int imageRetries;
     private final int videoRetries;
     private final int unexecutedRetries;
@@ -121,7 +134,7 @@ public class EffectAttemptService {
 
     EffectAttemptService(ProductionCostMapper costs, EffectAttemptMapper mapper, BudgetReservationService budget,
             BudgetControlLock control, LockRetryingTransactions transactions, AuditService audit, AttemptFiles files,
-            JsonMapper json,
+            JsonMapper json, ProductionProviderJobMapper bindings,
             @Value("${ai-studio.production.attempts.image-quality-retries:2}") int imageRetries,
             @Value("${ai-studio.production.attempts.video-quality-retries:1}") int videoRetries,
             @Value("${ai-studio.production.attempts.unexecuted-retries:1}") int unexecutedRetries,
@@ -138,6 +151,7 @@ public class EffectAttemptService {
         this.audit = audit;
         this.files = files;
         this.json = json;
+        this.bindings = bindings;
         this.imageRetries = imageRetries;
         this.videoRetries = videoRetries;
         this.unexecutedRetries = unexecutedRetries;
@@ -214,6 +228,70 @@ public class EffectAttemptService {
             requireStep(owner);
             return storeVerdict(owner, operationId, policy, outcome, detailSha256);
         });
+    }
+
+    /** Registers authenticated subscription evidence. The Worker approval accounts for execution independently of media. */
+    public Review recordOperationalVision(StepOwner owner, long operationId, long policy, Review outcome,
+            String detailSha256) {
+        return recordVerdict(owner, operationId, policy, outcome, detailSha256);
+    }
+
+    public Review recordScoredVision(StepOwner owner, long operationId, long policy, Review outcome,
+            String detailSha256, Integer score, String evidence) {
+        if (score == null || outcome != Review.PASS) {
+            return recordOperationalVision(owner, operationId, policy, outcome, detailSha256);
+        }
+        if (score < 0 || score > 100 || !com.aistudio.production.contract.PlanningJson.matches(evidence, detailSha256)) {
+            throw new IllegalArgumentException("Invalid media quality score");
+        }
+        return transactions.execute(() -> {
+            control.shared();
+            requireRequest(owner);
+            requireStep(owner);
+            Review stored = storeVerdict(owner, operationId, policy, outcome, detailSha256);
+            if (stored == Review.PASS && mapper.scoredV8(owner.requestId())) {
+                var verdict = currentVerdict(requireAttempt(owner, operationId), mapper.pointer(owner.requestId()), policy);
+                if (verdict.detailSha256().equals(detailSha256) && mapper.grade(verdict.id()) == null) {
+                    audit.record(AuditService.Actor.system(), "V8_EFFECT_QUALITY", "production_effect_grade", verdict.id(),
+                            Map.of("score", score, "detailSha256", detailSha256, "evidence", evidence));
+                }
+            }
+            return stored;
+        });
+    }
+
+    public record ScoredCandidate(Adopted result, String evidence) {}
+
+    public ScoredCandidate bestScored(StepOwner owner, Target current, String input) {
+        return transactions.execute(() -> {
+            control.shared();
+            requireRequest(owner);
+            requireStep(owner);
+            var pointer = mapper.pointer(owner.requestId());
+            if (pointer == null || !mapper.scoredV8(owner.requestId())) {
+                return null;
+            }
+            return mapper.rankedQuality(owner.requestId(), owner.stepId(), current.key(), current.generation(),
+                    pointer.revisionSha256(), mapper.policyGeneration(), pointer.reviewer(), input).stream()
+                    .filter(row -> !files.failed(row.operationId())
+                            && com.aistudio.production.contract.PlanningJson.matches(row.evidence(), row.detailSha256()))
+                    .map(row -> new ScoredCandidate(adopted(mapper.byId(row.operationId())), row.evidence()))
+                    .findFirst().orElse(null);
+        });
+    }
+
+    private boolean retryableVerdict(long requestId, Verdict verdict) {
+        if (verdict == null) {
+            return false;
+        }
+        if (Review.REJECT.name().equals(verdict.outcome())) {
+            return true;
+        }
+        if (!Review.PASS.name().equals(verdict.outcome()) || !mapper.scoredV8(requestId)) {
+            return false;
+        }
+        Integer grade = mapper.grade(verdict.id());
+        return grade != null && grade < 80;
     }
 
     /** The first verdict of a (result, revision, policy, reviewer) is adopted; a later, different one is not recorded. */
@@ -300,8 +378,8 @@ public class EffectAttemptService {
                 case QUALITY_RETRY -> {
                     requireOutcome(previous, Outcome.RESULT_ADOPTED);
                     Verdict verdict = currentVerdict(previous, pointer, policy);
-                    if (verdict == null || !Review.REJECT.name().equals(verdict.outcome())) {
-                        throw new ApiException(ErrorCode.POLICY_VIOLATION, "The current verdict is not a rejection.");
+                    if (!retryableVerdict(owner.requestId(), verdict)) {
+                        throw new ApiException(ErrorCode.POLICY_VIOLATION, "The current verdict does not authorize another attempt.");
                     }
                     basisType = "VERDICT";
                     id = "verdict:" + verdict.id();
@@ -494,6 +572,9 @@ public class EffectAttemptService {
     public Result recoverFiles(StepOwner owner, long operationId,
             java.util.List<com.aistudio.production.contract.MediaEffectPort.Payload> payloads) {
         requireAttempt(owner, operationId);
+        if (files.proved(operationId) && !owned(owner, operationId)) {
+            return quarantineUnowned(owner, operationId, Status.RECOVERY_REQUIRED);
+        }
         var outcome = files.adopt(owner, operationId, payloads);
         if (outcome == AttemptFiles.State.PENDING) {
             return new Result(Status.RECOVERY_REQUIRED, operationId, null);
@@ -505,7 +586,10 @@ public class EffectAttemptService {
             if (attempt.evidenceHash() != null) {
                 return true;
             }
-            var proof = files.proof(attempt);
+            var proof = ownProof(attempt);
+            if (proof == null) {
+                return false;
+            }
             boolean failed = outcome == AttemptFiles.State.FAILED || request.cancelled();
             String result = files.close(owner, attempt, failed);
             if (result == null && !failed) {
@@ -577,6 +661,242 @@ public class EffectAttemptService {
                 ProductionCostService.EvidenceRecord.class).evidence();
         return new Adopted(attempt.id(), attempt.inputSha256(), evidence.resultRef(), evidence.resultHash(),
                 files.item(attempt.id()), attempt.logicalTarget() + "@" + attempt.inputGeneration() + "." + attempt.retryNo());
+    }
+
+    public boolean isUsdImage(StepOwner owner, long operationId) {
+        return transactions.execute(() -> {
+            requireStep(owner);
+            var attempt = requireAttempt(owner, operationId);
+            return attempt.logicalTarget().startsWith("image:")
+                    && "USD".equals(costs.operation(operationId).originalCurrency());
+        });
+    }
+
+    public record ImageJob(String providerRequestId, String inputSha256) {}
+
+    public record VideoJob(String providerRequestId, String inputSha256, long itemId, Reserved reservation) {}
+
+    /** Recovery view for a dispatched video owned by this step. */
+    public VideoJob videoJob(StepOwner owner, long operationId) {
+        return transactions.execute(() -> {
+            requireStep(owner);
+            var attempt = requireAttempt(owner, operationId);
+            Long itemId = files.item(operationId);
+            if (!attempt.dispatched() || !attempt.logicalTarget().startsWith("video:") || itemId == null) {
+                throw new IllegalArgumentException("Operation is not a dispatched video");
+            }
+            var operation = costs.operation(operationId);
+            return new VideoJob(attempt.providerRequestId(), attempt.inputSha256(), itemId,
+                    new Reserved(operation.originalCurrency(), operation.estimateOriginal()));
+        });
+    }
+
+    /** An accepted image job owned by the current step, for a read-only supplier recovery. */
+    public ImageJob imageJob(StepOwner owner, long operationId) {
+        return transactions.execute(() -> {
+            requireStep(owner);
+            var attempt = requireAttempt(owner, operationId);
+            if (!attempt.dispatched() || !attempt.logicalTarget().startsWith("image:")) {
+                throw new IllegalArgumentException("Operation is not a dispatched image");
+            }
+            return new ImageJob(attempt.providerRequestId(), attempt.inputSha256());
+        });
+    }
+
+    /**
+     * The reservation of the target's attempt once nothing can be sent for it any more (dispatched or settled), so the
+     * same request is repeated without a new quote; null while the target may still send and must be priced now.
+     */
+    public Reserved reserved(StepOwner owner, Target target) {
+        requireTarget(target);
+        return transactions.execute(() -> {
+            requireStep(owner);
+            Attempt attempt = attempt(owner, target);
+            if (attempt == null || !(attempt.dispatched() || "SETTLED".equals(attempt.status()))) {
+                return null;
+            }
+            Operation operation = costs.operation(attempt.id());
+            return new Reserved(operation.originalCurrency(), operation.estimateOriginal());
+        });
+    }
+
+    /** Mode, route and price version frozen with the dispatch of the step's attempt; null when its send recorded none. */
+    public DispatchPrice dispatchPrice(StepOwner owner, long operationId) {
+        return transactions.execute(() -> {
+            requireStep(owner);
+            requireAttempt(owner, operationId);
+            var binding = bindings.binding(operationId);
+            return binding == null ? null : new DispatchPrice(binding.mode(), binding.route(), binding.priceVersion());
+        });
+    }
+
+    /** Provider evidence committed for an attempt before its files: what it proves is never asked for again. */
+    public record Proved(String providerRequestId, BigDecimal amount, String proofSha256, String proof) {}
+
+    /**
+     * The committed proof of the step's dispatched attempt; null when there is none, or when it does not belong to this
+     * attempt (another request, provider job or changed record), in which case only the provider's own record counts.
+     */
+    public Proved proved(StepOwner owner, long operationId) {
+        return transactions.execute(() -> {
+            requireStep(owner);
+            var proof = ownProof(requireAttempt(owner, operationId));
+            return proof == null ? null : new Proved(proof.providerRequestId(), new BigDecimal(proof.amount()),
+                    proof.proofSha256(), proof.proof());
+        });
+    }
+
+    /**
+     * The one check before a stored proof is trusted, for every path that uses it (files, local recovery, deadline,
+     * cancel, settlement): intact, of this dispatched attempt, of its request and of its provider job.
+     */
+    private AttemptFiles.Proof ownProof(Attempt attempt) {
+        if (!attempt.dispatched() || attempt.providerRequestId() == null || !files.proved(attempt.id())) {
+            return null;
+        }
+        AttemptFiles.Proof proof;
+        try {
+            proof = files.proof(attempt);
+        } catch (ApiException damaged) {
+            return null;
+        }
+        return costs.operation(attempt.id()).requestHash().equals(proof.requestHash())
+                && attempt.providerRequestId().equals(proof.providerRequestId()) ? proof : null;
+    }
+
+    private boolean owned(StepOwner owner, long operationId) {
+        return transactions.execute(() -> ownProof(requireAttempt(owner, operationId)) != null);
+    }
+
+    /**
+     * A stored proof that is not this effect's own is never used: nothing is read, adopted or settled on it and nothing
+     * is sent again. The effect stays unknown for the administrator's recovery; the proof is kept as it is.
+     */
+    public Result unowned(StepOwner owner, long operationId) {
+        return quarantineUnowned(owner, operationId, Status.PROOF_UNOWNED);
+    }
+
+    private Result quarantineUnowned(StepOwner owner, long operationId, Status status) {
+        return transactions.execute(() -> {
+            costs.lockRequest(owner.requestId());
+            requireStep(owner);
+            var attempt = requireAttempt(owner, operationId);
+            if ("SETTLED".equals(attempt.status())) {
+                return new Result(Status.SETTLED, operationId, Outcome.valueOf(attempt.receiptOutcome()));
+            }
+            costs.unknown(operationId);
+            return new Result(status, operationId, null);
+        });
+    }
+
+    public static final String PROOF_UNOWNED = "EFFECT_PROOF_UNOWNED";
+    private static final String ADMIN_CHARGE_PROOF = "; adminChargeVerification";
+
+    public record UnownedCharge(String requestHash, String jobId, DispatchPrice binding,
+            java.time.Instant dispatchedAt, String settledProofSha256) {}
+
+    public UnownedCharge unownedCharge(long requestId, long operationId, String storedSha, String jobId,
+            String route) {
+        return transactions.execute(() -> {
+            var request = costs.lockRequest(requestId);
+            return checkUnownedCharge(request, operationId, storedSha, jobId, route);
+        });
+    }
+
+    private UnownedCharge checkUnownedCharge(Request request, long id, String storedSha, String jobId, String route) {
+        var attempt = mapper.byId(id);
+        if (request == null || attempt == null || attempt.requestId() != request.id()) {
+            throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        var operation = costs.operation(id);
+        var binding = bindings.binding(id);
+        if (!PIPELINE.equals(request.pipelineVersion()) || !attempt.dispatched()
+                || attempt.logicalTarget() == null || !attempt.logicalTarget().startsWith("image:")
+                || !"USD".equals(operation.originalCurrency()) || !jobId.equals(attempt.providerRequestId())
+                || binding == null || !"REAL".equals(binding.mode()) || !route.equals(binding.route())
+                || !storedSha.equals(files.storedProofSha256(attempt))) {
+            throw new ApiException(ErrorCode.RESOURCE_CONFLICT, "The stored proof subject or dispatch binding differs.");
+        }
+        String settledProof = null;
+        if ("SETTLED".equals(attempt.status()) && Outcome.EXECUTED_FAILED.name().equals(attempt.receiptOutcome())
+                && Basis.PROVIDER_RESULT.name().equals(attempt.executionBasis())
+                && operation.receiptEventId() != null && !operation.reservationOpen()
+                && json.readValue(operation.evidenceJson(), ProductionCostService.EvidenceRecord.class)
+                        .evidence().proof().endsWith(ADMIN_CHARGE_PROOF)) {
+            settledProof = attempt.basisSha256();
+        } else {
+            var proof = ownProof(attempt);
+            if (!"UNKNOWN".equals(attempt.status()) || !operation.reservationOpen()
+                    || operation.receiptEventId() != null || attempt.evidenceHash() != null
+                    || attempt.executionBasis() != null
+                    || !PROOF_UNOWNED.equals(mapper.stepError(attempt.stepId()))
+                    || (proof != null && ownsBillingJob(proof.proof(), jobId))) {
+                throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The operation has no unresolved unowned proof.");
+            }
+        }
+        return new UnownedCharge(operation.requestHash(), jobId,
+                new DispatchPrice(binding.mode(), binding.route(), binding.priceVersion()),
+                mapper.dispatchedAt(id), settledProof);
+    }
+
+    public static boolean ownsBillingJob(String proof, String jobId) {
+        return proof != null && proof.startsWith("fal Billing Events; request=" + jobId + ";");
+    }
+
+    public boolean replayChargeCommand(String keyHash, String fingerprint) {
+        String recorded = mapper.chargeCommandFingerprint(keyHash);
+        if (recorded != null && !recorded.equals(fingerprint)) {
+            throw new ApiException(ErrorCode.RESOURCE_CONFLICT,
+                    "The Idempotency-Key was already used with a different request.");
+        }
+        return recorded != null;
+    }
+
+    public void resolveUnownedCharge(long requestId, long id, String storedSha, String reason, Actor actor,
+            String keyHash, String fingerprint, UnownedCharge inspected, Observation.Produced charge) {
+        if (actor.type() != AuditService.ActorType.ADMIN || actor.userId() == null) {
+            throw new ApiException(ErrorCode.FORBIDDEN);
+        }
+        transactions.run(() -> {
+            // Serialize command keys across production requests without holding the lock during provider I/O.
+            control.exclusive();
+            if (!replayChargeCommand(keyHash, fingerprint)) {
+                commitUnownedCharge(requestId, id, storedSha, reason, actor, keyHash, fingerprint, inspected, charge);
+            }
+        });
+    }
+
+    private void commitUnownedCharge(long requestId, long id, String storedSha, String reason, Actor actor,
+            String keyHash, String fingerprint, UnownedCharge inspected, Observation.Produced charge) {
+        var request = costs.lockRequest(requestId);
+        var current = checkUnownedCharge(request, id, storedSha, inspected.jobId(), inspected.binding().route());
+        if (!current.requestHash().equals(inspected.requestHash()) || !current.binding().equals(inspected.binding())
+                || !current.dispatchedAt().equals(inspected.dispatchedAt())) {
+            throw new ApiException(ErrorCode.RESOURCE_CONFLICT, "The operation changed during charge verification.");
+        }
+        if (current.settledProofSha256() != null) {
+            if (charge != null && !current.settledProofSha256().equals(charge.proofSha256())) {
+                throw new ApiException(ErrorCode.RESOURCE_CONFLICT, "A different charge proof was already settled.");
+            }
+            audit.record(actor, "PRODUCTION_EFFECT_CHARGE_REPLAYED", "production_charge_command", keyHash,
+                    Map.of("fingerprint", fingerprint, "operationId", id, "result", "EXECUTED_FAILED"));
+            return;
+        }
+        var operation = costs.operation(id);
+        if (charge == null || !current.jobId().equals(charge.providerRequestId())
+                || !ownsBillingJob(charge.proof(), current.jobId()) || charge.amount() == null
+                || charge.amount().signum() < 0 || charge.amount().compareTo(operation.estimateOriginal()) > 0) {
+            throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET, "No matching charge within the existing reservation.");
+        }
+        prove(mapper.byId(id), operation, Basis.PROVIDER_RESULT, charge.proofSha256(),
+                new Evidence(Outcome.EXECUTED_FAILED, current.jobId(), operation.originalCurrency(), charge.amount(),
+                        null, null, charge.proof() + ADMIN_CHARGE_PROOF));
+        finish(request, mapper.byId(id));
+        audit.record(actor, "PRODUCTION_EFFECT_CHARGE_VERIFIED", "production_charge_command", keyHash,
+                Map.of("fingerprint", fingerprint, "operationId", id, "storedProofSha256", storedSha,
+                        "newProofSha256", charge.proofSha256(), "providerRequestId", current.jobId(),
+                        "amount", charge.amount().toPlainString(), "currency", operation.originalCurrency(),
+                        "reason", reason, "result", "EXECUTED_FAILED"));
     }
 
     /** An effect of the step that is not settled and applied yet. */
@@ -708,6 +1028,10 @@ public class EffectAttemptService {
         if (costs.dispatch(id, owner.leaseOwner(), owner.leaseEpoch()) != 1) {
             throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "The dispatch lease is no longer current.");
         }
+        if (call.price() != null && bindings.bind(new ProductionProviderJobMapper.DispatchBinding(id,
+                call.price().mode(), call.price().route(), call.price().priceVersion())) != 1) {
+            throw new IllegalStateException("Supplier dispatch binding could not be persisted");
+        }
         return null;
     }
 
@@ -740,7 +1064,7 @@ public class EffectAttemptService {
         }
         Verdict verdict = currentVerdict(mapper.byId(authorization.previousOperationId()), pointer,
                 mapper.policyGeneration());
-        return verdict != null && Review.REJECT.name().equals(verdict.outcome())
+        return retryableVerdict(owner.requestId(), verdict)
                 && authorization.basisId().equals("verdict:" + verdict.id());
     }
 

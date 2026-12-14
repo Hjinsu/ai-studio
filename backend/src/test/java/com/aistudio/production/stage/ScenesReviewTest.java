@@ -41,6 +41,27 @@ class ScenesReviewTest {
     }
 
     @Test
+    void expertReviewedSceneMayDescribeVisibleNumbersButKeepsFrozenNarration() {
+        var scenes = with(list -> {
+            Scene s = list.getFirst();
+            list.set(0, new Scene(s.id(), s.order(), s.segmentIds(), s.estimatedDurationMs(), s.narration(),
+                    s.visualDescription(), "Figure 724 on a fictional set", s.direction(), s.transition(),
+                    s.subtitleText()));
+            return list;
+        });
+        assertThat(blocks(review(scenes))).contains("SCENE_NEW_FACT");
+        assertThat(blocks(REVIEW.review(ProductionStage.SCENES, venus.scenesInput(), scenes, true))).isEmpty();
+
+        var broken = with(list -> {
+            Scene s = list.getFirst();
+            list.set(0, segments(s, s.segmentIds(), "Changed narration"));
+            return list;
+        });
+        assertThat(blocks(REVIEW.review(ProductionStage.SCENES, venus.scenesInput(), broken, true)))
+                .contains("SCENE_TEXT_MISMATCH");
+    }
+
+    @Test
     void fixtureScenesPass() {
         assertThat(review(base).findings()).isEmpty();
         assertThat(base.scenes()).extracting(Scene::order).containsExactly(1, 2, 3);

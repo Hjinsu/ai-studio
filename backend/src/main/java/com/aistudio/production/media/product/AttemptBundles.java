@@ -40,23 +40,27 @@ final class AttemptBundles {
                 payload(Role.NORMALIZED_IMAGE, "image/png", normalized.png(), derived, rights, parent));
     }
 
-    /** A silent 1080×1920 CFR 30 clip. Its decoded frames are counted here: nothing later trusts the requested length. */
-    static List<Payload> clip(MediaTools tools, RealComposer composer, byte[] source, Map<String, ?> lineage,
-            FixtureCatalog.Rights rights) {
+    /** Keep the supplier bitstream. The final filter graph owns scale, crop, CFR and the only local lossy encode. */
+    static List<Payload> copyClip(MediaTools tools, byte[] source, Map<String, ?> lineage, FixtureCatalog.Rights rights) {
         tools.write("source.mp4", source);
-        tools.ffmpeg(Purpose.RENDER, List.of("-hide_banner", "-an", "-i", "source.mp4", "-an", "-vf",
-                "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1,fps=30,"
-                        + "format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-r", "30",
-                "-fps_mode", "cfr", "-movflags", "+faststart", "normalized.mp4"));
-        byte[] normalized = tools.read("normalized.mp4", 16L * 1024 * 1024);
+        tools.ffmpeg(Purpose.RENDER, List.of("-hide_banner", "-i", "source.mp4", "-map", "0:v:0", "-an",
+                "-c:v", "copy", "-movflags", "+faststart", "silent.mp4"));
+        tools.delete("count.gray");
+        tools.ffmpeg(Purpose.DECODE_QC, MotionProbe.clipFrames("silent.mp4", "count.gray"));
+        byte[] frames = tools.read("count.gray", MotionProbe.MAX_CLIP_BYTES);
+        int count = MotionProbe.frameCount(frames);
+        if (count == 0 || count >= MotionProbe.MAX_CLIP_FRAMES) {
+            throw MediaFailure.blocked("MEDIA_VIDEO_INVALID", "Supplier clip frame count exceeds the supported window");
+        }
         String parent = FixtureCatalog.sha256(source);
         Map<String, Object> derived = new LinkedHashMap<>(lineage);
         derived.put("parentSha256", parent);
-        derived.put("normalizer", RealBundles.VIDEO_NORMALIZER);
+        derived.put("normalizer", "video-stream-copy-1");
         derived.put("sourceAudio", "DROPPED");
-        derived.put("frames", composer.frames("normalized.mp4"));
+        derived.put("frames", count);
         return List.of(payload(Role.SOURCE_VIDEO, "video/mp4", source, lineage, rights, ""),
-                payload(Role.NORMALIZED_VIDEO, "video/mp4", normalized, derived, rights, parent));
+                payload(Role.NORMALIZED_VIDEO, "video/mp4", tools.read("silent.mp4", FixtureCatalog.MAX_FILE),
+                        derived, rights, parent));
     }
 
     private static Payload payload(Role role, String mime, byte[] bytes, Map<String, ?> lineage,

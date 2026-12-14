@@ -67,6 +67,21 @@ public class ManualWorkerExchange {
         return true;
     }
 
+    void verifyCurrentScenes(StepOwner owner, Identity identity) {
+        lockCurrent(owner);
+        var job = exchanges.latest(owner);
+        if (!identity(owner, ProductionStage.SCENES, job).equals(identity)
+                || identity.epoch() != owner.leaseEpoch() || job.applied()) {
+            throw new IllegalStateException("Scenes decision requires the current exchange");
+        }
+    }
+
+    void selectScenes(StepOwner owner, Identity current, long selectedJob, String draftHash, String resultHash) {
+        if (exchanges.selectScenes(owner, current.jobId(), selectedJob, draftHash, resultHash) != 1) {
+            throw new IllegalStateException("Scenes candidate no longer matches the current exchange");
+        }
+    }
+
     /** Identities of this step that were issued before the current lease and never answered in time. */
     @Transactional
     public java.util.List<Identity> earlier(StepOwner owner, ProductionStage stage) {

@@ -349,8 +349,12 @@ function AdjustForm({ reservation, onConfirmationChange }: SettlementFormProps) 
         <FormField label={`금액(${currency})`} hint={`${entryType === 'ADJUSTMENT' ? '감소는 앞에 - 를 붙입니다.' : '양수'} 소수 최대 ${basis === 'KRW' ? 6 : 12}자리`} error={localError ?? errors.amount}>
           <Input required inputMode="decimal" className="num" value={amount} onChange={(e) => setAmount(e.target.value.replace(/,/g, ''))} />
         </FormField>
-        <FormField label="사유 코드" hint="FX_DIFFERENCE(환율 차이), PROVIDER_INVOICE(청구서), MANUAL_CORRECTION(수동 정정)" error={errors.reasonCode}>
-          <Input required pattern="[A-Z_]{2,32}" value={reasonCode} onChange={(e) => setReasonCode(e.target.value.toUpperCase())} />
+        <FormField label="사유" error={errors.reasonCode}>
+          <Select value={reasonCode} onChange={(e) => setReasonCode(e.target.value)}>
+            {['FX_DIFFERENCE', 'PROVIDER_INVOICE', 'MANUAL_CORRECTION'].map((code) => (
+              <option key={code} value={code}>{text(REASON, code)}</option>
+            ))}
+          </Select>
         </FormField>
         <FormField label="외부 근거" optional error={errors.externalRef}>
           <Input maxLength={128} value={externalRef} onChange={(e) => setExternalRef(e.target.value)} />

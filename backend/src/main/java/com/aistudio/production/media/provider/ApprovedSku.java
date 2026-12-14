@@ -23,7 +23,7 @@ public record ApprovedSku(boolean enabled, String namespace, String sku, Output 
         String priceVersion, String currency, Map<Unit, BigDecimal> unitPrices, Instant validUntil,
         boolean maximumChargeVerified, boolean billingReconciled, Rights rights, String queueAppPath,
         RiskAcceptance maximumChargeRisk) {
-    public enum Unit { INPUT_TOKEN_PER_MILLION, OUTPUT_TOKEN_PER_MILLION, MEGAPIXEL, SECOND }
+    public enum Unit { INPUT_TOKEN_PER_MILLION, OUTPUT_TOKEN_PER_MILLION, MEGAPIXEL, IMAGE, SECOND }
 
     /** Usage-rights evidence for supplier output. All text fields are required for publication. */
     public record Rights(String license, String evidenceRef, String verifiedBy, Instant verifiedAt, String conditions) {

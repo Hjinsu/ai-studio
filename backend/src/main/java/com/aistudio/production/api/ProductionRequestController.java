@@ -57,7 +57,7 @@ class ProductionRequestController {
             String recognizedKrw, List<ProductionRequestMapper.Step> steps, WorkerStatus worker) {}
 
     enum WorkerReason { WAITING_FOR_USER, WAITING_FOR_SELECTION, LEASE_ACTIVE, RETRY_WAIT, ATTEMPTS_EXHAUSTED,
-        INSTRUCTIONS_UNAVAILABLE, WAITING_FOR_REVIEW }
+        INSTRUCTIONS_UNAVAILABLE, WAITING_FOR_REVIEW, EVIDENCE_COLLECTING, EVIDENCE_UNAVAILABLE }
 
     record WorkerStatus(ProductionStage stage, WorkerReason reason) {}
 
@@ -117,8 +117,9 @@ class ProductionRequestController {
                 body.sceneId(), body.reason().strip());
     }
 
+    /** @param requiredChecks required server checks the held script fails; while any is listed it cannot be approved */
     record Hold(ProductionStage stage, String code, String subject, String subjectSha256, boolean approvable,
-            Object script, Object verdict, List<String> assetIds) {}
+            Object script, Object verdict, List<String> assetIds, List<String> requiredChecks) {}
 
     record HoldDecision(@NotNull @Pattern(regexp = "[A-Z_]{1,64}") String code,
             @NotNull @Pattern(regexp = "[0-9a-f]{64}") String subjectSha256, @NotNull Boolean approve,
@@ -167,6 +168,12 @@ class ProductionRequestController {
     @GetMapping("/{id}/planning")
     Planning planning(@PathVariable @Pattern(regexp = ApiId.PATTERN) String id) {
         return service.planning(CurrentActor.principal().id(), ApiId.parse("id", id));
+    }
+
+    @GetMapping("/{id}/evidence")
+    java.util.List<com.aistudio.production.research.ResearchEvidence.PackView> evidence(
+            @PathVariable @Pattern(regexp = ApiId.PATTERN) String id) {
+        return service.evidence(CurrentActor.principal().id(), ApiId.parse("id", id));
     }
 
     @GetMapping("/{id}/discovery")

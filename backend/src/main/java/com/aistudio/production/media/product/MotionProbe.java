@@ -128,6 +128,37 @@ final class MotionProbe {
         return arguments(input, output, shot == null ? "" : Shots.clipSource(shot) + ",");
     }
 
+    /** V2-05C: every frame of the whole normalized clip at 30 fps, so an event frame is a clip frame {@code f}. */
+    static final int FRAME_FPS = 30;
+    static final int MAX_CLIP_FRAMES = 11 * FRAME_FPS;
+    static final long MAX_CLIP_BYTES = (long) FRAME_BYTES * MAX_CLIP_FRAMES;
+
+    static List<String> clipFrames(String input, String output) {
+        return List.of("-hide_banner", "-v", "error", "-i", input, "-an", "-vf",
+                "setpts=PTS-STARTPTS,fps=" + FRAME_FPS + ",scale=" + WIDTH + ":" + HEIGHT + ":flags=area,format=gray",
+                "-frames:v", Integer.toString(MAX_CLIP_FRAMES), "-threads", "1", "-f", "rawvideo", output);
+    }
+
+    /**
+     * Displacement of subject texture per clip frame at 30 fps: {@code strength[i]} compares frames {@code i} and
+     * {@code i + 2}, the same measure as {@link #analyze}. Zero means no displaced texture.
+     */
+    static double[] frameStrengths(byte[] samples) {
+        int frames = frameCount(samples);
+        if (frames < 4 || frames > MAX_CLIP_FRAMES || samples.length % FRAME_BYTES != 0) {
+            throw MediaFailure.blocked("MEDIA_MOTION_PROBE", "Invalid clip samples for event analysis");
+        }
+        double[] strengths = new double[frames - 2];
+        for (int i = 0; i < strengths.length; i++) {
+            strengths[i] = localizedMotion(samples, i * FRAME_BYTES, (i + 2) * FRAME_BYTES);
+        }
+        return strengths;
+    }
+
+    static int frameCount(byte[] samples) {
+        return samples.length / FRAME_BYTES;
+    }
+
     /** @param source filters, ending with a comma, that cut the clip to what the edit shows; empty for the whole clip */
     static List<String> arguments(String input, String output, String source) {
         return List.of("-hide_banner", "-v", "error", "-i", input, "-an", "-vf",

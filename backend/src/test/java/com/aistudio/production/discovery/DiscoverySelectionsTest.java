@@ -20,6 +20,19 @@ class DiscoverySelectionsTest {
             List.of());
 
     @Test
+    void expertScoresKeepTheReviewedOrderAndScoresForRanking() {
+        var expert = DiscoverySelections.expertScores(response);
+        assertThat(DiscoverySelections.response(expert)).isEqualTo(response);
+        assertThat(expert).allSatisfy(item -> {
+            var scores = item.candidate().suggestedScores();
+            assertThat(item.scores()).isEqualTo(scores);
+            assertThat(item.totalScore()).isEqualTo(scores.interest() + scores.channelFit() + scores.originality()
+                    + scores.visualPotential() + scores.evidencePotential() + scores.costEfficiency());
+            assertThat(item.eligible()).isTrue();
+        });
+    }
+
+    @Test
     void storedEvaluationRebuildsTheSameResponseAndHash() {
         Response rebuilt = DiscoverySelections.response(List.copyOf(evaluated.reversed()));
         assertThat(rebuilt).isEqualTo(response);

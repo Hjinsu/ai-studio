@@ -6,7 +6,7 @@ package com.aistudio.production.contract;
  */
 public interface AttemptStageWork {
     /** HOLD waits for a person, WAITING for a supplier, UNKNOWN until an outcome is proved. */
-    enum State { DONE, WAITING, UNKNOWN, HOLD }
+    enum State { DONE, WAITING, UNKNOWN, HOLD, FAILED }
 
     /** @param subject what a person would decide about (HOLD only) */
     record Outcome(State state, String code, String subject) {}

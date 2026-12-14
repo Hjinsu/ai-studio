@@ -197,6 +197,28 @@ export function withRealMedia(providerOptions: string, options: RealMediaOptions
   return JSON.stringify({ ...parsed, realMedia: merged }, null, 2)
 }
 
+export const CHANNEL_PROMPT_STAGES = [
+  { key: 'DISCOVER', label: '소재 발굴' },
+  { key: 'RESEARCH', label: '자료 조사' },
+  { key: 'SCRIPT', label: '대본 작성' },
+  { key: 'SCENES', label: '장면 설계' },
+] as const
+
+type ChannelPromptStage = (typeof CHANNEL_PROMPT_STAGES)[number]['key']
+type StagePrompt = { mode: 'APPEND' | 'OVERRIDE'; text: string }
+export type ChannelPrompts = { common: string; stages: Partial<Record<ChannelPromptStage, StagePrompt>> }
+
+export function channelPromptsOf(providerOptions: string): ChannelPrompts | undefined {
+  const parsed = parseObject(providerOptions)
+  if (parsed === undefined) return undefined
+  const value = parsed?.channelPrompts as Partial<ChannelPrompts> | undefined
+  return { common: typeof value?.common === 'string' ? value.common : '', stages: value?.stages ?? {} }
+}
+
+export function withChannelPrompts(providerOptions: string, prompts: ChannelPrompts): string {
+  return JSON.stringify({ ...parseObject(providerOptions), channelPrompts: prompts }, null, 2)
+}
+
 export function realMediaLabel(settings: ChannelConfigSettings): string {
   const options = realMediaOf(settings.providerOptions ? JSON.stringify(settings.providerOptions) : '') ?? REAL_MEDIA_DEFAULTS
   const style = AUDIO_STYLES.find((s) => s.value === options.audioStyle)?.label ?? options.audioStyle

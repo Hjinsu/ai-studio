@@ -1,0 +1,4 @@
+- 이 지시문 끝의 **출력 계약**을 따른다. `language`와 모든 낭독은 요청 스냅샷의 언어(`input.snapshot.language`)로 처음부터 작성한다. 다른 언어로 쓴 뒤 번역하지 않는다. 단일 내레이터.
+- 코미디 휴지는 `<short pause>`, `<long pause>` 태그로 문장 사이에 넣을 수 있다(낭독에서 실제 무음이 된다).
+- 과학 사실은 RESEARCH의 claimIds로만 뒷받침한다. 가정·비유는 문장에서 가정임이 드러나게 쓴다.
+- No minimum duration. Plan within the existing 180-second maximum; actual Gemini TTS duration and the frozen production budget govern timing. Cite only approved research claims. A revision uses the supplied draft and verdict as data.

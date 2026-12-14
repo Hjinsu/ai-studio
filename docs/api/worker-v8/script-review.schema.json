@@ -1,0 +1,57 @@
+{
+  "type" : "object",
+  "properties" : {
+    "verdict" : {
+      "enum" : [ "PASS", "REVISE", "REWRITE", "BLOCK", "UNCERTAIN" ],
+      "type" : "string"
+    },
+    "criteriaScores" : {
+      "type" : "object",
+      "properties" : {
+        "facts" : {
+          "type" : "integer"
+        },
+        "hook" : {
+          "type" : "integer"
+        },
+        "storytelling" : {
+          "type" : "integer"
+        },
+        "retention" : {
+          "type" : "integer"
+        },
+        "delivery" : {
+          "type" : "integer"
+        },
+        "originality" : {
+          "type" : "integer"
+        },
+        "channelFit" : {
+          "type" : "integer"
+        }
+      },
+      "additionalProperties" : false,
+      "required" : [ "facts", "hook", "storytelling", "retention", "delivery", "originality", "channelFit" ]
+    },
+    "blockingIssues" : {
+      "type" : "array",
+      "items" : {
+        "type" : "string"
+      }
+    },
+    "revisionRequests" : {
+      "type" : "array",
+      "items" : {
+        "type" : "string"
+      }
+    },
+    "suggestions" : {
+      "type" : "array",
+      "items" : {
+        "type" : "string"
+      }
+    }
+  },
+  "additionalProperties" : false,
+  "required" : [ "verdict", "criteriaScores", "blockingIssues", "revisionRequests", "suggestions" ]
+}

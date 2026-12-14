@@ -29,10 +29,15 @@ public final class PlanningReview {
     }
 
     public Validation review(ProductionStage stage, Object input, Object body) {
+        return review(stage, input, body, false);
+    }
+
+    public Validation review(ProductionStage stage, Object input, Object body, boolean expertReviewed) {
         return switch (stage) {
-            case RESEARCH -> research.review((ResearchInput) input, cast(body, Research.class));
-            case SCRIPT -> script.review((ScriptInput) input, cast(body, Script.class));
-            case SCENES -> scenes.review((ScenesInput) input, cast(body, Scenes.class));
+            case RESEARCH -> research.review((ResearchInput) input, cast(body, Research.class), expertReviewed);
+            case SCRIPT -> expertReviewed ? script.reviewStructure((ScriptInput) input, cast(body, Script.class))
+                    : script.review((ScriptInput) input, cast(body, Script.class));
+            case SCENES -> scenes.review((ScenesInput) input, cast(body, Scenes.class), expertReviewed);
             default -> throw new IllegalArgumentException("Not a planning stage: " + stage);
         };
     }

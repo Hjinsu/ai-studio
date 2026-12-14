@@ -11,6 +11,7 @@ import jakarta.validation.constraints.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -37,17 +38,20 @@ class ProductionMediaController {
     record Asset(String id, ProductionStage stage, String role, String contentType, String byteLength, String sha256,
             String target, String adoption) {}
     record Qc(String status) {}
-    record Media(String mode, Qc qc, List<Asset> assets) {}
+    record Media(String mode, Qc qc, List<Asset> assets, MyboxDelivery.View delivery) {}
 
     private final ProductionRequestMapper requests;
     private final MediaReadMapper media;
     private final String storageRoot;
+    private final ObjectProvider<MyboxDelivery> delivery;
 
     ProductionMediaController(ProductionRequestMapper requests, MediaReadMapper media,
+            ObjectProvider<MyboxDelivery> delivery,
             @Value("${ai-studio.production.media.storage-root:}") String storageRoot) {
         this.requests = requests;
         this.media = media;
         this.storageRoot = storageRoot;
+        this.delivery = delivery;
     }
 
     @GetMapping
@@ -61,7 +65,8 @@ class ProductionMediaController {
                         .map(asset -> new Asset(Long.toString(asset.id()), asset.stage(), asset.role().name(),
                                 asset.mimeType(), Long.toString(asset.byteLength()), asset.sha256(), asset.target(),
                                 asset.adoption()))
-                        .toList());
+                        .toList(), delivery.getIfAvailable() == null
+                                ? null : delivery.getObject().status(request.id()));
     }
 
     @RequestMapping(path = "/{assetId}", method = {RequestMethod.GET, RequestMethod.HEAD})

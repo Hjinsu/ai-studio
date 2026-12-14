@@ -81,4 +81,36 @@ interface WorkerExchangeMapper {
             """)
     int apply(@Param("owner") StepOwner owner, @Param("jobId") long jobId, @Param("draftHash") String draftHash,
             @Param("resultHash") String resultHash);
+
+    @Update("""
+            UPDATE production_worker_exchange w
+            JOIN production_worker_exchange current_job ON current_job.id = #{currentJob}
+                AND current_job.production_step_id = w.production_step_id
+                AND current_job.production_request_id = w.production_request_id
+            JOIN production_request r ON r.id = w.production_request_id
+            JOIN production_step s ON s.id = w.production_step_id
+            SET w.draft_sha256 = #{draftHash}, w.result_sha256 = #{resultHash}, w.applied_at = UTC_TIMESTAMP(6)
+            WHERE w.id = #{selectedJob} AND r.id = #{owner.requestId} AND s.id = #{owner.stepId}
+              AND s.stage = 'SCENES' AND s.status = 'RUNNING' AND s.attempts = current_job.attempt_no
+              AND r.lease_owner = #{owner.leaseOwner} AND r.lease_epoch = #{owner.leaseEpoch}
+              AND current_job.issued_epoch = r.lease_epoch
+              AND r.lease_until > UTC_TIMESTAMP(6) AND r.cancel_requested_at IS NULL
+              AND w.attempt_no <= current_job.attempt_no AND w.applied_at IS NULL
+              AND BINARY w.input_sha256 = BINARY current_job.input_sha256
+              AND (w.selection_sha256 <=> r.selection_hash) AND (current_job.selection_sha256 <=> r.selection_hash)
+              AND (w.result_sha256 IS NULL OR BINARY w.result_sha256 = #{resultHash})
+              AND (w.draft_sha256 IS NULL OR BINARY w.draft_sha256 = #{draftHash})
+            """)
+    int selectScenes(@Param("owner") StepOwner owner, @Param("currentJob") long currentJob,
+            @Param("selectedJob") long selectedJob, @Param("draftHash") String draftHash,
+            @Param("resultHash") String resultHash);
+
+    /** The AI that ran the review slot of a local Worker exchange, lower case; null without a recorded run (V28). */
+    @Select("""
+            SELECT LOWER(COALESCE(engine, role)) FROM worker_run WHERE exchange_kind = 'STAGE' AND job_id = #{jobId}
+              AND exchange_attempt = #{attempt} AND lease_epoch = #{epoch} AND role = 'CODEX'
+            """)
+    String reviewer(@org.apache.ibatis.annotations.Param("jobId") long jobId,
+            @org.apache.ibatis.annotations.Param("attempt") int attempt,
+            @org.apache.ibatis.annotations.Param("epoch") long epoch);
 }

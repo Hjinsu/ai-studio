@@ -152,6 +152,9 @@ describe('Channels', () => {
     await user.click(save)
     expect(await within(dialog).findByText(/JSON 객체 형식이어야 합니다/)).toBeInTheDocument()
     await user.clear(within(dialog).getByLabelText(/AI 서비스 설정/))
+    await user.type(within(dialog).getByLabelText(/채널 공통 창작 지침/), 'Plain language')
+    await user.selectOptions(within(dialog).getByLabelText('장면 설계 지침 적용 방식'), 'OVERRIDE')
+    await user.type(within(dialog).getByLabelText(/장면 설계 창작 지침/), 'Keep related actions together')
     await user.type(within(dialog).getByLabelText(/변경 메모/), 'no disclosure')
     await user.click(save)
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
@@ -161,7 +164,12 @@ describe('Channels', () => {
       settings: {
         defaultContentType: 'LONGFORM', shortsMinSeconds: 40, shortsMaxSeconds: 60, longformMinSeconds: 480,
         longformMaxSeconds: 720, contentStrategy: 'Explain', targetAudience: null, narrationStyle: null,
-        visualStyle: null, syntheticDisclosureDefault: false, providerOptions: null,
+        visualStyle: null, syntheticDisclosureDefault: false, providerOptions: {
+          channelPrompts: {
+            common: 'Plain language',
+            stages: { SCENES: { mode: 'OVERRIDE', text: 'Keep related actions together' } },
+          },
+        },
       },
     })
   })
@@ -442,8 +450,7 @@ describe('Reservations and settlement', () => {
     const user = userEvent.setup()
     await user.selectOptions(await screen.findByLabelText('기준 통화'), 'KRW')
     expect(screen.getByText(/USD 기준 비용을 바꾸지 않습니다/)).toBeInTheDocument()
-    await user.clear(screen.getByLabelText('사유 코드'))
-    await user.type(screen.getByLabelText('사유 코드'), 'fx_difference')
+    await user.selectOptions(screen.getByLabelText('사유'), 'FX_DIFFERENCE')
     await user.type(screen.getByLabelText('메모(필수, 감사 기록)'), 'card rate')
     // 원화 기준은 소수 6자리까지(서버 검증과 동일)
     await user.type(screen.getByLabelText('금액(KRW)'), '-50.1234567')

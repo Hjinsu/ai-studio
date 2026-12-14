@@ -43,10 +43,9 @@ public final class RealItemInputs {
         }
         if (profile.contentStrategy() != null) {
             // Fixed channel narration style (frozen with the strategy pack); the hook cue is the only addition.
-            var pack = com.aistudio.production.content.ContentStrategies.require(profile.contentStrategy());
-            if (!pack.sha256().equals(profile.contentStrategySha256())) {
-                throw MediaFailure.blocked("MEDIA_STRATEGY_CHANGED", "Content strategy differs from the frozen pack");
-            }
+            var pack = com.aistudio.production.content.ContentStrategies.find(profile.contentStrategy(),
+                    profile.contentStrategySha256()).orElseThrow(() ->
+                            MediaFailure.blocked("MEDIA_STRATEGY_CHANGED", "Content strategy differs from the frozen pack"));
             String style = pack.narrationStyle();
             return hook ? style + " Open the first line as a natural, curious hook." : style;
         }
@@ -118,6 +117,13 @@ public final class RealItemInputs {
         var input = new ProviderInputs.Video(ProviderInputs.SCHEMA, sku.namespace(), sku.sku(), sku.priceVersion(),
                 scene.id(), clip(prompt, 2000), NEGATIVE_VIDEO, startFrameSha256, choice.videoSeconds(), "720p");
         return new Item("video:" + scene.id(), PlanningJson.encode(input));
+    }
+
+    /** v2-media-3 freezes the accepted shot prompt and the hash of its adopted image. */
+    static PlanningJson.Encoded attemptVideo(com.aistudio.production.contract.ProductionSpec.Shot shot,
+            String startFrameSha256, int seconds, ApprovedSku sku) {
+        return PlanningJson.encode(new ProviderInputs.Video(ProviderInputs.SCHEMA, sku.namespace(), sku.sku(),
+                sku.priceVersion(), shot.id(), shot.videoPrompt(), NEGATIVE_VIDEO, startFrameSha256, seconds, "720p"));
     }
 
     /** Images first (the I2V start frames must exist before their clips), in scene order. */

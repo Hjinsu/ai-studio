@@ -112,6 +112,98 @@ public final class WorkerOutputContract {
         return describe(SPEC_SCENES);
     }
 
+    /** {@link #describeSpecScenes()} without the manual-run lines when the Worker writes the envelope (version 7). */
+    static String describeSpecScenes(boolean automated) {
+        return automated ? withoutManualRun(describeSpecScenes()) : describeSpecScenes();
+    }
+
+    /** Server limits whose field names are shared by the compact and persisted scene contracts. */
+    static String describeExpertDiscovery() {
+        Stage legacy = STAGES.get(ProductionStage.DISCOVER);
+        var notes = new java.util.LinkedHashMap<>(legacy.notes());
+        notes.put("candidates[].suggestedScores", "전문가 검수 점수. 서버는 점수 범위를 검사하고 총점과 순위를 계산한다");
+        return withoutManualRun(describe(new Stage(legacy.type(), legacy.maxBytes(), legacy.nullable(), notes)));
+    }
+
+    static String describeV8ScenesRules(boolean expertReviewed) {
+        return "Server checks: 1 to " + ScenesReview.MAX_SCENES + " scenes in script order; "
+                + "cover every frozen segment once in the scene list and cover each scene with its shots. "
+                + "Use at most three shots per scene and only supplied character versions and reference views. "
+                + (expertReviewed ? "" : "Do not introduce numbers or unsupported claims in visual text, "
+                        + "or depict generated media as real evidence. ")
+                + "TEXT_TO_VIDEO is disabled. Sound anchors of type SEGMENT or SCREEN_EVENT require a reference.\n";
+    }
+
+    static String describeUntimedScript() {
+        var current = stage(ProductionStage.SCRIPT);
+        var notes = new LinkedHashMap<>(current.notes());
+        notes.remove("estimatedDurationMs");
+        return withoutManualRun(describe(new Stage(WorkerV8Planning.ScriptAnswer.class,
+                current.maxBytes(), current.nullable(), notes)))
+                .replace("Claude 초안과 Codex 최종본은 모두 아래 계약을 그대로 따른다. 서버는 이 계약과 다른 결과를 채택하지 않는다.",
+                        "작성 역할은 아래 계약을 따른다. 검수 역할은 검수 지침의 출력 계약을 따른다.");
+    }
+
+    /** Structural JSON Schema for the existing planning wire shape. Semantic review still runs on adoption. */
+    public static Map<String, Object> planningSchema(ProductionStage stage, boolean author) {
+        if (stage == ProductionStage.SCRIPT && !author) {
+            return recordSchema(com.aistudio.production.script.ScriptVerdict.class, Set.of(),
+                    Map.of("criteriaScores", com.aistudio.production.script.ScriptVerdict.MAXIMUM.keySet()));
+        }
+        Stage contract = stage == ProductionStage.SCENES ? SPEC_SCENES : stage(stage);
+        return recordSchema(contract.type(), contract.nullable(), Map.of());
+    }
+
+    /** Strict object schemas used by both CLI transports. Maps have closed, explicitly supplied keys. */
+    public static Map<String, Object> recordSchema(Class<?> record, Set<String> nullable,
+            Map<String, Set<String>> mapKeys) {
+        return schema(record, "", nullable, mapKeys);
+    }
+
+    private static Map<String, Object> schema(Type type, String path, Set<String> nullable,
+            Map<String, Set<String>> mapKeys) {
+        Class<?> raw = raw(type);
+        Map<String, Object> shape;
+        if (raw.isRecord()) {
+            Map<String, Object> properties = new LinkedHashMap<>();
+            for (RecordComponent component : raw.getRecordComponents()) {
+                String name = component.getName();
+                String field = path.isEmpty() ? name : path + "." + name;
+                properties.put(name, schema(component.getGenericType(), field, nullable, mapKeys));
+            }
+            shape = objectSchema(properties);
+        } else if (raw == List.class) {
+            Type element = ((ParameterizedType) type).getActualTypeArguments()[0];
+            shape = Map.of("type", "array", "items", schema(element, path + "[]", nullable, mapKeys));
+        } else if (raw == Map.class) {
+            Set<String> keys = mapKeys.get(path);
+            if (keys == null || keys.isEmpty()) {
+                throw new IllegalArgumentException("No allowed keys for " + path);
+            }
+            Type value = ((ParameterizedType) type).getActualTypeArguments()[1];
+            Map<String, Object> properties = new LinkedHashMap<>();
+            keys.stream().sorted().forEach(key -> properties.put(key, schema(value, path + "." + key, nullable, mapKeys)));
+            shape = objectSchema(properties);
+        } else if (raw.isEnum()) {
+            shape = Map.of("type", "string", "enum", Arrays.stream(raw.getEnumConstants())
+                    .map(value -> ((Enum<?>) value).name()).toList());
+        } else if (raw == int.class || raw == Integer.class || raw == long.class || raw == Long.class) {
+            shape = Map.of("type", "integer");
+        } else if (raw == boolean.class || raw == Boolean.class) {
+            shape = Map.of("type", "boolean");
+        } else if (raw == String.class) {
+            shape = Map.of("type", "string");
+        } else {
+            throw new IllegalArgumentException("Unsupported schema type: " + type);
+        }
+        return nullable.contains(path) ? Map.of("anyOf", List.of(shape, Map.of("type", "null"))) : shape;
+    }
+
+    private static Map<String, Object> objectSchema(Map<String, Object> properties) {
+        return Map.of("type", "object", "properties", properties, "additionalProperties", false,
+                "required", List.copyOf(properties.keySet()));
+    }
+
     /** The result record of a Worker stage. */
     public static Class<?> type(ProductionStage stage) {
         return stage(stage).type();
@@ -124,6 +216,10 @@ public final class WorkerOutputContract {
      */
     public static String canonical(ProductionStage stage, String payload) {
         return canonical(stage(stage), payload);
+    }
+
+    static String canonicalRecord(Class<?> type, Set<String> nullable, String payload) {
+        return canonical(new Stage(type, ProductionPlanning.MAX_BODY_BYTES, nullable, Map.of()), payload);
     }
 
     private static String canonical(Stage contract, String payload) {
@@ -226,6 +322,38 @@ public final class WorkerOutputContract {
     public static String describe(ProductionStage stage) {
         return describe(stage(stage));
     }
+
+    /** SCRIPT of v2-media-3 with the length rule it is reviewed under (no minimum, 180 s maximum). */
+    private static final Stage VARIABLE_SCRIPT = new Stage(ProductionPlanning.Script.class,
+            ProductionPlanning.MAX_BODY_BYTES, STAGES.get(ProductionStage.SCRIPT).nullable(), scriptNotes(true));
+
+    /**
+     * @param variableLength the request is reviewed under the v2-media-3 length rule; requests frozen before
+     *        {@code ifnova-expert-prompts-6} keep the text they received
+     */
+    public static String describe(ProductionStage stage, boolean variableLength) {
+        return variableLength && stage == ProductionStage.SCRIPT ? describe(VARIABLE_SCRIPT) : describe(stage);
+    }
+
+    /**
+     * @param automated the Worker writes the envelope itself (requests frozen with {@code ifnova-expert-prompts-7},
+     *        2026-12-10): the manual-run lines about saving files and the envelope tool are left out, nothing else
+     */
+    public static String describe(ProductionStage stage, boolean variableLength, boolean automated) {
+        String text = describe(stage, variableLength);
+        return automated ? withoutManualRun(text) : text;
+    }
+
+    private static String withoutManualRun(String text) {
+        if (!text.contains(MANUAL_RUN)) {
+            throw new IllegalStateException("The output contract lost its manual-run lines");
+        }
+        return text.replace(MANUAL_RUN, "");
+    }
+
+    /** The manual-run lines of the contract: a person saved the result file and ran the envelope tool. */
+    static final String MANUAL_RUN = "결과 JSON은 읽기 쉬운 형식으로 저장해도 된다. 봉투는 반드시 정규화 기능이 있는 봉투 도구(worker-envelope.ps1)로 만든다. "
+            + "payload를 손으로 봉투에 붙여 넣지 않는다.";
 
     private static String describe(Stage contract) {
         StringBuilder text = new StringBuilder();
@@ -408,6 +536,11 @@ public final class WorkerOutputContract {
     }
 
     private static Map<String, String> scriptNotes() {
+        return scriptNotes(false);
+    }
+
+    /** @param variableLength the v2-media-3 rule: no minimum length, blocked above 180 seconds */
+    private static Map<String, String> scriptNotes(boolean variableLength) {
         Map<String, String> n = new LinkedHashMap<>();
         n.put("language", "`input.snapshot.language`와 정확히 같은 값");
         n.put("segments", "1~" + ScriptReview.MAX_SEGMENTS + "개");
@@ -417,7 +550,8 @@ public final class WorkerOutputContract {
         n.put("hookSegmentIds", "맨 앞 segment ID부터 순서대로(전체 segment 수보다 적게)");
         n.put("estimatedDurationMs", "서버 추정(" + SpeechTiming.RULE_VERSION + ")과 "
                 + Math.round(ScriptReview.ESTIMATE_TOLERANCE * 100) + "% 이내의 제출값. "
-                + "35000~65000ms 제한과 40000~60000ms 목표는 서버가 낭독을 바탕으로 계산한 추정값에 적용한다");
+                + (variableLength ? "최소 길이는 없고, 제출값 또는 서버의 낭독 추정값이 180000ms를 넘으면 차단된다"
+                        : "35000~65000ms 제한과 40000~60000ms 목표는 서버가 낭독을 바탕으로 계산한 추정값에 적용한다"));
         n.put("timingRuleVersion", "반드시 \"" + SpeechTiming.RULE_VERSION + "\"");
         n.put("editorialIntent", "이 설명의 차별점과 결말 의도(비우지 않기를 권장)");
         return n;

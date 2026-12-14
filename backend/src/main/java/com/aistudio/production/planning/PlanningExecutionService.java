@@ -53,19 +53,32 @@ class PlanningExecutionService implements PlanningExecutionPort {
     private static final InputVersion SCENES_VERSION = new InputVersion("scenes-prompt-2", "scenes-rules-2",
             "fake-scenes-2");
 
+    /** V2-05C: RESEARCH input that carries the server-collected evidence pack (expert prompts 4). */
+    static final InputVersion EVIDENCE_VERSION = new InputVersion("planning-prompt-1", "research-evidence-1",
+            "subscription-worker-1");
+
     private final PlanningResultMapper results;
     private final ProductionDiscoveryMapper discovery;
     private final ProductionCostService cost;
     private final ObjectProvider<PlanningProvider> provider;
     private final JsonMapper json;
+    private final com.aistudio.production.research.ResearchEvidence evidence;
 
     PlanningExecutionService(PlanningResultMapper results, ProductionDiscoveryMapper discovery,
             ProductionCostService cost, ObjectProvider<PlanningProvider> provider, JsonMapper json) {
+        this(results, discovery, cost, provider, json, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    PlanningExecutionService(PlanningResultMapper results, ProductionDiscoveryMapper discovery,
+            ProductionCostService cost, ObjectProvider<PlanningProvider> provider, JsonMapper json,
+            com.aistudio.production.research.ResearchEvidence evidence) {
         this.results = results;
         this.discovery = discovery;
         this.cost = cost;
         this.provider = provider;
         this.json = json;
+        this.evidence = evidence;
     }
 
     @Override
@@ -91,9 +104,18 @@ class PlanningExecutionService implements PlanningExecutionPort {
             throw invalid();
         }
         var candidate = candidates.get(candidateId - 1);
-        return new ResearchInput(snapshot, response.workerExchangeId() == null ? VERSION : WORKER_VERSION, candidateId, response.responseHash(), candidate.centralQuestion(),
+        ProductionPlanning.EvidencePack pack = null;
+        if (evidence != null && response.workerExchangeId() != null && evidence.required(requestId)) {
+            pack = evidence.pack(requestId, candidateId);
+            if (pack == null) {
+                throw invalid(); // a version 4 request never runs RESEARCH without its frozen pack
+            }
+        }
+        return new ResearchInput(snapshot, pack != null ? EVIDENCE_VERSION
+                : response.workerExchangeId() == null ? VERSION : WORKER_VERSION, candidateId,
+                response.responseHash(), candidate.centralQuestion(),
                 candidate.angle(), candidate.outline(), candidate.evidencePlan(),
-                candidate.assertions().stream().map(claim -> claim.assertion()).toList());
+                candidate.assertions().stream().map(claim -> claim.assertion()).toList(), pack);
     }
 
     @Override

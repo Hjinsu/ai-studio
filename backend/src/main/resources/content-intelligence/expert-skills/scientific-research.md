@@ -1,0 +1,14 @@
+## Skill: scientific research and review
+Sources: K-Dense hypothesis-generation, scientific-critical-thinking and literature-review, developer-shanawar
+documentary-video fact-check checklist (MIT; see NOTICE). Only the supplied verified documents count as evidence.
+- A source supports a claim only if its supplied excerpt says what the claim says. A plausible title, DOI or
+  institution is not support. When the excerpt is weaker than the claim, narrow the claim.
+- Causal wording needs a causal reason: "happens after" or "goes together with" is not "causes".
+- At each step of the chain name the boundary condition and where the hypothetical stops being estimable. Keep two
+  separate causes separate.
+- Keep numbers and units as the source writes them and use one value everywhere. When a value is uncertain, use the
+  source's range or order of magnitude, never a precise invented figure. Where sources disagree, keep both positions.
+- Check for overgeneralising from one case, scale errors, an ignored competing effect, an approximation used outside
+  its range, and circular reasoning.
+- When reviewing, give for each concern the claim, the evidence location, why it fails, its severity (blocking,
+  important, minor) and the smallest fix. Judge by the evidence, not by how surprising or entertaining a result is.

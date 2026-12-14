@@ -730,6 +730,206 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operating-worker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the registered environment and this boot's start confirmation */
+        get: operations["getOperatingWorkerStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/start-confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm the current boot of the registered operating worker */
+        post: operations["confirmOperatingWorkerStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/execution-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the REAL Worker execution policy with what an approval needs */
+        get: operations["getRealWorkerPolicy"];
+        put?: never;
+        /** Set an independently verified REAL Worker policy or turn execution off */
+        post: operations["setRealWorkerPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/requests/{id}/single-trial": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Grant one trial exchange for an existing REAL request and one task */
+        post: operations["grantRealWorkerSingleTrial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/ai-engines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the default AI engine mode and each AI's availability */
+        get: operations["getAiEngines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/ai-engines/default-mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set the AI engine mode new requests take */
+        post: operations["setAiEngineDefaultMode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/ai-engines/{engine}/unavailable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine: components["parameters"]["AiEngineName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Declare an AI unavailable, optionally until a reset time */
+        post: operations["markAiEngineUnavailable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/ai-engines/{engine}/available": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine: components["parameters"]["AiEngineName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore an AI so it may be given work again */
+        post: operations["restoreAiEngine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/ai-engines/requests/{id}/mode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change the AI engine mode of one unfinished request; the next run that starts uses it */
+        post: operations["setAiEngineRequestMode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/requests/{id}/real-grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Read the request's REAL grant, current Worker step and whether an L1 single trial may name it */
+        get: operations["getRealWorkerRequestGrant"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operating-worker/requests/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Permanently revoke the request's REAL Worker grant */
+        post: operations["revokeRealWorkerRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/production-requests": {
         parameters: {
             query?: never;
@@ -800,6 +1000,25 @@ export interface paths {
         };
         /** 소재 후보와 평가 및 선정 결과 조회 */
         get: operations["getProductionDiscovery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/production-requests/{id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Evidence packs the server collected for RESEARCH (V2-05C), read only, without document text */
+        get: operations["listProductionEvidence"];
         put?: never;
         post?: never;
         delete?: never;
@@ -890,6 +1109,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/production-requests/{id}/automation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        /** Read the local Worker's automatic progress of the request */
+        get: operations["getProductionAutomation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/production-requests/{id}/automation/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume a paused automation; a task past its limit gets one more run, counters never go down */
+        post: operations["resumeProductionAutomation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/production-requests/{id}/hold": {
         parameters: {
             query?: never;
@@ -904,6 +1161,29 @@ export interface paths {
         put?: never;
         /** Continue or end a held request for exactly the shown subject */
         post: operations["decideProductionHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/production-requests/{id}/operations/{operationId}/charge-verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+                operationId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify the provider charge for an unowned Nano image proof
+         * @description Requires an administrator and CSRF protection. A uniquely verified charge settles the operation as EXECUTED_FAILED. The stored proof and recovery deadline remain immutable. The command does not retrieve media or dispatch a provider job.
+         */
+        post: operations["verifyProductionOperationCharge"];
         delete?: never;
         options?: never;
         head?: never;
@@ -952,9 +1232,47 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description AUTO prefers Claude authoring and Codex reviewing and uses the other AI when one is unavailable; HYBRID always pairs Claude author with Codex reviewer; CLAUDE_ONLY and CODEX_ONLY use one AI for both.
+         * @enum {string}
+         */
+        AiEngineMode: "AUTO" | "HYBRID" | "CLAUDE_ONLY" | "CODEX_ONLY";
+        ProductionEvidencePack: {
+            candidateId: number;
+            title: string | null;
+            /** @enum {string} */
+            status: "READY" | "FAILED";
+            reason: string | null;
+            packSha256: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            documents: {
+                documentHash: string;
+                /** @enum {string} */
+                source: "OPENALEX" | "CROSSREF" | "ARXIV" | "WIKIPEDIA" | "OPERATOR";
+                /** @enum {string} */
+                tier: "PEER_REVIEWED" | "PREPRINT" | "REFERENCE" | "OTHER";
+                /** @enum {string} */
+                kind: "ABSTRACT" | "ARTICLE_TEXT";
+                title: string;
+                publisher: string;
+                url: string;
+                publishedOn: string | null;
+                license: string;
+                /** Format: date-time */
+                retrievedAt: string;
+                excerpts: number;
+            }[];
+        };
         ProductionMedia: {
             /** @enum {string} */
             mode: "FAKE" | "V2_MEDIA_2";
+            delivery?: {
+                /** @enum {string} */
+                status: "WAITING" | "RETRYABLE" | "INELIGIBLE" | "AUTH_REQUIRED" | "VERIFY_PENDING" | "DELIVERED";
+                remoteId: string | null;
+                remoteBytes: string | null;
+            } | null;
             qc: {
                 status: string;
             };
@@ -995,6 +1313,8 @@ export interface components {
             } | null;
             /** @description Stored files of the held operation */
             assetIds: components["schemas"]["Id"][];
+            /** @description Required server checks the held script fails, as code and correction. A person decides creative quality only; while any check is listed the script cannot be approved and approvable is false. */
+            requiredChecks: string[];
         };
         MediaMotionReview: {
             sourceSha256: string;
@@ -1009,6 +1329,54 @@ export interface components {
             approvals: {
                 [key: string]: string;
             };
+        };
+        ProductionAutomation: {
+            /** @enum {string} */
+            state: "NONE" | "ACTIVE" | "PAUSED" | "REVOKED" | "COMPLETED";
+            reason?: string | null;
+            version: number;
+            mode?: string | null;
+            workerEnabled: boolean;
+            busy: boolean;
+            tasks: {
+                /** @enum {string} */
+                task: "DISCOVER" | "RESEARCH" | "SCRIPT" | "SCENES" | "EDIT" | "VISION";
+                failureNo: number;
+                failureLimit: number;
+                approvedRetries: number;
+                exhausted: boolean;
+            }[];
+            runs: {
+                /** @enum {string} */
+                kind: "STAGE" | "EDIT" | "VISION";
+                /** Format: int64 */
+                jobId: number;
+                attempt: number;
+                /** @enum {string} */
+                role: "CLAUDE" | "CODEX";
+                state: string;
+                exitClass?: string | null;
+                /** Format: date-time */
+                updatedAt?: string | null;
+                /**
+                 * @description The AI that actually ran this slot; null for a run that never started or ran before V28
+                 * @enum {string|null}
+                 */
+                engine?: "CLAUDE" | "CODEX" | null;
+            }[];
+            edit?: {
+                revision: number;
+                /** @enum {string} */
+                state: "ISSUED" | "APPLIED" | "REJECTED" | "SUPERSEDED";
+            } | null;
+            resumable: boolean;
+            blockedReason?: string | null;
+            confirmationRequired: boolean;
+            /**
+             * @description Which AIs may run the author and reviewer slots of this request (V28)
+             * @enum {string|null}
+             */
+            engineMode?: "AUTO" | "HYBRID" | "CLAUDE_ONLY" | "CODEX_ONLY" | null;
         };
         MediaCuePositions: {
             [key: string]: number;
@@ -1288,7 +1656,7 @@ export interface components {
                 /** @enum {string} */
                 stage: "DISCOVER" | "SELECT" | "RESEARCH" | "SCRIPT" | "SCENES";
                 /** @enum {string} */
-                reason: "WAITING_FOR_USER" | "WAITING_FOR_SELECTION" | "LEASE_ACTIVE" | "RETRY_WAIT" | "ATTEMPTS_EXHAUSTED" | "INSTRUCTIONS_UNAVAILABLE" | "WAITING_FOR_REVIEW";
+                reason: "WAITING_FOR_USER" | "WAITING_FOR_SELECTION" | "LEASE_ACTIVE" | "RETRY_WAIT" | "ATTEMPTS_EXHAUSTED" | "INSTRUCTIONS_UNAVAILABLE" | "WAITING_FOR_REVIEW" | "EVIDENCE_COLLECTING" | "EVIDENCE_UNAVAILABLE";
             } | null;
             steps: {
                 /** @enum {string} */
@@ -1853,6 +2221,134 @@ export interface components {
         };
     };
     responses: {
+        /** @description Policy version, level and unexpired state */
+        RealWorkerPolicy: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    level: "OFF" | "L1" | "L2";
+                    version: number;
+                    policySha256: string | null;
+                    /** Format: date-time */
+                    expiresAt: string | null;
+                    active: boolean;
+                    engines: ("CLAUDE" | "CODEX")[];
+                };
+            };
+        };
+        /** @description Policy with the registered readiness hash, each AI's readiness and the L1 trial state (read only) */
+        RealWorkerPolicyOverview: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    level: "OFF" | "L1" | "L2";
+                    version: number;
+                    policySha256: string | null;
+                    /** Format: date-time */
+                    expiresAt: string | null;
+                    active: boolean;
+                    engines: ("CLAUDE" | "CODEX")[];
+                    /** @description The readiness evidence hash registered on the maintenance connection; null when none is */
+                    readinessSha256: string | null;
+                    /**
+                     * @description The readiness document as the server hashed it now, against the registered hash. L1 and L2 are refused unless MATCHES when a document path is configured (UNCONFIGURED: no path)
+                     * @enum {string}
+                     */
+                    evidenceState: "UNCONFIGURED" | "UNREGISTERED" | "MISSING" | "MATCHES" | "CHANGED";
+                    /** @description SHA-256 of the readiness document now; null when no path is configured or it is unreadable */
+                    documentSha256: string | null;
+                    environmentReady: boolean;
+                    engineStates: {
+                        /** @enum {string} */
+                        engine: "CLAUDE" | "CODEX";
+                        /** @description Subscription check and pinned CLI valid now */
+                        ready: boolean;
+                        /** @description The approved Vision model of this AI, null when it may not review Vision */
+                        visionModel: string | null;
+                    }[];
+                    /** @description An L1 single trial was granted under the current L1 version */
+                    trialGranted: boolean;
+                    /** @description That trial completed and was verified, the L2 precondition */
+                    trialCompleted: boolean;
+                };
+            };
+        };
+        /** @description The request's REAL grant and current Worker step (read only) */
+        RealWorkerRequestGrant: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    policyLevel: "OFF" | "L1" | "L2";
+                    policyVersion: number;
+                    /** Format: date-time */
+                    policyExpiresAt: string | null;
+                    policyActive: boolean;
+                    /** @description The first unfinished step, or EDIT while the edit waits */
+                    currentTask: string | null;
+                    /** @description A live v2-media-3 request with an intact REAL attempt profile */
+                    realProfile: boolean;
+                    grant: {
+                        /** @enum {string} */
+                        level: "OFF" | "L1" | "L2";
+                        /** @description The single trial task; null for an L2 production grant */
+                        task: string | null;
+                        state: string;
+                        featureVersion: number;
+                        /** Format: date-time */
+                        expiresAt: string | null;
+                        verified: boolean;
+                    } | null;
+                };
+            };
+        };
+        /** @description The mode new requests take and whether each AI may be given work now */
+        AiEngineOverview: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    defaultMode: components["schemas"]["AiEngineMode"];
+                    version: number;
+                    engines: {
+                        /** @enum {string} */
+                        engine: "CLAUDE" | "CODEX";
+                        /** @enum {string} */
+                        state: "AVAILABLE" | "UNAVAILABLE";
+                        /** @enum {string|null} */
+                        reason: "OPERATOR" | "USAGE_LIMIT" | null;
+                        note: string | null;
+                        /** Format: date-time */
+                        resetAt: string | null;
+                        version: number;
+                        eligible: boolean;
+                    }[];
+                };
+            };
+        };
+        /** @description Environment verification and start confirmation for this backend boot */
+        OperatingWorkerStatus: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    bootId: string;
+                    environmentReady: boolean;
+                    startConfirmed: boolean;
+                };
+            };
+        };
         /** @description Complete media asset */
         ProductionMediaBinary: {
             headers: {
@@ -1983,6 +2479,7 @@ export interface components {
         /** @description 원장 event_key로 사용. 같은 키·같은 내용은 같은 결과, 다른 내용은 409 RESOURCE_CONFLICT. */
         IdempotencyKey: components["schemas"]["IdempotencyKey"];
         ProductionRequestId: components["schemas"]["Id"];
+        AiEngineName: "CLAUDE" | "CODEX";
         /** @description Topic 또는 콘텐츠 생성 명령의 영속 재생 키. */
         ContentCommandKey: components["schemas"]["IdempotencyKey"];
     };
@@ -3366,6 +3863,287 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    getOperatingWorkerStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["OperatingWorkerStatus"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    confirmOperatingWorkerStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    bootId: string;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["OperatingWorkerStatus"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getRealWorkerPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["RealWorkerPolicyOverview"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setRealWorkerPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                    /** @enum {string} */
+                    level: "OFF" | "L1" | "L2";
+                    readinessSha256?: string;
+                    /** Format: date-time */
+                    expiresAt?: string;
+                    /** @description AIs approved for REAL runs; each must be ready now. Omitted approves both (V25 behavior). */
+                    engines?: ("CLAUDE" | "CODEX")[];
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["RealWorkerPolicy"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    grantRealWorkerSingleTrial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    task: "DISCOVER" | "RESEARCH" | "SCRIPT" | "SCENES" | "EDIT";
+                    featureVersion: number;
+                    /** Format: date-time */
+                    expiresAt: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The one trial grant was recorded or replayed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getAiEngines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["AiEngineOverview"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setAiEngineDefaultMode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                    mode: components["schemas"]["AiEngineMode"];
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["AiEngineOverview"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    markAiEngineUnavailable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine: components["parameters"]["AiEngineName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                    note?: string;
+                    /** Format: date-time */
+                    resetAt?: string;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["AiEngineOverview"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    restoreAiEngine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine: components["parameters"]["AiEngineName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["AiEngineOverview"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    setAiEngineRequestMode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    mode: components["schemas"]["AiEngineMode"];
+                };
+            };
+        };
+        responses: {
+            /** @description The request's mode was changed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getRealWorkerRequestGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["RealWorkerRequestGrant"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    revokeRealWorkerRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No active REAL Worker grant remains for the request */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     listProductionRequests: {
         parameters: {
             query?: {
@@ -3507,6 +4285,31 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["ProductionDiscoveryDetail"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listProductionEvidence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One entry per candidate tried, in the order they were decided */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionEvidencePack"][];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
@@ -3726,6 +4529,64 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    getProductionAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Automation state, counters, recent runs and whether a resume is possible */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionAutomation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    resumeProductionAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                    confirmEnded: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Automation after the resume */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductionAutomation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     getProductionHold: {
         parameters: {
             query?: never;
@@ -3772,6 +4633,44 @@ export interface operations {
         };
         responses: {
             200: components["responses"]["ProductionRequestDetail"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    verifyProductionOperationCharge: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 원장 event_key로 사용. 같은 키·같은 내용은 같은 결과, 다른 내용은 409 RESOURCE_CONFLICT. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["ProductionRequestId"];
+                operationId: components["schemas"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    storedProofSha256: string;
+                    providerRequestId: string;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Charge settled or the existing verified settlement replayed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];

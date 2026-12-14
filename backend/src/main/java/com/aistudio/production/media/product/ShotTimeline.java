@@ -19,7 +19,6 @@ import com.aistudio.content.command.CanonicalJson;
 final class ShotTimeline {
     static final int FPS = 30;
     static final int MIN_SHOT = 30;
-    static final int MIN_SCENE = 15;
     static final int BUCKET_SHORT = 150;
     static final int BUCKET_LONG = 300;
     static final int MAX_FRAMES = 180 * FPS;
@@ -76,10 +75,13 @@ final class ShotTimeline {
         Set<String> estimated = new LinkedHashSet<>();
         List<String> inserted = new ArrayList<>();
         long total = shift(alignment, pauses, ranges, estimated, inserted);
+        if (total > (long) MAX_FRAMES * rate / FPS) {
+            throw MediaFailure.blocked("MEDIA_DURATION_EXCEEDED", "The narration is longer than 180 seconds");
+        }
         requireCover(alignment, scenes);
         List<Draft> drafts = new ArrayList<>();
         for (Scene scene : scenes) {
-            List<Draft> shots = merge(scene, boundaries(scene, ranges, rate, estimated), rate);
+            List<Draft> shots = merge(boundaries(scene, ranges, rate, estimated), rate);
             drafts.addAll(shots);
         }
         List<PlannedShot> planned = new ArrayList<>();
@@ -105,9 +107,6 @@ final class ShotTimeline {
         int frames = frame(total, rate);
         if (planned.stream().mapToInt(PlannedShot::frames).sum() != frames) {
             throw new IllegalStateException("Shot frames do not add up to the narration");
-        }
-        if (frames > MAX_FRAMES) {
-            throw MediaFailure.blocked("MEDIA_DURATION_EXCEEDED", "The narration is longer than 180 seconds");
         }
         Map<String, Object> hashed = new LinkedHashMap<>();
         hashed.put("version", VERSION);
@@ -217,10 +216,7 @@ final class ShotTimeline {
     }
 
     /** A shot under one second joins the next shot of its scene (the last one the previous), keeping that shot's plan. */
-    private static List<Draft> merge(Scene scene, List<Draft> drafts, int rate) {
-        if (drafts.isEmpty() || frame(drafts.getLast().end, rate) - frame(drafts.getFirst().start, rate) < MIN_SCENE) {
-            throw MediaFailure.blocked("MEDIA_SCENE_TOO_SHORT", scene.id() + " is shorter than half a second");
-        }
+    private static List<Draft> merge(List<Draft> drafts, int rate) {
         for (int i = 0; drafts.size() > 1 && i < drafts.size(); i++) {
             Draft small = drafts.get(i);
             if (small.frames(rate) >= MIN_SHOT) {

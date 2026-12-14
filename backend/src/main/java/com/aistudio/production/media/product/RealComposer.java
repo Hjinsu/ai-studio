@@ -91,6 +91,43 @@ final class RealComposer {
         if (cues.awaitingReview()) {
             throw MediaFailure.blocked("MEDIA_CUE_REVIEW_REQUIRED", "A critical cue waits for review");
         }
+        video(shots, null, frames);
+        return finish(narrationPcm, cues, library, frames, AttemptRender.ms(frames));
+    }
+
+    /** A placed library sound of an edit plan. */
+    record PlacedSound(String soundId, MixGraphs.Layer layer) {}
+
+    /**
+     * V2-05C: the same single video graph with Claude's validated choices (used part, look preset, transition shape) and
+     * the server-placed sounds of the edit plan. Still one local lossy video encode; the mix and the two-pass loudness
+     * are the V2-05B ones.
+     */
+    Output composeEdited(List<ExactShot> shots, List<EditDirector.EditedShot> edits, byte[] narrationPcm,
+            List<PlacedSound> sounds, List<MixGraphs.Silence> silences, AudioLibrary.Loaded library, int frames,
+            com.aistudio.production.edit.EditPlan.Ducking ducking) {
+        video(shots, edits, frames);
+        long samples = frames * (long) (MixGraphs.RATE / Shots.FPS);
+        tools.write(NARRATION, narrationPcm);
+        List<String> args = new ArrayList<>(List.of("-hide_banner", "-i", NARRATION));
+        List<MixGraphs.Layer> layers = new ArrayList<>();
+        for (PlacedSound placed : sounds) {
+            AudioLibrary.Sound sound = library.library().sounds().stream().filter(s -> s.id().equals(placed.soundId()))
+                    .findFirst().orElseThrow(() -> MediaFailure.blocked("MEDIA_AUDIO_UNAVAILABLE",
+                            "Edit sound is not in the library"));
+            String alias = "snd-" + sound.id() + ".wav";
+            if (!tools.exists(alias)) {
+                tools.write(alias, library.read(sound));
+            }
+            args.addAll(List.of("-i", alias));
+            layers.add(placed.layer());
+        }
+        Map<String, Object> loudness = mixAndNormalize(args, layers, silences, samples,
+                ducking == com.aistudio.production.edit.EditPlan.Ducking.STRONG);
+        return mux(loudness, frames, AttemptRender.ms(frames), "edit-plan-1");
+    }
+
+    private void video(List<ExactShot> shots, List<EditDirector.EditedShot> edits, int frames) {
         if (shots.stream().mapToInt(ExactShot::frames).sum() != frames) {
             throw MediaFailure.blocked("MEDIA_SHOT_PLAN_INSUFFICIENT", "Shots do not add up to the narration");
         }
@@ -100,7 +137,9 @@ final class RealComposer {
             String name = "shot%02d.mp4".formatted(i + 1);
             tools.write("src-" + name, require(shots.get(i).clip()));
             args.addAll(List.of("-an", "-i", "src-" + name));
-            graph.append("[").append(i).append(":v]").append(ExactShot.source(0, shots.get(i).rendered()))
+            int start = edits == null ? 0 : edits.get(i).useStartFrame();
+            graph.append("[").append(i).append(":v]").append(ExactShot.source(start, start + shots.get(i).rendered()))
+                    .append(edits == null ? "" : edits.get(i).look())
                     .append(",settb=1/30,setpts=PTS-STARTPTS,format=yuv420p[s").append(i).append("];\n");
         }
         String current = "s0";
@@ -112,7 +151,12 @@ final class RealComposer {
             if (overlap == 0) {
                 graph.append("concat=n=2:v=1:a=0,settb=1/30[");
             } else {
-                graph.append("xfade=transition=fade:duration=").append(seconds(overlap)).append(":offset=")
+                String shape = edits == null ? "fade" : edits.get(i - 1).transitionOut();
+                if (shape == null) {
+                    throw MediaFailure.blocked("MEDIA_EDIT_INPUT", "A frozen transition has no shape");
+                }
+                graph.append("xfade=transition=").append(shape).append(":duration=").append(seconds(overlap))
+                        .append(":offset=")
                         .append(seconds(length - overlap)).append(",settb=1/30[");
             }
             graph.append(next).append("];\n");
@@ -135,7 +179,6 @@ final class RealComposer {
         if (actual != frames) {
             throw MediaFailure.blocked("MEDIA_OUTPUT_FRAMES", "Rendered " + actual + " of " + frames + " frames");
         }
-        return finish(narrationPcm, cues, library, frames, AttemptRender.ms(frames));
     }
 
     /** Decoded video frames of a scratch file. */
@@ -154,6 +197,10 @@ final class RealComposer {
             int totalMs) {
         long samples = frames * (long) (MixGraphs.RATE / Shots.FPS);
         Map<String, Object> loudness = mix(narrationPcm, cues, library, samples);
+        return mux(loudness, frames, totalMs, cues.sha256());
+    }
+
+    private Output mux(Map<String, Object> loudness, int frames, int totalMs, String cueSheetSha256) {
         tools.ffmpeg(Purpose.RENDER, List.of("-hide_banner", "-i", VIDEO, "-i", NORMALIZED, "-map", "0:v:0",
                 "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-profile:a", "aac_low", "-b:a", "192k", "-ar", "48000",
                 "-ac", "2", "-movflags", "+faststart", "-shortest", OUTPUT));
@@ -163,7 +210,7 @@ final class RealComposer {
         report.put("schemaVersion", 1);
         report.put("durationMs", totalMs);
         report.put("frames", frames);
-        report.put("cueSheetSha256", cues.sha256());
+        report.put("cueSheetSha256", cueSheetSha256);
         report.put("loudness", loudness);
         report.put("probe", probe);
         report.put("subtitles", "OFF");
@@ -252,7 +299,12 @@ final class RealComposer {
             args.addAll(List.of("-i", alias));
             layers.add(new MixGraphs.Layer(cue.category(), start, (long) length * MixGraphs.RATE / 1000, cue.gainDb()));
         }
-        tools.write("mix.txt", MixGraphs.mix(samples, layers, silences).getBytes(StandardCharsets.UTF_8));
+        return mixAndNormalize(args, layers, silences, samples, false);
+    }
+
+    private Map<String, Object> mixAndNormalize(List<String> args, List<MixGraphs.Layer> layers,
+            List<MixGraphs.Silence> silences, long samples, boolean strongDucking) {
+        tools.write("mix.txt", MixGraphs.mix(samples, layers, silences, strongDucking).getBytes(StandardCharsets.UTF_8));
         args.addAll(List.of("-/filter_complex", "mix.txt", "-map", "[aout]", "-c:a", "pcm_f32le", "-ar", "48000", MIX));
         tools.ffmpeg(Purpose.RENDER, args);
         JsonNode first = loudnorm(tools.ffmpeg(Purpose.LOUDNESS, List.of("-hide_banner", "-i", MIX, "-af",

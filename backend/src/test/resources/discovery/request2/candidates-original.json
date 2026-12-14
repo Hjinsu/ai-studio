@@ -1,0 +1,353 @@
+{
+  "candidates": [
+    {
+      "angle": "Assumption: friction between all solids drops to zero while gravity and air stay normal. Rival expectation: smooth ice-rink gliding. Prediction: NOVA cannot start, stop, grip a cup or keep a knot tied; the only way to move is to push something away (Newton's third law).",
+      "assertions": [
+        {
+          "assertion": "Known fact: walking relies on static friction between foot and ground to supply the horizontal force that accelerates the body.",
+          "evidenceId": null
+        },
+        {
+          "assertion": "Known fact: knots hold because of friction between rope strands.",
+          "evidenceId": null
+        },
+        {
+          "assertion": "Derived prediction: without friction, recoil from throwing an object is the only way NOVA can change its own horizontal motion.",
+          "evidenceId": null
+        }
+      ],
+      "centralQuestion": "If friction vanished for one minute, could NOVA even take a single step?",
+      "coreTopic": "Friction switched off: walking, gripping and knots fail",
+      "evidencePlan": [
+        {
+          "searchQuestion": "How does static friction enable walking and what happens on a frictionless surface?",
+          "sourceType": "TEXTBOOK"
+        },
+        {
+          "searchQuestion": "What role does friction play in holding knots tight?",
+          "sourceType": "PEER_REVIEWED_PAPER"
+        }
+      ],
+      "outline": [
+        "NOVA flips a 'friction off' switch; its pencil, its mug and NOVA itself start sliding down the slightly tilted desk",
+        "On the floor NOVA tries to walk: feet skate in place and the body goes nowhere",
+        "NOVA grabs the mug and squeezes; it squirts out of NOVA's hands like wet soap",
+        "NOVA's shoelaces slip loose and a rope knot slides apart on its own",
+        "NOVA throws a shoe backward, recoils forward and glides helplessly toward the wall with no way to stop"
+      ],
+      "rationale": "Review: passes. Clear rival expectation (gliding vs. stuck), Newton's third law decides it, NOVA's own actions trigger each failure and the shoe-recoil escape is an active payoff. Risk: 'no friction' is a widely covered premise, so originality is lowered; the recoil climax must stay central to differentiate it. Cheap props, single location.",
+      "suggestedScores": {
+        "channelFit": 19,
+        "costEfficiency": 5,
+        "evidencePotential": 14,
+        "interest": 22,
+        "originality": 12,
+        "visualPotential": 14
+      },
+      "title": "NOVA Turns Off Friction"
+    },
+    {
+      "angle": "Assumption: solid ice is denser than liquid water (no open hydrogen-bonded lattice). Rival expectation: only drinks change. Prediction: winter ice sinks, ponds fill from the bottom up, and deep ice may persist into summer without an insulating surface lid.",
+      "assertions": [
+        {
+          "assertion": "Known fact: ice floats because hydrogen bonding gives it an open crystal structure about 9% less dense than liquid water.",
+          "evidenceId": null
+        },
+        {
+          "assertion": "Known fact: in real lakes the surface ice layer insulates the water below, letting fish survive winter.",
+          "evidenceId": null
+        }
+      ],
+      "centralQuestion": "What happens to a pond if ice sinks instead of floating?",
+      "coreTopic": "Ice denser than water: ponds freeze from the bottom up",
+      "evidencePlan": [
+        {
+          "searchQuestion": "Why is ice less dense than liquid water and how does hydrogen bonding explain it?",
+          "sourceType": "UNIVERSITY_EXPLAINER"
+        },
+        {
+          "searchQuestion": "How does surface ice insulation protect lake ecosystems in winter?",
+          "sourceType": "GOVERNMENT_AGENCY"
+        }
+      ],
+      "outline": [
+        "NOVA drops an ice cube into a drink and it plunges to the bottom like a stone",
+        "At a winter pond, NOVA watches each new skin of surface ice crack off and sink, layer after layer",
+        "NOVA cuts a hole to help a fish, but the pond keeps freezing upward from the bed",
+        "In July NOVA chips at the still-frozen pond bottom while the surface water is warm",
+        "NOVA lays a floating board on the water as a makeshift lid and sees why floating ice keeps lakes alive"
+      ],
+      "rationale": "Review: angle corrected. The draft said 'density maximum removed', which is a different change; the premise is ice denser than water. The original ending was a passive explanation; NOVA now acts (cuts holes, adds a floating lid). Strong reversal, but the effect plays over seasons, so time-lapse cuts must stay legible. 'Frozen all summer' is a prediction for deep water, not a fact.",
+      "suggestedScores": {
+        "channelFit": 18,
+        "costEfficiency": 4,
+        "evidencePotential": 14,
+        "interest": 20,
+        "originality": 15,
+        "visualPotential": 12
+      },
+      "title": "What If Ice Sank?"
+    },
+    {
+      "angle": "Assumption: sound in air travels at about 1 m/s while light is unchanged. Rival expectation: just a long echo. Prediction: NOVA can outwalk its own voice, hear speech reversed when moving through it, and get large Doppler shifts at walking pace.",
+      "assertions": [
+        {
+          "assertion": "Known fact: sound travels about 343 m/s in air at 20 °C.",
+          "evidenceId": null
+        },
+        {
+          "assertion": "Known fact: a source moving faster than the sound it emits produces a shock-like cone, as with sonic booms.",
+          "evidenceId": null
+        }
+      ],
+      "centralQuestion": "If sound moved at walking pace, could NOVA outrun its own voice?",
+      "coreTopic": "Sound slowed to walking speed: outrunning your own voice",
+      "evidencePlan": [
+        {
+          "searchQuestion": "What determines the speed of sound in air?",
+          "sourceType": "TEXTBOOK"
+        },
+        {
+          "searchQuestion": "How does the Doppler effect and sonic boom formation work?",
+          "sourceType": "SPACE_AGENCY"
+        }
+      ],
+      "outline": [
+        "NOVA claps; seconds later the water in a cup across the room finally ripples",
+        "NOVA shouts, walks briskly ahead and hears nothing until it stops and its own shout catches up",
+        "Strolling slowly away from a beeping clock, NOVA hears the beep drop in pitch; walking back, it rises",
+        "NOVA sprints faster than sound; its footsteps pile up and arrive as one thump when it halts",
+        "NOVA restores normal sound and every delayed noise in the room arrives at once"
+      ],
+      "rationale": "Review: the draft gag of running away from the alarm and hearing a lower pitch was inconsistent; above 1 m/s NOVA would outrun the beep and hear nothing, so it is now slow walking. Removed the extra 'friend' character to save cost. Risk: the payoff is mostly audio and there are no captions, so each gag needs a visible cue (rippling cup, ear reaction). Clear rival outcome; Doppler physics is well sourced.",
+      "suggestedScores": {
+        "channelFit": 19,
+        "costEfficiency": 4,
+        "evidencePotential": 13,
+        "interest": 22,
+        "originality": 17,
+        "visualPotential": 12
+      },
+      "title": "NOVA Outruns Its Own Voice"
+    },
+    {
+      "angle": "Assumption: NOVA shrinks to ant size with the same body proportions. Rival expectation: just a scaled-down world. Prediction: by the square-cube law, falls become harmless, surface tension can trap NOVA in a water drop and NOVA loses heat fast.",
+      "assertions": [
+        {
+          "assertion": "Known fact: surface area scales with length squared and volume with length cubed, so small bodies have far more surface per mass.",
+          "evidenceId": null
+        },
+        {
+          "assertion": "Known fact: small insects survive falls from great heights because air drag dominates their low weight.",
+          "evidenceId": null
+        }
+      ],
+      "centralQuestion": "If NOVA shrank to ant size, would a drop of water be more dangerous than a fall?",
+      "coreTopic": "Shrinking to ant size: surface tension beats gravity",
+      "evidencePlan": [
+        {
+          "searchQuestion": "How does the square-cube law affect animal size, heat loss and fall survival?",
+          "sourceType": "UNIVERSITY_EXPLAINER"
+        },
+        {
+          "searchQuestion": "How do insects interact with water surface tension and how strong is it at small scales?",
+          "sourceType": "PEER_REVIEWED_PAPER"
+        }
+      ],
+      "outline": [
+        "NOVA presses a shrink button, falls off the table and lands gently unharmed",
+        "NOVA touches a water drop and gets stuck inside it like jelly",
+        "Trapped and wet, NOVA shivers violently as its tiny body loses heat fast",
+        "NOVA grabs a dry thread, hauls itself out and lifts a crumb many times its weight",
+        "NOVA grows back and drops a paper speck from the table to show it floats down unharmed"
+      ],
+      "rationale": "Review: well-sourced square-cube reversal (water deadlier than falling) with good gags, but shrinking is a very familiar premise and the effects are separate facts more than one escalating chain; originality kept low. Ending changed from a spoken summary to an active escape and demonstration. Being trapped by a drop depends on wetting, so it must be framed as a prediction.",
+      "suggestedScores": {
+        "channelFit": 18,
+        "costEfficiency": 4,
+        "evidencePotential": 14,
+        "interest": 20,
+        "originality": 10,
+        "visualPotential": 14
+      },
+      "title": "Tiny NOVA vs One Raindrop"
+    },
+    {
+      "angle": "Assumption: air is ten times denser at the same temperature, with breathing set aside for NOVA as a chosen simplification. Rival expectation: only breathing changes. Prediction: lift and drag rise tenfold, so big flapping wings may lift NOVA and falls slow down.",
+      "assertions": [
+        {
+          "assertion": "Known fact: aerodynamic lift and drag are proportional to air density.",
+          "evidenceId": null
+        },
+        {
+          "assertion": "Open question: tenfold density at the same temperature implies about 10 atm and toxic oxygen partial pressure; the scenario must state that breathing is set aside.",
+          "evidenceId": null
+        },
+        {
+          "assertion": "Derived prediction: terminal velocity scales with one over the square root of density, so it drops to about one third, not to a float.",
+          "evidenceId": null
+        }
+      ],
+      "centralQuestion": "If air were ten times thicker, could NOVA fly by flapping cardboard wings?",
+      "coreTopic": "Ten times denser air: flapping flight and slower falls",
+      "evidencePlan": [
+        {
+          "searchQuestion": "How does air density affect lift and drag in the lift equation?",
+          "sourceType": "SPACE_AGENCY"
+        },
+        {
+          "searchQuestion": "How does terminal velocity depend on air density?",
+          "sourceType": "TEXTBOOK"
+        }
+      ],
+      "outline": [
+        "NOVA turns the air-density dial; a thrown ball arcs short and slows quickly in the thick air",
+        "NOVA jumps from a high shelf holding an umbrella and drifts down gently instead of plunging",
+        "NOVA straps on huge cardboard wings, flaps hard and lifts a few centimetres off the floor",
+        "A desk fan's breeze shoves the winged NOVA across the room like a sail",
+        "NOVA resets the dial mid-flap and drops onto a cushion"
+      ],
+      "rationale": "Review: the draft had two physics errors. A ball cannot 'stall mid-air' (drag slows it, gravity still pulls), and a chair jump is too short to reach terminal speed, so no visible slow fall; fixed with an umbrella from a shelf. 'Same composition' at 10x density means about 10 atm and oxygen toxicity; now stated as a set-aside assumption. Flapping flight remains a prediction and is kept small.",
+      "suggestedScores": {
+        "channelFit": 18,
+        "costEfficiency": 4,
+        "evidencePotential": 12,
+        "interest": 21,
+        "originality": 16,
+        "visualPotential": 14
+      },
+      "title": "Can NOVA Fly in Thick Air?"
+    },
+    {
+      "angle": "Assumption: NOVA's eyes see only thermal infrared. Rival expectation: night-vision clarity. Prediction: windows look like solid walls with faint warm reflections, handprints glow and fade, and cold drinks look dark, because glass blocks thermal IR and objects glow by temperature.",
+      "assertions": [
+        {
+          "assertion": "Known fact: ordinary glass is largely opaque to long-wave thermal infrared.",
+          "evidenceId": null
+        },
+        {
+          "assertion": "Known fact: all objects emit thermal radiation depending on temperature, described by blackbody radiation.",
+          "evidenceId": null
+        },
+        {
+          "assertion": "Known fact: glass partly reflects long-wave infrared, so thermal cameras can show warm reflections in windows.",
+          "evidenceId": null
+        }
+      ],
+      "centralQuestion": "If NOVA could see only heat, why would windows suddenly look like walls?",
+      "coreTopic": "Thermal-infrared vision: glass goes opaque, handprints glow",
+      "evidencePlan": [
+        {
+          "searchQuestion": "Why is glass opaque to long-wave infrared radiation?",
+          "sourceType": "SPACE_AGENCY"
+        },
+        {
+          "searchQuestion": "How do thermal cameras detect temperature differences and blackbody emission?",
+          "sourceType": "UNIVERSITY_EXPLAINER"
+        }
+      ],
+      "outline": [
+        "NOVA puts on 'heat eyes' and the room turns into glowing blobs",
+        "NOVA walks straight into a window that now looks like a solid wall with its own faint glow in it",
+        "NOVA presses its hands on the wall and watches the glowing handprints slowly fade",
+        "A hot cup glows while a cold soda looks black; NOVA spots its own warm footprint trail",
+        "NOVA follows the fading footprints backward to find its lost keys, then swaps its eyes back"
+      ],
+      "rationale": "Review: strongest candidate. Clear rival (night-vision clarity vs. glass becoming a wall), motion from fading handprints, and NOVA's own body heat drives the gags. Ending changed from explanation to an active use of the footprint trail. Stylised thermal colour grade is cheap. Window reflection must be shown as partial, not a perfect mirror.",
+      "suggestedScores": {
+        "channelFit": 18,
+        "costEfficiency": 5,
+        "evidencePotential": 14,
+        "interest": 22,
+        "originality": 17,
+        "visualPotential": 15
+      },
+      "title": "NOVA Sees Only Heat"
+    },
+    {
+      "angle": "Assumption: electric signals in wires travel at 1 m/s in a simple battery circuit. Known fact: electrons already drift only fractions of a mm/s; the fast part is the field. Prediction: a long-wired lamp lights seconds after the switch and NOVA can outrun the signal.",
+      "assertions": [
+        {
+          "assertion": "Known fact: electron drift velocity in household wires is typically fractions of a millimetre per second.",
+          "evidenceId": null
+        },
+        {
+          "assertion": "Known fact: the electrical signal propagates as an electromagnetic wave at a large fraction of light speed.",
+          "evidenceId": null
+        }
+      ],
+      "centralQuestion": "If electricity's signal travelled at walking speed, how long would a light switch take?",
+      "coreTopic": "Electric signals at walking speed: delayed light switches",
+      "evidencePlan": [
+        {
+          "searchQuestion": "What is electron drift velocity versus signal propagation speed in wires?",
+          "sourceType": "UNIVERSITY_EXPLAINER"
+        },
+        {
+          "searchQuestion": "What is the velocity factor of electrical signals in copper cables?",
+          "sourceType": "TEXTBOOK"
+        }
+      ],
+      "outline": [
+        "NOVA flips a switch on a long wire; nothing happens and NOVA taps the bulb impatiently",
+        "NOVA races along the wire and reaches the lamp just before it flicks on",
+        "NOVA presses a wired doorbell across the yard and walks to the door before it rings",
+        "NOVA zooms into the wire and finds the electrons barely creeping, just as they always did",
+        "NOVA restores normal signal speed and shows the fast part was always the field, not the electrons"
+      ],
+      "rationale": "Review: removed the 'remote control races the signal' gag; remotes send infrared light, not wire signals, so it was false. Doorbell delay changed from minutes to seconds to match 1 m/s over a short wire. A DC battery circuit avoids AC wavelength complications. The double reversal is valuable; the risk is that the visible result is mostly waiting, so race gags must carry the motion.",
+      "suggestedScores": {
+        "channelFit": 17,
+        "costEfficiency": 5,
+        "evidencePotential": 13,
+        "interest": 19,
+        "originality": 18,
+        "visualPotential": 12
+      },
+      "title": "NOVA Races the Light Switch"
+    },
+    {
+      "angle": "Assumption: the Sun emits only green light at the same total power. Rival expectation: plants either thrive or starve at once. Prediction: colours collapse into green shades and plants keep photosynthesising but more slowly, since chlorophyll absorbs green weakly yet leaves still use it.",
+      "assertions": [
+        {
+          "assertion": "Known fact: chlorophyll absorbs mostly red and blue light and reflects more green.",
+          "evidenceId": null
+        },
+        {
+          "assertion": "Known fact: research shows leaves still use green light for photosynthesis, especially in deeper leaf layers.",
+          "evidenceId": null
+        }
+      ],
+      "centralQuestion": "If the Sun shone only green, would plants starve?",
+      "coreTopic": "Green-only sunlight: colours vanish, plants slow down",
+      "evidencePlan": [
+        {
+          "searchQuestion": "How efficiently do leaves use green light for photosynthesis?",
+          "sourceType": "PEER_REVIEWED_PAPER"
+        },
+        {
+          "searchQuestion": "What is the absorption spectrum of chlorophyll a and b?",
+          "sourceType": "TEXTBOOK"
+        }
+      ],
+      "outline": [
+        "NOVA swaps the Sun's filter and the whole world turns shades of green",
+        "A red apple looks nearly black; NOVA bites what it thinks is chocolate and gets a ketchup packet",
+        "NOVA sets two houseplants side by side, one under a hidden white lamp, and starts a time-lapse",
+        "Over the time-lapse the green-lit plant grows slower but keeps living",
+        "NOVA restores white sunlight and every colour snaps back"
+      ],
+      "rationale": "Review: a genuine open outcome decided by absorption spectra and research on green-light use. The draft let NOVA mostly watch; NOVA now runs a side-by-side test. Weakness: the main result is a slow growth difference with little motion and a monochrome palette, so the visual score is lowered. 'Grows slower' is a prediction; the efficiency claim needs the paper source.",
+      "suggestedScores": {
+        "channelFit": 17,
+        "costEfficiency": 4,
+        "evidencePotential": 13,
+        "interest": 18,
+        "originality": 17,
+        "visualPotential": 11
+      },
+      "title": "A Green-Only Sun"
+    }
+  ],
+  "version": 1
+}

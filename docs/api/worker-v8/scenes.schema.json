@@ -1,0 +1,254 @@
+{
+  "type" : "object",
+  "properties" : {
+    "visualStyle" : {
+      "type" : "string"
+    },
+    "mood" : {
+      "anyOf" : [ {
+        "type" : "string"
+      }, {
+        "type" : "null"
+      } ]
+    },
+    "scenes" : {
+      "type" : "array",
+      "items" : {
+        "type" : "object",
+        "properties" : {
+          "segmentIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "purpose" : {
+            "type" : "string"
+          },
+          "visualDescription" : {
+            "type" : "string"
+          },
+          "direction" : {
+            "type" : "string"
+          },
+          "transition" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "media" : {
+            "enum" : [ "IMAGE", "IMAGE_TO_VIDEO", "TEXT_TO_VIDEO", "PROCEDURAL_ANIMATION" ],
+            "type" : "string"
+          },
+          "alternatives" : {
+            "type" : "array",
+            "items" : {
+              "enum" : [ "IMAGE", "IMAGE_TO_VIDEO", "TEXT_TO_VIDEO", "PROCEDURAL_ANIMATION" ],
+              "type" : "string"
+            }
+          },
+          "subjectMotionRequired" : {
+            "type" : "boolean"
+          },
+          "priority" : {
+            "enum" : [ "OPTIONAL", "NORMAL", "CRITICAL" ],
+            "type" : "string"
+          },
+          "soundEvents" : {
+            "type" : "array",
+            "items" : {
+              "type" : "object",
+              "properties" : {
+                "id" : {
+                  "type" : "string"
+                },
+                "category" : {
+                  "enum" : [ "BGM", "FOLEY", "SFX", "AMBIENCE", "COMEDY_SFX", "TRANSITION_SFX", "SILENCE" ],
+                  "type" : "string"
+                },
+                "subjectAction" : {
+                  "type" : "string"
+                },
+                "mood" : {
+                  "anyOf" : [ {
+                    "type" : "string"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "searchTags" : {
+                  "type" : "array",
+                  "items" : {
+                    "type" : "string"
+                  }
+                },
+                "anchor" : {
+                  "type" : "object",
+                  "properties" : {
+                    "type" : {
+                      "enum" : [ "SCENE_START", "SCENE_END", "SEGMENT", "TRANSITION", "SCREEN_EVENT" ],
+                      "type" : "string"
+                    },
+                    "reference" : {
+                      "anyOf" : [ {
+                        "type" : "string"
+                      }, {
+                        "type" : "null"
+                      } ]
+                    }
+                  },
+                  "additionalProperties" : false,
+                  "required" : [ "type", "reference" ]
+                },
+                "estimatedOffsetMs" : {
+                  "type" : "integer"
+                },
+                "durationMs" : {
+                  "anyOf" : [ {
+                    "type" : "integer"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "suggestedGainDb" : {
+                  "anyOf" : [ {
+                    "type" : "integer"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "priority" : {
+                  "enum" : [ "OPTIONAL", "NORMAL", "CRITICAL" ],
+                  "type" : "string"
+                },
+                "portrayal" : {
+                  "enum" : [ "REALISTIC", "STYLISTIC" ],
+                  "type" : "string"
+                }
+              },
+              "additionalProperties" : false,
+              "required" : [ "id", "category", "subjectAction", "mood", "searchTags", "anchor", "estimatedOffsetMs", "durationMs", "suggestedGainDb", "priority", "portrayal" ]
+            }
+          },
+          "shots" : {
+            "type" : "array",
+            "items" : {
+              "type" : "object",
+              "properties" : {
+                "segmentIds" : {
+                  "type" : "array",
+                  "items" : {
+                    "type" : "string"
+                  }
+                },
+                "imagePrompt" : {
+                  "type" : "string"
+                },
+                "videoPrompt" : {
+                  "type" : "string"
+                },
+                "characters" : {
+                  "type" : "array",
+                  "items" : {
+                    "type" : "object",
+                    "properties" : {
+                      "characterId" : {
+                        "type" : "string"
+                      },
+                      "version" : {
+                        "type" : "string"
+                      },
+                      "view" : {
+                        "enum" : [ "MULTI_VIEW", "FRONT", "FRONT_THREE_QUARTER", "SIDE", "BACK_THREE_QUARTER", "BACK" ],
+                        "type" : "string"
+                      },
+                      "pose" : {
+                        "type" : "string"
+                      },
+                      "action" : {
+                        "type" : "string"
+                      }
+                    },
+                    "additionalProperties" : false,
+                    "required" : [ "characterId", "version", "view", "pose", "action" ]
+                  }
+                },
+                "mustNot" : {
+                  "type" : "array",
+                  "items" : {
+                    "type" : "string"
+                  }
+                },
+                "transitionFrames" : {
+                  "type" : "integer"
+                }
+              },
+              "additionalProperties" : false,
+              "required" : [ "segmentIds", "imagePrompt", "videoPrompt", "characters", "mustNot", "transitionFrames" ]
+            }
+          }
+        },
+        "additionalProperties" : false,
+        "required" : [ "segmentIds", "purpose", "visualDescription", "direction", "transition", "media", "alternatives", "subjectMotionRequired", "priority", "soundEvents", "shots" ]
+      }
+    },
+    "pauses" : {
+      "type" : "array",
+      "items" : {
+        "type" : "object",
+        "properties" : {
+          "afterSegmentId" : {
+            "type" : "string"
+          },
+          "ms" : {
+            "type" : "integer"
+          },
+          "purpose" : {
+            "type" : "string"
+          }
+        },
+        "additionalProperties" : false,
+        "required" : [ "afterSegmentId", "ms", "purpose" ]
+      }
+    },
+    "subtitleEmphasis" : {
+      "type" : "array",
+      "items" : {
+        "type" : "string"
+      }
+    },
+    "thumbnail" : {
+      "anyOf" : [ {
+        "type" : "object",
+        "properties" : {
+          "shotNumber" : {
+            "type" : "integer"
+          },
+          "expression" : {
+            "type" : "string"
+          },
+          "words" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "additionalProperties" : false,
+        "required" : [ "shotNumber", "expression", "words" ]
+      }, {
+        "type" : "null"
+      } ]
+    },
+    "riskNotes" : {
+      "type" : "array",
+      "items" : {
+        "type" : "string"
+      }
+    }
+  },
+  "additionalProperties" : false,
+  "required" : [ "visualStyle", "mood", "scenes", "pauses", "subtitleEmphasis", "thumbnail", "riskNotes" ]
+}

@@ -684,6 +684,33 @@ class AttemptPipelineExecutionIT {
                 + "AND kind = 'TTS'", Object.class, id);
     }
 
+    @Test
+    void aFoleyOmissionDecisionIsBoundToTheHeldEditAndDoesNotDispatch() throws Exception {
+        long id = request("3000", spec(null));
+        try {
+            long step = jdbc.queryForObject("SELECT id FROM production_step WHERE production_request_id = ? "
+                    + "AND stage = 'RENDER'", Long.class, id);
+            String code = com.aistudio.production.edit.EditTasks.REVIEW;
+            String subject = "edit-foley:" + "a".repeat(64) + ":" + "b".repeat(64);
+            jdbc.update("UPDATE production_step SET status = 'RETRY_WAIT', last_error_code = ? WHERE id = ?", code, step);
+            jdbc.update("INSERT INTO production_hold (production_request_id, production_step_id, hold_code, "
+                    + "subject_sha256, subject_ref) VALUES (?, ?, ?, SHA2(?, 256), ?)", id, step, code, subject, subject);
+            assertThat(holds.view(id).approvable()).isTrue();
+            long actor = actorId(id);
+            assertThatThrownBy(() -> holds.resolve(id, actor, code, "0".repeat(64), true, "stale edit"))
+                    .isInstanceOf(com.aistudio.shared.api.ApiException.class);
+            holds.resolve(id, actor, code, holds.view(id).subjectSha256(), true, "omit the unmatched sound");
+            assertThat(holds.approval(id, code, subject)).isNotNull();
+            assertThat(holds.approval(id, code, subject + "changed")).isNull();
+            assertThat(holds.view(id)).isNull();
+            assertThat(suppliers.sent).isEmpty();
+            assertThat(events(id)).isZero();
+        } finally {
+            jdbc.update("UPDATE production_request SET cancel_requested_at = UTC_TIMESTAMP(6), status = 'CANCELLED' "
+                    + "WHERE id = ?", id);
+        }
+    }
+
     /** A person decides about exactly what is held; the decision never counts for another subject or twice. */
     @Test
     void aHeldSubjectIsDecidedByAPersonAndOnlyThenContinues() throws Exception {

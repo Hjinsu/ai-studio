@@ -63,12 +63,15 @@ final class RealQc {
             List<SceneEvidence> scenes, CueSheet.Resolution cues, java.util.Set<String> approvedMotion) {
         List<String> failures = new ArrayList<>();
         Map<String, Object> measured = new LinkedHashMap<>();
+        boolean exceedsMaxDuration = expectedMs > maxMs;
         try {
-            measured.put("probe", composer.verify(mp4Alias, expectedMs));
+            var probe = composer.verify(mp4Alias, expectedMs);
+            measured.put("probe", probe);
+            exceedsMaxDuration |= ((Number) probe.get("durationMs")).intValue() > maxMs;
         } catch (MediaFailure e) {
             failures.add("QC_OUTPUT_SPEC");
         }
-        if (expectedMs < minMs || expectedMs > maxMs) {
+        if (expectedMs < minMs || exceedsMaxDuration) {
             failures.add("QC_DURATION_OUT_OF_RANGE");
         }
         var loudness = tools.ffmpeg(Purpose.DECODE_QC, List.of("-hide_banner", "-nostats", "-i", mp4Alias, "-map", "0:a:0",

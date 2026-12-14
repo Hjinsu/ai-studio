@@ -10,7 +10,13 @@ export function useProductionMedia(request: ProductionRequestDetail) {
   return useQuery({
     queryKey: [...mediaKey(request.id), terminal],
     queryFn: () => getProductionMedia(request.id),
-    refetchInterval: terminal ? false : POLL_MS,
+    refetchInterval: (query) => {
+      if (!terminal) return POLL_MS
+      const status = query.state.data?.delivery?.status
+      return request.status === 'SUCCEEDED' && status && status !== 'DELIVERED' && status !== 'INELIGIBLE'
+        ? 15_000
+        : false
+    },
     retry: (failures, error) => !(error instanceof ApiError && error.status === 404) && failures < 2,
   })
 }

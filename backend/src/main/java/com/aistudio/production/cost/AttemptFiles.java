@@ -101,6 +101,10 @@ class AttemptFiles {
         }
     }
 
+    String storedProofSha256(Attempt attempt) {
+        return require(attempt).executionProofSha256();
+    }
+
     Proof proof(Attempt attempt) {
         var item = require(attempt);
         if (!PlanningJson.matches(item.executionProofJson(), item.executionProofSha256())) {

@@ -464,7 +464,8 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
             if (mediaItemId != null) {
                 var frozen = media.lock(requestId, operation.productionStepId(), mediaItemId);
                 if (evidence == null || evidence.outcome() == Outcome.RESULT_ADOPTED
-                        || frozen.executionProofSha256() != null) {
+                        || frozen.executionProofSha256() != null
+                        || (operation.dispatched() && operation.evidenceHash() == null)) {
                     throw new ApiException(ErrorCode.INVALID_STATE_TRANSITION, "Use the media recovery path.");
                 }
             }
@@ -747,6 +748,8 @@ public class ProductionCostService implements ProductionCostPort, MediaEffectPor
                         supplier.retrieve(job, recovery.charge(), recovery.cancelled()));
             };
         } catch (RuntimeException e) {
+            // The queue identity stays attached for another read. No charge is known until retrieval yields proof.
+            quarantine(operation);
             return replay;
         }
     }

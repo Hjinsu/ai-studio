@@ -18,7 +18,11 @@ public interface MediaStageWork {
         }
     }
 
-    record Result(Outcome outcome, String code) {}
+    record Result(Outcome outcome, String code, String subject) {
+        public Result(Outcome outcome, String code) {
+            this(outcome, code, null);
+        }
+    }
 
     Result execute(Context context);
 

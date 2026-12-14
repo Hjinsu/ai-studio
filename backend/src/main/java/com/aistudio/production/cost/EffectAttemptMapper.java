@@ -114,6 +114,20 @@ interface EffectAttemptMapper {
     @Select(ATTEMPT + " WHERE o.id = #{id}")
     Attempt byId(long id);
 
+    @Select("SELECT last_error_code FROM production_step WHERE id = #{id}")
+    String stepError(long id);
+
+    @Select("SELECT dispatched_at FROM provider_operation WHERE id = #{id}")
+    java.time.Instant dispatchedAt(long id);
+
+    @Select("""
+            SELECT JSON_UNQUOTE(JSON_EXTRACT(details_json, '$.fingerprint'))
+            FROM audit_event WHERE entity_type = 'production_charge_command' AND entity_id = #{keyHash}
+              AND action IN ('PRODUCTION_EFFECT_CHARGE_VERIFIED', 'PRODUCTION_EFFECT_CHARGE_REPLAYED')
+            LIMIT 1
+            """)
+    String chargeCommandFingerprint(String keyHash);
+
     /** The newest applied, adopted result of a logical target of the request, whichever step produced it. */
     @Select(ATTEMPT + """
              WHERE o.production_request_id = #{requestId} AND o.logical_target = #{target}
@@ -184,4 +198,36 @@ interface EffectAttemptMapper {
             """)
     Verdict verdict(@Param("operationId") long operationId, @Param("result") String result,
             @Param("revision") String revision, @Param("policy") long policy, @Param("reviewer") String reviewer);
+
+    @Select("""
+            SELECT EXISTS(SELECT 1 FROM production_media_item WHERE production_request_id = #{requestId}
+                AND kind = 'PROFILE' AND BINARY input_sha256 = BINARY SHA2(input_json,256)
+                AND BINARY JSON_VALUE(input_json,'$.prompts.expertPrompts.version') IN (BINARY 'ifnova-expert-prompts-8-1', BINARY 'ifnova-expert-prompts-8-2'))
+            """)
+    boolean scoredV8(long requestId);
+
+    @Select("""
+            SELECT CAST(JSON_VALUE(details_json, '$.score') AS SIGNED)
+            FROM audit_event WHERE entity_type = 'production_effect_grade' AND entity_id = #{verdictId}
+                AND actor_type = 'SYSTEM' AND action = 'V8_EFFECT_QUALITY'
+            ORDER BY id LIMIT 1
+            """)
+    Integer grade(long verdictId);
+
+    @Select("""
+            SELECT v.operation_id, JSON_VALUE(a.details_json, '$.evidence') AS evidence,
+                   v.detail_sha256 FROM production_effect_verdict v
+            JOIN provider_operation p ON p.id = v.operation_id
+            JOIN audit_event a ON a.entity_type = 'production_effect_grade' AND a.entity_id = CAST(v.id AS CHAR)
+                AND a.actor_type = 'SYSTEM' AND a.action = 'V8_EFFECT_QUALITY'
+            WHERE p.production_request_id = #{requestId} AND p.production_step_id = #{stepId}
+                AND p.logical_target = #{target} AND p.input_generation = #{generation}
+                AND p.status = 'SETTLED' AND p.receipt_outcome = 'RESULT_ADOPTED' AND p.applied_at IS NOT NULL
+                AND v.outcome = 'PASS' AND v.revision_sha256 = #{revision} AND v.policy_generation = #{policy}
+                AND v.reviewer = #{reviewer} AND p.input_sha256 = #{input}
+            ORDER BY CAST(JSON_VALUE(a.details_json, '$.score') AS SIGNED) DESC, p.retry_no ASC
+            """)
+    java.util.List<Rated> rankedQuality(long requestId, long stepId, String target, int generation,
+            String revision, long policy, String reviewer, String input);
+    record Rated(long operationId, String evidence, String detailSha256) {}
 }

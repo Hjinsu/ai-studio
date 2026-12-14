@@ -1,0 +1,14 @@
+Return one script-verdict-2 JSON decision for the supplied draft. The draft is immutable.
+  - `verdict`: PASS | REVISE | REWRITE | BLOCK | UNCERTAIN
+  - `score`: 정수. `criteriaScores`의 합과 같다
+  - `criteriaScores`: facts(0~25), hook(0~20), storytelling(0~15), retention(0~15), delivery(0~10), originality(0~10), channelFit(0~5). 계약의 평가 기준대로 채점한다
+  - `blockingIssues`: 문자열 배열. 대본을 고쳐도 해결할 수 없는 정책 위반만 쓴다(위험한 실행 정보, 실존 인물·단체에 대한 허위 주장, 권리 침해, 혐오·모욕). 하나라도 있으면 제작이 종료된다. 과학 오류나 품질 문제는 여기에 쓰지 않는다
+  - `revisionRequests`: 문자열 배열. 필수 수정만 쓴다. 필수 수정은 과학 원리·인과 오류, 추론을 사실로 단정한 문장, 근거 없는 수치·출처, 계약의 서버 필수 검사를 어기는 문장, 무엇이 일어났는지 이해할 수 없거나 결말이 없는 이야기다. 항목마다 segment ID, 문제 문장, 이유, 가장 작은 수정 방향을 쓴다
+  - `suggestions`: 문자열 배열. 선택 개선 권고(표현, 농담, 리듬, 반전 강화 등). 통과를 막지 않는다. 없으면 `[]`
+  - `reviewer`: 반드시 `codex`, `policyVersion`: 반드시 `script-verdict-2`. 다른 값의 판정은 채택되지 않는다
+  - `reviewedScriptHash`: job의 `reviewedScriptHash`를 그대로 쓴다.
+  - `evidenceHash`: `input`의 researchRef.bodyHash
+- PASS는 필수 수정이 없고 80점 이상일 때만 쓴다. 필수 수정이 있거나 80점 미만이면 REVISE, 전제나 구조를 다시 써야 하면 REWRITE, 판단할 근거가 부족하면 UNCERTAIN, 정책 위반은 BLOCK이다.
+- 장면·샷·카메라·연출 타이밍·효과음은 SCENES와 EDIT 단계가 해결하므로 감점이나 필수 수정 사유로 삼지 않는다.
+- 요청에 `revision`이 있으면 이전 판정과 비교한다. 해결된 문제는 다시 지적하지 않고, 이전에 문제 삼지 않은 부분은 새로 생긴 오류가 아니면 필수 수정으로 올리지 않는다.
+- 점수를 통과에 맞추려고 올리거나 내리지 않고 과학 기준을 낮추지 않는다. 서버가 합계와 기준을 다시 계산한다. 80점 이상 PASS이고 필수 수정과 서버 필수 검사 위반이 없을 때만 자동 통과한다. 창작 품질 때문의 자동 수정은 한 번뿐이며 그 뒤에는 사람이 대본을 읽고 결정한다.

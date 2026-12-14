@@ -1,0 +1,56 @@
+{
+  "schema": "guidance-pack-1",
+  "id": "youtube-agent",
+  "version": "yt-agent-guidance-1+a2feb21",
+  "use": {
+    "SCRIPT": [
+      "script.md"
+    ]
+  },
+  "sources": [
+    {
+      "repository": "https://github.com/Jakeschincariol/youtube-agent-skill",
+      "commit": "a2feb2104981a375ffd4f87ee04f4f5344ac43c6",
+      "version": "1.0.0",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "skills/yt-script/SKILL.md",
+          "blob": "4b41cf186df4371dea7d8f8326dffc2e1cef2058"
+        },
+        {
+          "path": "skills/yt-script/hooks.json",
+          "blob": "767e0b0203e5674a919b8f86f95822764e4a3f49"
+        },
+        {
+          "path": "skills/yt-package/SKILL.md",
+          "blob": "d782ce2cc4c2d731af87c0a1a0f2fef566681db3"
+        },
+        {
+          "path": "skills/yt-seo/SKILL.md",
+          "blob": "39710651c4c5c7e4e6d5462489246c66afdb7165"
+        },
+        {
+          "path": "LICENSE",
+          "blob": "ac31f09aba721de8d139c7bef3d5024421426472"
+        }
+      ]
+    }
+  ],
+  "extracted": {
+    "script.md": "yt-script SKILL.md (opening jobs, shape, sourcing rule) and hooks.json (shape and failure of 14 of 21 formulas)"
+  },
+  "notExtracted": [
+    "yt-package and yt-seo (METADATA publishing is outside the Worker stages; pinned for a later pack)",
+    "hookscore.py and every tool or shell instruction",
+    "voice.md and the question-the-user flow",
+    "150 words per minute and the 15-second hook timing (IFNOVA and the server's length rules win)",
+    "hook panels, scores, alternatives and the closing question",
+    "match regular expressions of hooks.json",
+    "formulas needing a named person, insider access, own experiment, screenshot or tool stack"
+  ],
+  "files": {
+    "script.md": "1dfc3dcbfebd0a574947049a2e1f1383a703c231571305cde5e1651e5a1cd51a",
+    "NOTICE": "da03553a5ef9bc12745a23c1dcf08b83f5ea2b9a24b9e5d27895c099d4034fe9"
+  }
+}

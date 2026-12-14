@@ -61,6 +61,21 @@ class ResearchReviewTest {
     }
 
     @Test
+    void expertReviewedResearchMayRephraseTheQuestionButMustReferToHeldSources() {
+        var paraphrased = new Research("What if we encountered a neutron star fragment?",
+                base.angle(), base.investigations(), base.claims(), base.sources(), base.limitations(),
+                base.scriptClaimIds());
+        assertThat(blocks(review(paraphrased))).contains("RESEARCH_INPUT_MISMATCH");
+        assertThat(blocks(REVIEW.review(ProductionStage.RESEARCH, input, paraphrased, true))).isEmpty();
+
+        var broken = withSources(sources -> {
+            sources.set(0, replaceUrl(sources.getFirst(), "http://localhost/hidden"));
+            return sources;
+        });
+        assertThat(blocks(REVIEW.review(ProductionStage.RESEARCH, input, broken, true))).contains("SOURCE_URL_INVALID");
+    }
+
+    @Test
     void oneSufficientSourceIsEnoughAndCountsAreNotEnforced() {
         // keep a single document and a single core fact supported by it
         Source only = base.sources().getFirst();

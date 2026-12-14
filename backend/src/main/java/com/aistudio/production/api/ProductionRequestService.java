@@ -69,6 +69,14 @@ class ProductionRequestService {
     private final boolean attemptFakeSuppliers;
     private final com.aistudio.production.execution.ProductionHolds holds;
     private final com.aistudio.production.media.product.CharacterReferences references;
+    private final org.springframework.beans.factory.ObjectProvider<com.aistudio.production.localworker.LocalWorkerGrants> localWorker;
+    /** New requests freeze ifnova-expert-prompts-5 and collect research evidence when this is on (V2-05C). */
+    private final boolean researchEvidence;
+    private final boolean v8Prompts;
+    private final com.aistudio.budget.BudgetUsageService budgetUsage;
+    private final com.aistudio.budget.ExchangeRateService rates;
+    private final java.time.Clock clock;
+    private final com.aistudio.production.research.ResearchEvidence evidence;
 
     ProductionRequestService(ProductionRequestMapper mapper, ChannelService channels,
             BudgetControlLock control, LockRetryingTransactions transactions, ProductionDiscoveryMapper discovery,
@@ -79,7 +87,24 @@ class ProductionRequestService {
             @Value("${ai-studio.production.media.daily-request-limit:1}") int dailyRequestLimit,
             @Value("${ai-studio.production.media.attempt-fake-suppliers:false}") boolean attemptFakeSuppliers,
             com.aistudio.production.execution.ProductionHolds holds,
-            com.aistudio.production.media.product.CharacterReferences references) {
+            com.aistudio.production.media.product.CharacterReferences references,
+            org.springframework.beans.factory.ObjectProvider<com.aistudio.production.localworker.LocalWorkerGrants> localWorker,
+            @Value("${ai-studio.production.research.collection.enabled:false}") boolean researchEvidence,
+            com.aistudio.production.research.ResearchEvidence evidence,
+            @Value("${ai-studio.production.worker.v8-prompts:false}") boolean v8Prompts,
+            @Value("${ai-studio.local-worker.cli.structured-output:false}") boolean structuredOutput,
+            com.aistudio.budget.BudgetUsageService budgetUsage, com.aistudio.budget.ExchangeRateService rates,
+            java.time.Clock clock) {
+        this.budgetUsage = budgetUsage;
+        this.rates = rates;
+        this.clock = clock;
+        if (v8Prompts && (!researchEvidence || !structuredOutput)) {
+            throw new IllegalArgumentException("V8 requires structured output and server-collected research evidence");
+        }
+        this.v8Prompts = v8Prompts;
+        this.researchEvidence = researchEvidence;
+        this.evidence = evidence;
+        this.localWorker = localWorker;
         this.holds = holds;
         this.references = references;
         this.attemptFakeSuppliers = attemptFakeSuppliers;
@@ -230,16 +255,24 @@ class ProductionRequestService {
                                         : realMedia.supplierMode());
                         // A-H02: the final Worker instructions and TTS styles of this request are frozen now.
                         if (attempts) {
-                            base = base.withReferences(references.load()); // the instructions list them
+                            base = base.withReferences(references.load("ifnova".equals(base.contentStrategy())));
                         }
-                        profile = base.withPrompts(attempts
-                                ? com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base)
-                                : com.aistudio.production.worker.WorkerInstructions.freeze(base));
+                        var prompts = attempts
+                                ? com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base, researchEvidence, v8Prompts)
+                                : com.aistudio.production.worker.WorkerInstructions.freeze(base);
+                        profile = base.withPrompts(com.aistudio.production.worker.WorkerInstructions.withChannelContext(
+                                prompts, com.aistudio.channel.ChannelPrompts.from(options),
+                                planningBudget(channelId, type, request.limitKrw(), base.supplierMode(), attempts)));
                     } else {
                         profile = media.snapshot(configId, channel.language());
                     }
                     if (profiles.insert(request.id(), PlanningJson.encode(profile)) != 1) {
                         throw new IllegalStateException("Cannot freeze the request media profile");
+                    }
+                    var grants = localWorker.getIfAvailable();
+                    if (attempts && grants != null && profile instanceof RealMediaProfile frozen
+                            && (attemptFakeSuppliers || frozen.supplierMode() == RealMediaProfile.SupplierMode.REAL)) {
+                        grants.grantAtStart(request.id(), actorId, attemptFakeSuppliers);
                     }
                 }
                 return new Created(request, false);
@@ -251,6 +284,31 @@ class ProductionRequestService {
             }
             return replay(previous, hash);
         }
+    }
+
+    private java.util.Map<String, Object> planningBudget(long channel, String type, BigDecimal limit,
+            RealMediaProfile.SupplierMode mode, boolean attempts) {
+        BigDecimal available = budgetUsage.currentUsage(channel).stream()
+                .filter(bucket -> bucket.policy().contentType() == null || type.equals(bucket.policy().contentType()))
+                .map(com.aistudio.budget.BudgetUsageService.UsageBucket::remainingKrw)
+                .reduce(limit, BigDecimal::min).max(BigDecimal.ZERO);
+        var at = clock.instant();
+        var prices = realMedia.planningPrices().stream().map(sku -> {
+            var item = new java.util.LinkedHashMap<String, Object>();
+            item.put("sku", sku.sku());
+            item.put("priceVersion", sku.priceVersion());
+            item.put("currency", sku.currency());
+            item.put("unitPrices", sku.unitPrices().entrySet().stream().collect(java.util.stream.Collectors.toMap(
+                    entry -> entry.getKey().name(), entry -> entry.getValue().toPlainString())));
+            item.put("validUntil", sku.validUntil().toString());
+            item.put("dispatchable", sku.dispatchBlocker(at) == null);
+            rates.reservationRate(sku.currency(), at).ifPresent(rate ->
+                    item.put("reservationKrwPerUnit", rate.toPlainString()));
+            return item;
+        }).toList();
+        return java.util.Map.of("capturedAt", at.toString(), "limitKrw", limit.toPlainString(),
+                "availableKrw", available.toPlainString(), "supplierMode", mode.name(),
+                "attemptBased", attempts, "wanSeconds", List.of(5, 10), "prices", prices);
     }
 
     /** The channel row is locked, so two creations of the same day cannot both find room. */
@@ -294,6 +352,12 @@ class ProductionRequestService {
     }
 
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    /** V2-05C: the evidence packs collected for the request, newest decision last; never the document text. */
+    public List<com.aistudio.production.research.ResearchEvidence.PackView> evidence(long actorId, long id) {
+        requireOwner(mapper.byId(id), actorId);
+        return evidence.view(id);
+    }
+
     public ProductionRequestController.Discovery discovery(long actorId, long id) {
         var request = requireOwner(mapper.byId(id), actorId);
         var batch = requireBatch(id);
@@ -338,7 +402,7 @@ class ProductionRequestService {
         return new ProductionRequestController.Hold(hold.stage(), hold.code(), hold.subject(), hold.subjectSha256(),
                 hold.approvable(), script == null ? null : json.readTree(script.scriptJson()),
                 script == null || script.verdictJson() == null ? null : json.readTree(script.verdictJson()),
-                hold.assetIds().stream().map(String::valueOf).toList());
+                hold.assetIds().stream().map(String::valueOf).toList(), hold.requiredChecks());
     }
 
     ProductionRequestController.Detail decideHold(long actorId, long id, String code, String subjectSha256,
@@ -386,6 +450,14 @@ class ProductionRequestService {
                 usage.recognizedKrw().toPlainString(), steps, workerStatus(request, steps));
     }
 
+    private WorkerReason evidenceReason(long requestId) {
+        return switch (evidence.status(requestId).state()) {
+            case PENDING -> WorkerReason.EVIDENCE_COLLECTING;
+            case UNAVAILABLE -> WorkerReason.EVIDENCE_UNAVAILABLE;
+            default -> null;
+        };
+    }
+
     private WorkerStatus workerStatus(ProductionRequestMapper.Request request, List<ProductionRequestMapper.Step> steps) {
         if (!RealMediaProfile.workerPipeline(request.pipelineVersion()) || request.cancelRequestedAt() != null
                 || (request.status() != ProductionStatus.RUNNING && request.status() != ProductionStatus.QUEUED)) {
@@ -407,6 +479,8 @@ class ProductionRequestService {
             reason = WorkerReason.INSTRUCTIONS_UNAVAILABLE;
         } else if (first.attempts() >= ExecutionProperties.MAX_ATTEMPTS) {
             reason = WorkerReason.ATTEMPTS_EXHAUSTED;
+        } else if (first.stage() == ProductionStage.SELECT && evidenceReason(request.id()) != null) {
+            reason = evidenceReason(request.id());
         } else if (first.stage() == ProductionStage.SELECT
                 && discoveryView(request, requireBatch(request.id())).awaitingSelection()) {
             reason = WorkerReason.WAITING_FOR_SELECTION;

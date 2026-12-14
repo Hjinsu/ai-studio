@@ -17,7 +17,7 @@ public record WorkerDiscoveryRequest(Input discovery, long channelId, String con
         evaluationCriteria = List.copyOf(evaluationCriteria);
         BigDecimal limit = new BigDecimal(limitKrw);
         if (channelId < 1 || concept == null || concept.isBlank() || targetProductions < 1
-                || limit.compareTo(ProductionMediaBudget.requestLimit(limit)) != 0
+                || limit.signum() < 0
                 || discovery.candidateCount() < ProductionDiscovery.MIN_CANDIDATES
                 || discovery.candidateCount() > ProductionDiscovery.MAX_CANDIDATES) {
             throw new IllegalArgumentException("Invalid discovery snapshot");

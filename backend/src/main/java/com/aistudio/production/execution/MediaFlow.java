@@ -119,8 +119,8 @@ class MediaFlow {
         if (profile.contentStrategy() == null) {
             return null;
         }
-        return com.aistudio.production.content.ContentStrategies.find(profile.contentStrategy())
-                .filter(pack -> pack.sha256().equals(profile.contentStrategySha256())).isPresent()
+        return com.aistudio.production.content.ContentStrategies.find(profile.contentStrategy(),
+                profile.contentStrategySha256()).isPresent()
                         ? null : "MEDIA_STRATEGY_CHANGED";
     }
 

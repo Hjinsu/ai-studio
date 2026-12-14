@@ -77,6 +77,17 @@ public class AdminAccountService {
         audit.record(Actor.cli(), "AUTH_PASSWORD_RESET", "ADMIN_USER", user.id(), Map.of("login", login));
     }
 
+    public Actor verifyOperatingWorkerAdministrator(String login, char[] password) {
+        AdminUser user = mapper.findByLogin(PasswordPolicy.normalizeLogin(login));
+        if (user == null || !user.enabled() || !"ADMIN".equals(user.role())
+                || !encoder.matches(CharBuffer.wrap(password), user.passwordHash())) {
+            audit.record(Actor.cli(), "OPERATING_WORKER_AUTH_DENIED", AuditService.Outcome.DENIED,
+                    "app_installation", null, null, Map.of());
+            throw new AdminCommandRejected("Administrator authentication failed");
+        }
+        return Actor.admin(user.id());
+    }
+
     @Transactional
     public Instant recordSuccessfulLogin(long adminId, String ip) {
         Instant now = clock.instant();

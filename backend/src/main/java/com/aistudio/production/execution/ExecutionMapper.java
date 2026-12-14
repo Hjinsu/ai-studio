@@ -18,6 +18,12 @@ import com.aistudio.production.contract.StepStatus;
  */
 @Mapper
 interface ExecutionMapper {
+    @Select("""
+            SELECT EXISTS(SELECT 1 FROM request_automation_grant
+                WHERE production_request_id = #{requestId} AND mode = 'REAL')
+            """)
+    boolean realAutomationManaged(long requestId);
+
     String DISCOVERY_PIPELINE = "v2-discovery-1";
     String PLANNING_PIPELINE = "v2-planning-1";
 

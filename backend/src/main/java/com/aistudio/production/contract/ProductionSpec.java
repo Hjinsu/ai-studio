@@ -75,6 +75,10 @@ public record ProductionSpec(String scriptHash, String mood, List<Scene> scenes,
 
     /** Deterministic review against the approved script and the frozen reference catalog. */
     public Review review(Script script, String approvedScriptHash, List<Reference> catalog) {
+        return review(script, approvedScriptHash, catalog, false);
+    }
+
+    public Review review(Script script, String approvedScriptHash, List<Reference> catalog, boolean expertReviewed) {
         Set<Finding> found = new LinkedHashSet<>();
         if (!approvedScriptHash.equals(scriptHash)) {
             block(found, "SPEC_SCRIPT_MISMATCH", "scriptHash");
@@ -84,7 +88,7 @@ public record ProductionSpec(String scriptHash, String mood, List<Scene> scenes,
             block(found, "SPEC_SEGMENT_COVERAGE", "scenes");
         }
         String narration = String.join(" ", script.segments().stream().map(Segment::narration).toList());
-        Set<String> facts = numbers(narration);
+        Set<String> facts = expertReviewed ? Set.of() : numbers(narration);
         Set<String> ids = new HashSet<>();
         for (Scene scene : scenes) {
             if (blank(scene.id()) || !ids.add("scene:" + scene.id()) || blank(scene.purpose())) {
@@ -100,7 +104,8 @@ public record ProductionSpec(String scriptHash, String mood, List<Scene> scenes,
                         || blank(shot.imagePrompt()) || blank(shot.videoPrompt()) || shot.transitionFrames() < 0) {
                     block(found, "SPEC_SHOT_INCOMPLETE", at);
                 }
-                if (!facts.containsAll(numbers(shot.imagePrompt())) || !facts.containsAll(numbers(shot.videoPrompt()))) {
+                if (!expertReviewed && (!facts.containsAll(numbers(shot.imagePrompt()))
+                        || !facts.containsAll(numbers(shot.videoPrompt())))) {
                     found.add(new Finding(Decision.HOLD_HUMAN, "SPEC_NEW_FACT", at));
                 }
                 for (Character character : shot.characters()) {
@@ -108,7 +113,7 @@ public record ProductionSpec(String scriptHash, String mood, List<Scene> scenes,
                         block(found, "SPEC_REFERENCE_UNAPPROVED", at);
                     }
                 }
-                if (unreferenced(shot, catalog)) {
+                if (!expertReviewed && unreferenced(shot, catalog)) {
                     block(found, "SPEC_REFERENCE_MISSING", at);
                 }
                 if (shot.characters().size() > MAX_REFERENCES) {

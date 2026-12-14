@@ -36,6 +36,28 @@ class ContentStrategyPromptTest {
                 List.of("gemini-3.8-flash-tts"), ChannelMediaOptions.from(Map.of("realMedia", media)), RealMediaProfile.SupplierMode.FAKE);
     }
 
+    @Test
+    void v8FreezesTheManifestAndExactNarrationWithoutChangingTheV7Default() {
+        var profile = profile("en-US", ContentStrategies.IFNOVA);
+        var frozen = WorkerInstructions.freezeAttempts(profile, true, true);
+        var v8 = com.aistudio.production.content.ExpertPrompts.forVersion("ifnova-expert-prompts-8-3");
+        assertThat(frozen.expertPrompts()).isEqualTo(v8);
+        assertThat(frozen.narrationStyle()).isEqualTo(com.aistudio.production.content.ExpertPrompts.text(v8, "narration-style"));
+        assertThat(frozen.narrationHookStyle()).isEqualTo(com.aistudio.production.content.ExpertPrompts.text(v8, "narration-hook-style"));
+        assertThat(frozen.worker().get(ProductionStage.SCENES).text())
+                .contains("Server checks").doesNotContain("dynamicPlan", "Do not introduce numbers");
+        assertThat(frozen.worker().get(ProductionStage.DISCOVER).text()).contains("전문가 검수 점수");
+        assertThat(frozen.worker().get(ProductionStage.SCRIPT).text())
+                .doesNotContain("estimatedDurationMs", "180000ms");
+        var previous = com.aistudio.production.content.ExpertPrompts.forVersion("ifnova-expert-prompts-8-1");
+        assertThat(com.aistudio.production.content.ExpertPrompts.text(previous, "narration-style"))
+                .isEqualTo(frozen.narrationStyle());
+        assertThat(com.aistudio.production.content.ExpertPrompts.text(previous, "script-author"))
+                .isNotEqualTo(com.aistudio.production.content.ExpertPrompts.text(v8, "script-author"));
+        assertThat(WorkerInstructions.freezeAttempts(profile, true).expertPrompts().version())
+                .isEqualTo("ifnova-expert-prompts-7");
+    }
+
     static int count(String text, String part) {
         return text.split(Pattern.quote(part), -1).length - 1;
     }
@@ -43,7 +65,7 @@ class ContentStrategyPromptTest {
     @Test
     void ifnovaStagesGetCommonRulesMasterAndOnlyTheirOwnStrategies() throws Exception {
         var pack = ContentStrategies.require(ContentStrategies.IFNOVA);
-        String master = resource("/content-intelligence/ifnova/master-prompt.md");
+        String master = resource("/content-intelligence/ifnova-v2/master-prompt.md");
         String rules = resource("/content-intelligence/common/shorts-rules.md");
         Map<ProductionStage, List<String>> own = Map.of(
                 ProductionStage.DISCOVER, List.of("discovery-strategy", "selection-strategy"),
@@ -56,11 +78,11 @@ class ContentStrategyPromptTest {
         for (ProductionStage stage : WORKER) {
             var instruction = WorkerInstructions.forProfile(stage, ifnova);
             String text = instruction.text();
-            assertThat(instruction.version()).isEqualTo("worker-instructions-10+ifnova-strategy-1");
+            assertThat(instruction.version()).isEqualTo("worker-instructions-10+ifnova-strategy-2");
             assertThat(count(text, master)).as(stage + " master once").isEqualTo(1);
             assertThat(count(text, rules)).as(stage + " rules once").isEqualTo(1);
             for (String name : all) {
-                String strategy = resource("/content-intelligence/ifnova/" + name + ".md");
+                String strategy = pack.files().get("ifnova/" + name + ".md");
                 assertThat(count(text, strategy)).as(stage + " " + name).isEqualTo(own.get(stage).contains(name) ? 1 : 0);
             }
             assertThat(count(text, pack.review())).as(stage + " review strategy").isEqualTo(1);

@@ -59,7 +59,9 @@ class ProductionGrantsIT {
     static final Set<String> IMMUTABLE = Set.of("admin_bootstrap", "audit_event", "channel_config", "exchange_rate",
             "budget_policy_revision", "budget_reservation_bucket", "cost_log", "flyway_schema_history",
             // T03-B(V6): 불변 입력·소재·명령 로그
-            "topic", "content_revision", "queue_command_log");
+            "topic", "content_revision", "queue_command_log",
+            // V2-05C(V29): 서버가 수집한 불변 자료·고정 근거 묶음
+            "research_document", "request_evidence_pack", "request_evidence_item");
 
     static {
         DB.provisionProductionAccount(APP_USER, APP_PASSWORD);
