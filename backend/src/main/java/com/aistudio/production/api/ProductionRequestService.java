@@ -255,9 +255,7 @@ class ProductionRequestService {
                                         : realMedia.supplierMode());
                         // A-H02: the final Worker instructions and TTS styles of this request are frozen now.
                         if (attempts) {
-                            var catalog = references.load();
-                            base = base.withReferences("ifnova".equals(base.contentStrategy()) ? catalog
-                                    : catalog.stream().filter(reference -> !"NOVA".equalsIgnoreCase(reference.characterId())).toList());
+                            base = base.withReferences(references.load("ifnova".equals(base.contentStrategy())));
                         }
                         var prompts = attempts
                                 ? com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base, researchEvidence, v8Prompts)

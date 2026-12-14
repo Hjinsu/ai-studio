@@ -7,7 +7,7 @@
 - 채널 설정·UI: 공통 창작 지침 및 DISCOVER·RESEARCH·SCRIPT·SCENES별 추가/재정의를 채널 설정 revision에 저장한다. 기존 시스템·출력 계약과 IFNOVA 전문가 원문을 보존했다. IFNOVA 전략 미선택 채널은 NOVA 라이브러리 참조를 상속하지 않는다. 설정 후속 수정이 기존 요청의 저장 프로필이나 프롬프트 해시를 변경하지 않는 회귀를 검증했다.
 - 단가: Nano Banana 2 1K Text/Edit $0.08/장, Wan 2.6 I2V Flash 앱 예약 기준 720p $0.05/초(앱은 5·10초, 공급자 문서는 5·10·15초), Gemini 3.8 Flash TTS 표준 입력 $0.50·출력 $9.00/백만 토큰(2026-12-31까지). 과거 예약 환율 1,851.3원/USD 가정 시 5초 Wan+이미지 610.929원으로 4개는 2,443.716원, 5개는 3,054.645원이다. TTS와 재시도 비용은 별도이며 운영 환율로 간주하지 않는다.
 - #8 읽기 전용 증거: 교환 22의 RESEARCH 결과 SHA, 교환 25의 SCRIPT 입력 내 RESEARCH SHA, 교환 25 대본 검수의 대본 SHA 및 교환 26~28의 SCENES 입력에 포함된 동일 대본 SHA를 확인했다. 현재 보관된 SCENES 검수본의 장면/샷은 6/8, 6/8, 8/8이다. TASKS/STATE 이력의 SCENES 3회 소진 판정과 V4 동결을 기준으로 기존 방식의 비파괴 재개는 불가하다. 사용자 제공 수치 17/39에 해당하는 교환은 이 PC 보관본에서 확인하지 못했다.
-- Java 21 표적 단위 Gradle 테스트 38건, 격리 MariaDB 11.8 통합 18건, bootJar 통과. 앞선 실행에서 LocalWorkerE2eIT 2건 통과, migration 기대 개수 5건 수정 후 해당 모음 재검증 통과. 프런트 lint·typecheck·build, 페이지 테스트 31건, Edge 라이트 데스크톱과 다크 모바일 2건 통과.
+- Java 21 표적 단위 Gradle 테스트 41건, 격리 MariaDB 11.8 통합 18건, bootJar 통과. 앞선 실행에서 LocalWorkerE2eIT 2건 통과, migration 기대 개수 5건 수정 후 해당 모음 재검증 통과. 프런트 lint·typecheck·build, 페이지 테스트 31건, Edge 라이트 데스크톱과 다크 모바일 2건 통과.
 - V33은 격리 테스트 DB에만 적용했다. 실제 유료 호출·운영 DB 변경·배포·게시 없음. 미완료는 v2-media-3의 이미지 단독/재사용/로컬 애니메이션 납품 경로와 SHA로 검증한 기존 RESEARCH·SCRIPT를 새 요청으로 승계하는 제품 흐름이다. 다음 검증은 작업 브랜치 CI와 별도 세션 독립 리뷰다.
 
 ## 2026-12-12 · PR #41 · V8-3 SELECT 호환성 수정
