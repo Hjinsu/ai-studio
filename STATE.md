@@ -1,5 +1,11 @@
 # 작업 상태
 
+## 2026-12-14 · CHANNEL-PRODUCTION-ENGINE · 기준선 검증 및 계약 제안
+
+- 사용자 배정. 기준 `f7f71f8`(PR #42), 작업 브랜치 `feat/channel-production-engine`, 작업 트리 `C:/AI-Studio/app-channel-engine`. 제품 구현 착수 전 기존 TTS·Shorts 동결 계약 충돌 및 확인된 fal 규격을 DECISIONS.md에 기록했다. 첨부에서 지정한 신규 창작 프롬프트 원문은 제공되지 않았다.
+- Java 21 `gradlew.bat :backend:test --tests '*ShotTimelineTest' --tests '*RealAttemptSuppliersTest' --tests '*WorkerStageAdoptionContractTest' --tests '*MyboxDeliveryTest' :backend:bootJar` 단위 27건 및 빌드 통과. 별도 임시 MariaDB 11.8(포트 3339)와 로컬 FFmpeg에서 `:backend:integrationTest --tests '*LocalWorkerE2eIT' :backend:bootJar` 2건 통과. 기존 낭독 기반 모의 Worker 제작·편집 및 MYBOX 경로 기준선 검증이다. 신규 무언극 모의 시험과 신규 변경 CI는 미실행이다.
+- 변경 파일은 DECISIONS.md와 이 기록이며 신규 Flyway migration, 운영 DB 변경 및 유료 호출 없음. 다음 작업은 원문 확보 후 기존 요청을 보존하는 신규 동결 제작 모드와 무음 샷 타임라인 계약 연결이다. fal 공개 규격에서 확인하지 못한 프롬프트 제한과 과금 최대치는 SKU 등록 전에 확인한다.
+
 ## 2026-12-14 · V2-05C-BUDGET-CHANNEL · SCENES 후보 비용 재검증
 
 - **IMPLEMENTED**. 사용자 배정, Codex, PR #42 작업 브랜치 `feat/v2-05c-budget-channel`, 수정 기준 `183948e`. 동일 요청·입력·정책의 저장 후보를 점수 내림차순, 동점이면 저장 순서로 검증한다. 기존 후보가 최신 단가·환율에서 한도를 넘거나 견적을 확인할 수 없으면 다음 후보를 검사한다. 후보 선택과 결과 채택은 현재 lease에서 검증을 통과한 동일 후보에만 적용한다.
