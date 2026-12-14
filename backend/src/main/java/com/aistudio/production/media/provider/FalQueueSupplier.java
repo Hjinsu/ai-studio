@@ -368,14 +368,18 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         }
         if (input instanceof ProviderInputs.KleinImage image) {
             JsonNode first = result.path("images").path(0);
-            if (result.path("images").size() != 1 || !"image/png".equals(first.path("content_type").asString(""))
-                    || first.path("width").asInt() != image.width() || first.path("height").asInt() != image.height()
+            if (result.path("images").size() != 1 || !optionalMetadata(first, "content_type", "image/png")
+                    || !optionalMetadata(first, "width", Integer.toString(image.width()))
+                    || !optionalMetadata(first, "height", Integer.toString(image.height()))
                     || result.path("has_nsfw_concepts").path(0).asBoolean(true)) {
                 return failed(requestId, charged, currency, evidence + "; image metadata rejected");
             }
             byte[] bytes = download(first.path("url").asString(""), MAX_IMAGE_BYTES);
             if (bytes == null) {
                 throw new IllegalStateException("fal image download incomplete");
+            }
+            if (!pngSizeMatches(bytes, image.width(), image.height())) {
+                return failed(requestId, charged, currency, evidence + "; image dimensions or format rejected");
             }
             return completed(requestId, charged, currency, charge.priceVersion(), evidence, Role.SOURCE_IMAGE,
                     "image/png", bytes, id, Map.of("width", image.width(), "height", image.height(),
@@ -401,17 +405,34 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         return videoResult(id, charge.priceVersion(), proof.amount(), proof.evidenceReference(), result);
     }
 
+    private static boolean optionalMetadata(JsonNode object, String field, String expected) {
+        JsonNode value = object.path(field);
+        return value.isMissingNode() || value.isNull() || expected.equals(value.asString(""));
+    }
+
+    private static boolean pngSizeMatches(byte[] bytes, int width, int height) {
+        if (!"image/png".equals(imageMime(bytes)) || bytes.length < 33) {
+            return false;
+        }
+        var header = java.nio.ByteBuffer.wrap(bytes, 8, 16);
+        return header.getInt() == 13 && header.getInt() == 0x49484452
+                && header.getInt() == width && header.getInt() == height;
+    }
+
     private ProviderResult videoResult(String id, String priceVersion, java.math.BigDecimal charged, String evidence,
             JsonNode result) {
         if (input instanceof ProviderInputs.LongCatVideo video) {
             JsonNode file = result.path("video");
             String requestId = "fal-" + id;
-            if (!"video/mp4".equals(file.path("content_type").asString(""))) {
+            if (!optionalMetadata(file, "content_type", "video/mp4")) {
                 return failed(requestId, charged, sku.currency(), evidence + "; video metadata rejected");
             }
             byte[] bytes = download(file.path("url").asString(""), MAX_VIDEO_BYTES);
             if (bytes == null) {
                 throw new IllegalStateException("fal video download incomplete");
+            }
+            if (bytes.length < 12 || bytes[4] != 'f' || bytes[5] != 't' || bytes[6] != 'y' || bytes[7] != 'p') {
+                return failed(requestId, charged, sku.currency(), evidence + "; MP4 file type rejected");
             }
             // The response schema does not guarantee media properties. Record requested values for subsequent probing.
             return completed(requestId, charged, sku.currency(), priceVersion, evidence, Role.SOURCE_VIDEO, "video/mp4",

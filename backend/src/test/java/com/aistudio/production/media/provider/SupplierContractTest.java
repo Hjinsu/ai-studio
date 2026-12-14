@@ -495,8 +495,8 @@ class SupplierContractTest {
         var http = new ScriptedHttp().reply(200, accepted(sku.queueAppPath(), JOB))
                 .reply(200, "{\"status\":\"COMPLETED\"}")
                 .reply(200, billed(sku.endpoint(), 60000000))
-                .reply(200, "{\"video\":{\"url\":\"https://v3b.fal.media/files/v.mp4\",\"content_type\":\"video/mp4\"}}")
-                .bytes(200, new byte[] {1, 2, 3});
+                .reply(200, "{\"video\":{\"url\":\"https://v3b.fal.media/files/v.mp4\"}}")
+                .bytes(200, new byte[] {0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0});
         var supplier = new FalQueueSupplier(sku, encoded, http, () -> FAL_KEY, JSON, CLOCK, hash -> PNG_FRAME);
         var quote = supplier.quote();
         assertThat(quote.maximumAmount()).isEqualByComparingTo("0.061667");
@@ -519,14 +519,20 @@ class SupplierContractTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
-    void kleinUsesAnExactPricedRenditionAndOnlyTheFrozenReferences(boolean edit) {
+    void kleinUsesAnExactPricedRenditionAndOnlyTheFrozenReferences(boolean edit) throws java.io.IOException {
         String endpoint = edit ? ProviderInputs.KLEIN_EDIT : ProviderInputs.KLEIN_TEXT;
         var sku = verifiedGeneration(endpoint, Output.IMAGE, "blackforestlabs/flux-3",
                 Map.of("1280x720", new BigDecimal("0.014")), Map.of());
         var input = new ProviderInputs.KleinImage(1, "fal", endpoint, sku.priceVersion(), "shot", "A ball",
                 1280, 720, edit ? List.of(SupplierChecks.sha256(PNG_FRAME)) : List.of());
         String encoded = PlanningJson.encode(input).json();
-        var http = new ScriptedHttp().reply(200, accepted(sku.queueAppPath(), JOB));
+        var png = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(1280, 720,
+                java.awt.image.BufferedImage.TYPE_INT_RGB), "png", png);
+        var http = new ScriptedHttp().reply(200, accepted(sku.queueAppPath(), JOB))
+                .reply(200, "{\"status\":\"COMPLETED\"}").reply(200, billed(endpoint, 14000000))
+                .reply(200, "{\"images\":[{\"url\":\"https://v3b.fal.media/files/a.png\"}],\"has_nsfw_concepts\":[false]}")
+                .bytes(200, png.toByteArray());
         var supplier = new FalQueueSupplier(sku, encoded, http, () -> FAL_KEY, JSON, CLOCK, hash -> PNG_FRAME);
         var quote = supplier.quote();
         assertThat(quote.maximumAmount()).isEqualByComparingTo("0.014");
@@ -540,6 +546,8 @@ class SupplierContractTest {
                     .isEqualTo("data:image/png;base64," + Base64.getEncoder().encodeToString(PNG_FRAME));
         }
 
+        assertThat(supplier.retrieve(new JobId("fal", JOB),
+                ProductionMediaSupplier.RecoveryCharge.fromQuote(quote), false).payloads()).hasSize(1);
         var excessive = new ProviderInputs.KleinImage(1, "fal", endpoint, sku.priceVersion(), "shot", "x".repeat(33),
                 1280, 720, input.referenceSha256());
         assertThatThrownBy(() -> ProviderInputs.quote(sku, excessive, CLOCK.instant()))

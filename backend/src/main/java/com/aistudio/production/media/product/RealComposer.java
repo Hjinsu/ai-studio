@@ -9,6 +9,12 @@ import java.util.Map;
 import com.aistudio.production.contract.DynamicScenePlan.Category;
 import com.aistudio.production.contract.MediaProcessRunner.Purpose;
 
+import com.aistudio.production.edit.EditInput;
+import com.aistudio.production.edit.EditPlan;
+import com.aistudio.production.edit.EditPlanValidator;
+import com.aistudio.production.edit.EditTimeline;
+import com.aistudio.production.contract.PlanningJson;
+
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -44,8 +50,11 @@ final class RealComposer {
         }
 
         private static String source(int from, int to, Format format) {
-            return "setpts=PTS-STARTPTS,scale=" + format.width() + ":" + format.height()
-                    + ":force_original_aspect_ratio=increase:flags=lanczos,crop=" + format.width() + ":" + format.height()
+            String size = format.width() + ":" + format.height();
+            String fit = PORTRAIT.equals(format)
+                    ? "increase:flags=lanczos,crop=" + size
+                    : "decrease:flags=lanczos,pad=" + size + ":(ow-iw)/2:(oh-ih)/2";
+            return "setpts=PTS-STARTPTS,scale=" + size + ":force_original_aspect_ratio=" + fit
                     + ",setsar=1,fps=" + format.fps() + ",trim="
                     + (from == 0 ? "" : "start_frame=" + from + ":") + "end_frame=" + to;
         }
@@ -143,19 +152,49 @@ final class RealComposer {
      * Render a measured animation cut with only the supplied library sounds. Lavfi silence provides a
      * sample clock to the existing mixer; no narration file or speech result is created.
      */
-    Output composeAnimation(List<ExactShot> shots, List<EditDirector.EditedShot> edits,
-            List<PlacedSound> sounds, List<MixGraphs.Silence> silences, AudioLibrary.Loaded library,
-            int frames, Format format, String editSha256) {
-        if (!sounds.isEmpty() && library == null) {
-            throw MediaFailure.blocked("MEDIA_AUDIO_UNAVAILABLE", "Placed sounds require the approved audio library");
+    Output composeAnimation(long requestId, int revision, Map<String, byte[]> clips, EditInput input,
+            EditPlan plan, AudioLibrary.Loaded library, Format format) {
+        if (format.fps() != EditInput.FPS || input.shots().isEmpty()
+                || !EditPlanValidator.validate(input, requestId, revision, plan).isEmpty()) {
+            throw MediaFailure.blocked("MEDIA_EDIT_PLAN_INVALID", "Invalid animation edit");
         }
-        video(shots, edits, frames, format);
-        long samples = Math.ceilDiv(frames * (long) MixGraphs.RATE, format.fps());
+        List<ExactShot> shots = new ArrayList<>();
+        int frames = 0;
+        int transition = 0;
+        for (EditInput.Shot shot : input.shots()) {
+            if (shot.startFrame() != frames || shot.endFrame() <= frames || shot.transitionIn() != transition
+                    || shot.transitionOut() < 0) {
+                throw MediaFailure.blocked("MEDIA_EDIT_PLAN_INVALID", "Animation shot borders are inconsistent");
+            }
+            shots.add(new ExactShot(require(clips.get(shot.id())), shot.endFrame() - frames, shot.lead(), shot.tail()));
+            frames = shot.endFrame();
+            transition = shot.transitionOut();
+        }
+        if (transition != 0 || input.totalSamples() != (long) frames * EditInput.SAMPLES_PER_FRAME) {
+            throw MediaFailure.blocked("MEDIA_EDIT_PLAN_INVALID", "Animation length differs from the edit input");
+        }
+        var placed = EditTimeline.place(input, plan);
+        if (placed.needsPerson()) {
+            throw MediaFailure.blocked("MEDIA_CUE_REVIEW_REQUIRED", "A critical action cue waits for review");
+        }
+        Map<String, EditInput.Sound> offered = new LinkedHashMap<>();
+        input.sounds().forEach(sound -> offered.put(sound.id(), sound));
+        var layers = EditDirector.layers(placed, offered);
+        List<PlacedSound> sounds = new ArrayList<>();
+        for (int i = 0; i < layers.size(); i++) {
+            String id = placed.placements().get(i).soundId();
+            if (library == null || library.library().sounds().stream().noneMatch(sound ->
+                    sound.id().equals(id) && sound.sha256().equals(offered.get(id).sha256()))) {
+                throw MediaFailure.blocked("MEDIA_AUDIO_UNAVAILABLE", "An offered sound no longer matches the audio library");
+            }
+            sounds.add(new PlacedSound(id, layers.get(i)));
+        }
+        video(shots, EditDirector.shots(input.shots(), plan), frames, format);
         List<String> args = new ArrayList<>(List.of("-hide_banner", "-f", "lavfi", "-i",
                 "anullsrc=r=48000:cl=mono"));
-        var layers = editSounds(args, sounds, library);
-        var loudness = mixAndNormalize(args, layers, silences, samples, false);
-        return mux(loudness, frames, format.durationMs(frames), editSha256, format);
+        var audio = editSounds(args, sounds, library);
+        var loudness = mixAndNormalize(args, audio, EditDirector.silences(plan), input.totalSamples(), false, true);
+        return mux(loudness, frames, format.durationMs(frames), PlanningJson.encode(plan).hash(), format);
     }
 
     private List<MixGraphs.Layer> editSounds(List<String> args, List<PlacedSound> sounds, AudioLibrary.Loaded library) {
@@ -359,11 +398,20 @@ final class RealComposer {
 
     private Map<String, Object> mixAndNormalize(List<String> args, List<MixGraphs.Layer> layers,
             List<MixGraphs.Silence> silences, long samples, boolean strongDucking) {
+        return mixAndNormalize(args, layers, silences, samples, strongDucking, false);
+    }
+
+    private Map<String, Object> mixAndNormalize(List<String> args, List<MixGraphs.Layer> layers,
+            List<MixGraphs.Silence> silences, long samples, boolean strongDucking, boolean allowSilence) {
         tools.write("mix.txt", MixGraphs.mix(samples, layers, silences, strongDucking).getBytes(StandardCharsets.UTF_8));
         args.addAll(List.of("-/filter_complex", "mix.txt", "-map", "[aout]", "-c:a", "pcm_f32le", "-ar", "48000", MIX));
         tools.ffmpeg(Purpose.RENDER, args);
         JsonNode first = loudnorm(tools.ffmpeg(Purpose.LOUDNESS, List.of("-hide_banner", "-i", MIX, "-af",
                 "loudnorm=" + FilterGraphs.LOUDNORM + ":print_format=json", "-f", "null", "-")));
+        if (allowSilence && "-inf".equals(text(first, "input_i"))) {
+            tools.ffmpeg(Purpose.RENDER, List.of("-hide_banner", "-i", MIX, "-c:a", "pcm_s24le", NORMALIZED));
+            return Map.of("normalization", "SILENCE", "layers", layers.size(), "silenceWindows", silences.size());
+        }
         var measured = new FilterGraphs.Measured(text(first, "input_i"), text(first, "input_tp"),
                 text(first, "input_lra"), text(first, "input_thresh"), text(first, "target_offset"));
         JsonNode second = loudnorm(tools.ffmpeg(Purpose.LOUDNESS, List.of("-hide_banner", "-i", MIX, "-af",
