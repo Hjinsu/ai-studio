@@ -48,6 +48,7 @@ class RealComposerFfmpegTest {
     Path fixtures;
     MediaTools tools;
     RealComposer composer;
+    MediaProcessRunner runner;
     AudioLibrary.Loaded library;
     byte[] still;
     byte[] sprite;
@@ -116,7 +117,6 @@ class RealComposerFfmpegTest {
         library = AudioLibrary.load(lib, ProductTestKit.JSON);
         String keepScratch = System.getenv("AI_STUDIO_TEST_MEDIA_SCRATCH");
         Path scratch = Files.createDirectories(keepScratch != null ? Path.of(keepScratch) : temp.resolve("scratch"));
-        MediaProcessRunner runner;
         if ("true".equals(System.getenv("AI_STUDIO_TEST_PROTECTED_MEDIA"))) {
             assertThat(keepScratch).as("AI_STUDIO_TEST_MEDIA_SCRATCH must name a dedicated protected scratch volume")
                     .isNotBlank();
@@ -128,6 +128,30 @@ class RealComposerFfmpegTest {
         }
         tools = MediaTools.open(runner, new Scratch(1, 1, 1), () -> false);
         composer = new RealComposer(tools, ProductTestKit.JSON);
+    }
+
+    @Test
+    void rendersALandscapeAnimationWithOnlyPlacedLibrarySound() {
+        var tools = MediaTools.open(runner, new Scratch(1, 2, 1), () -> false);
+        var composer = new RealComposer(tools, ProductTestKit.JSON);
+        var format = new RealComposer.Format(640, 360, 24);
+        var shots = List.of(new RealComposer.ExactShot(eventClip, 48, 0, 0),
+                new RealComposer.ExactShot(plainClip, 36, 0, 0));
+        var edit = new com.aistudio.production.edit.EditPlan.ShotEdit("opening", 12,
+                com.aistudio.production.edit.EditPlan.ColorPreset.NONE,
+                com.aistudio.production.edit.EditPlan.Framing.PUSH_IN_SLIGHT,
+                com.aistudio.production.edit.EditPlan.TransitionShape.CUT, "fixture");
+        var outro = new EditDirector.EditedShot(0, edit, null);
+        var sounds = List.of(new RealComposer.PlacedSound("foley-thud",
+                new MixGraphs.Layer(com.aistudio.production.contract.DynamicScenePlan.Category.FOLEY,
+                        48_000L, 12_000L, -3)));
+        var output = composer.composeAnimation(shots, List.of(new EditDirector.EditedShot(12, edit, null), outro),
+                sounds, List.of(), library, 84, format, FixtureCatalog.sha256(new byte[]{1}));
+        assertThat(tools.exists(RealComposer.NARRATION)).isFalse();
+        assertThat(output.report()).containsEntry("frames", 84).containsEntry("durationMs", 3500);
+        assertThat(ProductTestKit.JSON.valueToTree(output.report()).path("probe").path("video").asString())
+                .isEqualTo("h264 640x360 24/1 yuv420p");
+        assertThat(composer.frames(RealComposer.OUTPUT)).isEqualTo(84);
     }
 
     @Test

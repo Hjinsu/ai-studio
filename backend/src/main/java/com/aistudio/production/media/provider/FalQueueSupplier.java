@@ -74,12 +74,16 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         }
         // A previously dispatched Nano image is recoverable without re-reading its original reference files.
         this.input = nano && canonicalInput == null ? null : switch (sku.output()) {
-            case IMAGE -> ProviderInputs.NANO_BANANA_EDIT.equals(sku.endpoint())
-                    ? json.readValue(canonicalInput, ProviderInputs.ImageEdit.class)
-                    : ProviderInputs.NANO_BANANA_TEXT.equals(sku.endpoint())
-                            ? json.readValue(canonicalInput, ProviderInputs.ImageText.class)
-                            : json.readValue(canonicalInput, ProviderInputs.Image.class);
-            case IMAGE_TO_VIDEO -> json.readValue(canonicalInput, ProviderInputs.Video.class);
+            case IMAGE -> switch (sku.endpoint()) {
+                case ProviderInputs.NANO_BANANA_EDIT -> json.readValue(canonicalInput, ProviderInputs.ImageEdit.class);
+                case ProviderInputs.NANO_BANANA_TEXT -> json.readValue(canonicalInput, ProviderInputs.ImageText.class);
+                case ProviderInputs.KLEIN_TEXT, ProviderInputs.KLEIN_EDIT ->
+                        json.readValue(canonicalInput, ProviderInputs.KleinImage.class);
+                default -> json.readValue(canonicalInput, ProviderInputs.Image.class);
+            };
+            case IMAGE_TO_VIDEO -> ProviderInputs.LONGCAT.equals(sku.endpoint())
+                    ? json.readValue(canonicalInput, ProviderInputs.LongCatVideo.class)
+                    : json.readValue(canonicalInput, ProviderInputs.Video.class);
             default -> throw new IllegalArgumentException("Unsupported fal output " + sku.output());
         };
         this.sku = sku;
@@ -94,6 +98,13 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
 
     @Override
     public Capability capability() {
+        if (input instanceof ProviderInputs.LongCatVideo video) {
+            return new Capability(sku.namespace(), sku.sku(), Output.IMAGE_TO_VIDEO, true, false,
+                    Math.ceilDiv(video.frames() * 1000, video.fps()), 0, 0);
+        }
+        if (input instanceof ProviderInputs.KleinImage image) {
+            return new Capability(sku.namespace(), sku.sku(), Output.IMAGE, true, false, 0, image.width(), image.height());
+        }
         return input instanceof ProviderInputs.Video video
                 ? new Capability(sku.namespace(), sku.sku(), Output.IMAGE_TO_VIDEO, true, false,
                         video.durationSeconds() * 1000, 720, 1280)
@@ -115,7 +126,8 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
     }
 
     public void verifyReferenceDispatch() {
-        if (!(input instanceof ProviderInputs.ImageEdit || input instanceof ProviderInputs.ImageText)) {
+        if (!(input instanceof ProviderInputs.ImageEdit || input instanceof ProviderInputs.ImageText
+                || input instanceof ProviderInputs.KleinImage)) {
             throw new IllegalStateException("Expected a reference image input");
         }
         quote(); // also refuses an SKU without verified usage rights
@@ -175,19 +187,8 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
                 body.put("sync_mode", false);
             }
             case ProviderInputs.ImageEdit image -> {
-                long size = 0;
-                var urls = new java.util.ArrayList<String>();
-                for (String hash : image.referenceSha256()) {
-                    byte[] file = startFrame(hash);
-                    size += file.length;
-                    String mime = imageMime(file);
-                    if (size > 12L * 1024 * 1024 || mime == null) {
-                        throw new ProviderBlocked("PROVIDER_REFERENCE_INVALID", "Invalid reference image set");
-                    }
-                    urls.add("data:" + mime + ";base64," + Base64.getEncoder().encodeToString(file));
-                }
                 body.put("prompt", image.prompt());
-                body.put("image_urls", urls);
+                body.put("image_urls", referenceDataUris(image.referenceSha256()));
                 body.put("num_images", 1);
                 body.put("aspect_ratio", "9:16");
                 body.put("resolution", "1K");
@@ -208,6 +209,28 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
                 body.put("enable_web_search", false);
                 body.put("enable_image_search", false);
             }
+            case ProviderInputs.KleinImage image -> {
+                body.put("prompt", image.prompt());
+                body.put("image_size", Map.of("width", image.width(), "height", image.height()));
+                body.put("num_images", 1);
+                body.put("output_format", "png");
+                body.put("enable_safety_checker", true);
+                body.put("enable_prompt_expansion", false);
+                body.put("sync_mode", false);
+                if (!image.referenceSha256().isEmpty()) {
+                    body.put("image_urls", referenceDataUris(image.referenceSha256()));
+                }
+            }
+            case ProviderInputs.LongCatVideo video -> {
+                body.put("prompt", video.prompt());
+                body.put("image_url", imageDataUri(video.startFrameSha256()));
+                body.put("num_frames", video.frames());
+                body.put("fps", video.fps());
+                body.put("video_output_type", "X264 (.mp4)");
+                body.put("enable_safety_checker", true);
+                body.put("enable_prompt_expansion", false);
+                body.put("sync_mode", false);
+            }
             case ProviderInputs.Video video -> {
                 byte[] frame = startFrame(video.startFrameSha256());
                 body.put("prompt", video.prompt());
@@ -225,6 +248,32 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         return body;
     }
 
+    private List<String> referenceDataUris(List<String> hashes) {
+        long size = 0;
+        var urls = new java.util.ArrayList<String>();
+        for (String hash : hashes) {
+            byte[] file = startFrame(hash);
+            size += file.length;
+            if (size > 12L * 1024 * 1024) {
+                throw new ProviderBlocked("PROVIDER_REFERENCE_INVALID", "Invalid reference image set");
+            }
+            urls.add(imageDataUri(file));
+        }
+        return urls;
+    }
+
+    private String imageDataUri(String hash) {
+        return imageDataUri(startFrame(hash));
+    }
+
+    private static String imageDataUri(byte[] file) {
+        String mime = imageMime(file);
+        if (mime == null) {
+            throw new ProviderBlocked("PROVIDER_REFERENCE_INVALID", "The frozen image must be PNG or JPEG");
+        }
+        return "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(file);
+    }
+
     private static String imageMime(byte[] file) {
         if (file.length >= 8 && java.util.Arrays.equals(file, 0, 8,
                 new byte[] {(byte) 137, 80, 78, 71, 13, 10, 26, 10}, 0, 8)) {
@@ -237,7 +286,8 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
     }
 
     public void validateReferenceFiles() {
-        if (!(input instanceof ProviderInputs.ImageEdit || input instanceof ProviderInputs.ImageText)) {
+        if (!(input instanceof ProviderInputs.ImageEdit || input instanceof ProviderInputs.ImageText
+                || input instanceof ProviderInputs.KleinImage)) {
             throw new IllegalStateException("Expected a reference image input");
         }
         requestBody();
@@ -316,13 +366,29 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
             return completed(requestId, charged, currency, charge.priceVersion(), evidence, Role.SOURCE_IMAGE, mime, bytes, id,
                     Map.of("seed", result.path("seed").asLong(-1)));
         }
+        if (input instanceof ProviderInputs.KleinImage image) {
+            JsonNode first = result.path("images").path(0);
+            if (result.path("images").size() != 1 || !"image/png".equals(first.path("content_type").asString(""))
+                    || first.path("width").asInt() != image.width() || first.path("height").asInt() != image.height()
+                    || result.path("has_nsfw_concepts").path(0).asBoolean(true)) {
+                return failed(requestId, charged, currency, evidence + "; image metadata rejected");
+            }
+            byte[] bytes = download(first.path("url").asString(""), MAX_IMAGE_BYTES);
+            if (bytes == null) {
+                throw new IllegalStateException("fal image download incomplete");
+            }
+            return completed(requestId, charged, currency, charge.priceVersion(), evidence, Role.SOURCE_IMAGE,
+                    "image/png", bytes, id, Map.of("width", image.width(), "height", image.height(),
+                            "referenceSha256", image.referenceSha256()));
+        }
         return videoResult(id, charge.priceVersion(), charged, evidence, result);
     }
 
     /** Reads files using the already committed charge of this exact job. No Billing Events requery. */
     public ProviderResult videoWithCommittedCharge(JobId job, RecoveryCharge charge, ExecutionProof proof) {
         String id = own(job);
-        if (!(input instanceof ProviderInputs.Video) || !sku.sku().equals(charge.sku())
+        if (!(input instanceof ProviderInputs.Video || input instanceof ProviderInputs.LongCatVideo)
+                || !sku.sku().equals(charge.sku())
                 || !sku.currency().equals(charge.currency()) || !charge.currency().equals(proof.currency())
                 || !("fal-" + id).equals(proof.providerRequestId())
                 || sku.rights() == null || !sku.rights().complete()) {
@@ -337,6 +403,21 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
 
     private ProviderResult videoResult(String id, String priceVersion, java.math.BigDecimal charged, String evidence,
             JsonNode result) {
+        if (input instanceof ProviderInputs.LongCatVideo video) {
+            JsonNode file = result.path("video");
+            String requestId = "fal-" + id;
+            if (!"video/mp4".equals(file.path("content_type").asString(""))) {
+                return failed(requestId, charged, sku.currency(), evidence + "; video metadata rejected");
+            }
+            byte[] bytes = download(file.path("url").asString(""), MAX_VIDEO_BYTES);
+            if (bytes == null) {
+                throw new IllegalStateException("fal video download incomplete");
+            }
+            // The response schema does not guarantee media properties. Record requested values for subsequent probing.
+            return completed(requestId, charged, sku.currency(), priceVersion, evidence, Role.SOURCE_VIDEO, "video/mp4",
+                    bytes, id, Map.of("requestedFrames", video.frames(), "requestedFps", video.fps(),
+                            "startFrameSha256", video.startFrameSha256()));
+        }
         var video = (ProviderInputs.Video) input;
         String requestId = "fal-" + id;
         String currency = sku.currency();
