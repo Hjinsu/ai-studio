@@ -55,6 +55,8 @@ class AttemptPipelineRequestIT {
     @Autowired ChannelService channels;
     @Autowired BudgetPolicyService policies;
     @Autowired JdbcTemplate jdbc;
+    @Autowired com.aistudio.production.media.storage.MediaProfileMapper profiles;
+    @Autowired tools.jackson.databind.json.JsonMapper json;
 
     @BeforeAll
     void globalPolicies() {
@@ -66,6 +68,8 @@ class AttemptPipelineRequestIT {
     @Test
     void oneRequestPerChannelDayWithTheWholeVideoCapAndTheNewStageOrder() throws Exception {
         long channel = channel("Asia/Seoul");
+        var actor = Actor.admin(ApiTestSupport.admin(accounts, jdbc).id());
+        channels.createConfigRevision(channel, 1, editorialSettings("original channel direction"), null, actor);
         String key = ApiTestSupport.uniqueKey("daily");
         assertThat(create(channel, key, "v2-media-3")).isEqualTo(201);
         assertThat(create(channel, key, "v2-media-3")).isEqualTo(200); // replay is not a second request
@@ -73,7 +77,19 @@ class AttemptPipelineRequestIT {
         assertThat(create(channel("Asia/Seoul"), ApiTestSupport.uniqueKey("daily"), "v2-media-3")).isEqualTo(201);
         var row = jdbc.queryForMap("SELECT id, pipeline_version, limit_krw FROM production_request WHERE request_key = ?", key);
         assertThat(row.get("pipeline_version")).isEqualTo("v2-media-3");
-        assertThat((BigDecimal) row.get("limit_krw")).isEqualByComparingTo("3000");
+        assertThat((BigDecimal) row.get("limit_krw")).isEqualByComparingTo("9000");
+        long requestId = ((Number) row.get("id")).longValue();
+        var frozen = profiles.find(requestId);
+        var profile = json.readValue(frozen.json(), com.aistudio.production.contract.RealMediaProfile.class);
+        assertThat(profile.prompts().planningAvailableKrw()).isEqualTo("9000.000000");
+        assertThat(profile.prompts().worker().values()).allSatisfy(prompt -> {
+            assertThat(prompt.intact()).isTrue();
+            assertThat(prompt.text()).contains("original channel direction", "9000.000000");
+        });
+        assertThat(profile.prompts().worker().get(com.aistudio.production.contract.ProductionStage.SCENES).text())
+                .contains("omit repeated locations");
+        channels.createConfigRevision(channel, 2, editorialSettings("updated channel direction"), null, actor);
+        assertThat(profiles.find(requestId)).isEqualTo(frozen);
         assertThat(jdbc.queryForList("SELECT stage FROM production_step WHERE production_request_id = ? ORDER BY id",
                 String.class, row.get("id"))).containsSubsequence("SCRIPT", "SCENES", "TTS", "IMAGE", "SUBTITLE");
     }
@@ -122,6 +138,12 @@ class AttemptPipelineRequestIT {
         assertThat(create(channel, ApiTestSupport.uniqueKey("old"), null)).isEqualTo(201);
         assertThat(create(channel, ApiTestSupport.uniqueKey("new"), "v2-media-3")).isEqualTo(201);
         assertThat(create(channel, ApiTestSupport.uniqueKey("bad"), "v2-media-4")).isEqualTo(400);
+    }
+
+    private static com.aistudio.channel.ChannelSettings editorialSettings(String text) {
+        return new com.aistudio.channel.ChannelSettings("SHORTS", 40, 60, 480, 720, null, null, null, null, true,
+                java.util.Map.of("channelPrompts", java.util.Map.of("common", text, "stages", java.util.Map.of(
+                        "SCENES", java.util.Map.of("mode", "OVERRIDE", "text", "omit repeated locations")))));
     }
 
     private long channel(String zone) {

@@ -93,6 +93,24 @@ test('channel list, detail history diff and creation dialog', async ({ page }) =
   await shot(page, '09-channel-history')
 })
 
+for (const layout of [{ theme: 'light', width: 1280 }, { theme: 'dark', width: 390 }]) {
+  test(`channel prompts fit ${layout.theme} at ${layout.width}px`, async ({ page }) => {
+    await page.setViewportSize({ width: layout.width, height: 820 })
+    await page.addInitScript((theme) => localStorage.setItem('ai-studio.theme', theme), layout.theme)
+    await installMockApi(page, { signedIn: true })
+    await page.goto('/channels/1?tab=settings')
+    await page.getByRole('button', { name: '새 설정 버전' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel(/채널 공통 창작 지침/).fill('Use short explanations')
+    await dialog.getByLabel('장면 설계 지침 적용 방식').selectOption('OVERRIDE')
+    await dialog.getByLabel(/장면 설계 창작 지침/).fill('Combine adjacent actions')
+    await expect(dialog.getByLabel('장면 설계 지침 적용 방식')).toHaveValue('OVERRIDE')
+    await expect(page.locator('html')).toHaveClass(layout.theme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/)
+    expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    await expectNoHorizontalOverflow(page)
+  })
+}
+
 test('policy creation uses channel names and excludes archived channels', async ({ page }) => {
   const { recorded } = await installMockApi(page, { signedIn: true })
   await page.goto('/budget/policies')

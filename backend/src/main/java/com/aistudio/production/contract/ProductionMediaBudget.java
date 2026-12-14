@@ -6,12 +6,10 @@ import java.util.Objects;
 
 /** Maximum exposure used at both plan selection and the existing ledger permit boundary. */
 public final class ProductionMediaBudget {
-    public static final BigDecimal VIDEO_CAP_KRW = new BigDecimal("3000");
-
     private ProductionMediaBudget() {}
 
     public static BigDecimal requestLimit(BigDecimal configuredKrw) {
-        return nonnegative(configuredKrw).min(VIDEO_CAP_KRW);
+        return nonnegative(configuredKrw);
     }
 
     public static boolean permits(BigDecimal configuredKrw, BigDecimal recognizedKrw,

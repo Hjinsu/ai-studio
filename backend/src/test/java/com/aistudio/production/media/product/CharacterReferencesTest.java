@@ -70,6 +70,7 @@ class CharacterReferencesTest {
         assertThat(library.read(reference)).asString().isEqualTo("official");
         Files.writeString(file, "redrawn");
         assertThatThrownBy(library::load).isInstanceOf(ApiException.class);
+        assertThat(library.load(false)).isEmpty(); // A different channel does not depend on NOVA's asset files.
         assertThatThrownBy(() -> library.read(reference)).hasMessageContaining("missing or changed");
         Files.delete(file);
         assertThatThrownBy(() -> library.read(reference)).hasMessageContaining("missing or changed");

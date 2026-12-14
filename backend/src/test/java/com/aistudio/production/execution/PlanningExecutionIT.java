@@ -1273,7 +1273,7 @@ class PlanningExecutionIT {
         assertThatThrownBy(() -> workerAdoption.adopt(researchOwner, inputJson.json(), researchDraft, researchReview))
                 .isInstanceOf(IllegalStateException.class);
         jdbc.update("UPDATE production_request SET selection_hash = ? WHERE id = ?", before.snapshot().selectionHash(), request);
-        assertThatThrownBy(() -> jdbc.update("UPDATE production_request SET limit_krw = 3001 WHERE id = ?", request))
+        assertThatThrownBy(() -> jdbc.update("UPDATE production_request SET content_type = 'LONGFORM' WHERE id = ?", request))
                 .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
 
         long other = create("SHORTS", ",\"candidateCount\":5,\"selectionMode\":\"AUTO\"");

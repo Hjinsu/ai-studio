@@ -41,6 +41,10 @@ public class CharacterReferences {
 
     /** Empty when no library is configured: then no shot may show a character. */
     public List<Reference> load() {
+        return load(true);
+    }
+
+    public List<Reference> load(boolean includeNova) {
         if (root.isBlank()) {
             return List.of();
         }
@@ -52,6 +56,9 @@ public class CharacterReferences {
             }
             List<Reference> references = new ArrayList<>();
             for (Entry entry : catalog.references()) {
+                if (!includeNova && "NOVA".equalsIgnoreCase(entry.characterId())) {
+                    continue;
+                }
                 Path file = directory.resolve(entry.file()).normalize();
                 if (!file.startsWith(directory) || !entry.sha256().equals(FixtureCatalog.sha256(Files.readAllBytes(file)))) {
                     throw new IOException("Reference file differs from its catalog: " + entry.file());

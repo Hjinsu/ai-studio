@@ -122,9 +122,61 @@ class RealAttemptSuppliersTest {
                 frozen.json(), frozen.hash(), List.of(), () -> false, false);
     }
 
-    private static RealAttemptSuppliers provider(List<ProviderHttp.Call> calls, String response, boolean enabled) {
-        var stage = mock(StageSupport.class);
-        when(stage.json()).thenReturn(JSON);
+    @Test
+    void estimatesTheNarrationAndOneMinimumImageAndClipPerShotWithoutTransport() {
+        var calls = new ArrayList<ProviderHttp.Call>();
+        var suppliers = suppliers(calls, "{}");
+        var rates = mock(ExchangeRateService.class);
+        when(rates.productionMaximumKrw(org.mockito.ArgumentMatchers.eq("USD"), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(invocation -> invocation.<BigDecimal>getArgument(1).multiply(new BigDecimal("1851.3")));
+        var media = new RealMediaWork(null, null, suppliers, null, JSON, null, null, null, null, rates,
+                null, null, "");
+        var profile = JSON.readValue(context(ProductionStage.SCENES).profileJson(), RealMediaProfile.class);
+        var shot = new Shot("shot-1", List.of("s1"), "Earth in daylight", "Focus on Earth", List.of(), List.of(), 0);
+        var scene = new com.aistudio.production.contract.ProductionSpec.Scene("scene-1", "Opening", List.of("s1"), List.of(shot));
+        var spec = new com.aistudio.production.contract.ProductionSpec("test", "neutral", List.of(scene),
+                List.of(), List.of(), null, List.of());
+        var tts = suppliers.sku("gemini", RealAttemptSuppliers.NARRATION).orElseThrow();
+        var item = RealItemInputs.narration(profile, tts, SCRIPT);
+        var quote = com.aistudio.production.media.provider.ProviderInputs.quote(tts,
+                JSON.readValue(item.input().json(), com.aistudio.production.media.provider.ProviderInputs.Narration.class), NOW);
+        assertThat(media.minimumAttemptKrw(profile, SCRIPT, spec, NOW)).hasValueSatisfying(krw ->
+                assertThat(krw).isEqualByComparingTo(quote.maximumAmount().add(new BigDecimal("0.33"))
+                        .multiply(new BigDecimal("1851.3"))));
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void requotesScenesUsingTheCurrentUnitPriceAndExchangeRate() {
+        var calls = new ArrayList<ProviderHttp.Call>();
+        var suppliers = org.mockito.Mockito.spy(suppliers(calls, "{}"));
+        var rates = mock(ExchangeRateService.class);
+        var exchangeRate = new java.util.concurrent.atomic.AtomicReference<>(new BigDecimal("1000"));
+        when(rates.productionMaximumKrw(org.mockito.ArgumentMatchers.eq("USD"), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(call -> call.<BigDecimal>getArgument(1).multiply(exchangeRate.get()));
+        var media = new RealMediaWork(null, null, suppliers, null, JSON, null, null, null, null, rates,
+                null, null, "");
+        var profile = JSON.readValue(context(ProductionStage.SCENES).profileJson(), RealMediaProfile.class);
+        var shot = new Shot("shot-1", List.of("s1"), "Earth", "Earth turns", List.of(), List.of(), 0);
+        var scene = new com.aistudio.production.contract.ProductionSpec.Scene("scene-1", "Opening", List.of("s1"), List.of(shot));
+        var spec = new com.aistudio.production.contract.ProductionSpec("test", "neutral", List.of(scene),
+                List.of(), List.of(), null, List.of());
+        var original = media.minimumAttemptKrw(profile, SCRIPT, spec, NOW).orElseThrow();
+        var wan = suppliers.sku("fal", RealAttemptSuppliers.VIDEO).orElseThrow();
+        var increased = new ApprovedSku(true, wan.namespace(), wan.sku(), wan.output(), wan.endpoint(), "test-new-price",
+                wan.currency(), Map.of(Unit.SECOND, new BigDecimal("0.08")), wan.validUntil(), true, true, wan.rights(),
+                wan.queueAppPath());
+        org.mockito.Mockito.doReturn(java.util.Optional.of(increased)).when(suppliers).sku("fal", RealAttemptSuppliers.VIDEO);
+        assertThat(media.minimumAttemptKrw(profile, SCRIPT, spec, NOW).orElseThrow())
+                .isEqualByComparingTo(original.add(new BigDecimal("150")));
+        exchangeRate.set(new BigDecimal("2000"));
+        assertThat(media.minimumAttemptKrw(profile, SCRIPT, spec, NOW).orElseThrow())
+                .isEqualByComparingTo(original.add(new BigDecimal("150")).multiply(BigDecimal.TWO));
+        assertThat(media.minimumAttemptKrw(profile, SCRIPT, spec, wan.validUntil())).isEmpty();
+        assertThat(calls).isEmpty();
+    }
+
+    private static MediaSuppliers suppliers(List<ProviderHttp.Call> calls, String response) {
         var rights = new ApprovedSku.Rights("test", "test", "test", NOW, "test");
         var tts = new ApprovedSku(true, "gemini", RealAttemptSuppliers.NARRATION, Output.NARRATION,
                 RealAttemptSuppliers.NARRATION, "test-price", "USD",
@@ -134,11 +186,19 @@ class RealAttemptSuppliersTest {
         var wan = new ApprovedSku(true, "fal", RealAttemptSuppliers.VIDEO, Output.IMAGE_TO_VIDEO,
                 RealAttemptSuppliers.VIDEO, "test-price", "USD", Map.of(Unit.SECOND, new BigDecimal("0.05")),
                 NOW.plusSeconds(60), true, true, rights, "wan/v2.6");
-        var suppliers = new MediaSuppliers(List.of(tts, wan), call -> {
+        String textId = com.aistudio.production.media.provider.ProviderInputs.NANO_BANANA_TEXT;
+        var image = new ApprovedSku(true, "fal", textId, Output.IMAGE, textId, "test-price", "USD",
+                Map.of(Unit.IMAGE, new BigDecimal("0.08")), NOW.plusSeconds(60), true, true, rights, textId);
+        return new MediaSuppliers(List.of(tts, wan, image), call -> {
             calls.add(call);
             return new ProviderHttp.Reply(200, "application/json", response.getBytes(StandardCharsets.UTF_8));
         }, () -> "mock-key-for-gemini-http-only", () -> "mock-id:mock-secret", JSON, Clock.fixed(NOW, ZoneOffset.UTC));
-        return new RealAttemptSuppliers(suppliers, mock(ExchangeRateService.class), mock(EffectAttemptService.class),
+    }
+
+    private static RealAttemptSuppliers provider(List<ProviderHttp.Call> calls, String response, boolean enabled) {
+        var stage = mock(StageSupport.class);
+        when(stage.json()).thenReturn(JSON);
+        return new RealAttemptSuppliers(suppliers(calls, response), mock(ExchangeRateService.class), mock(EffectAttemptService.class),
                 mock(AttemptMedia.class), stage, enabled);
     }
 }

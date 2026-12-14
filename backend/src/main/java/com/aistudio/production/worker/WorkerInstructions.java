@@ -24,7 +24,11 @@ public final class WorkerInstructions {
     public static final String VERSION = "worker-instructions-9";
     static final String CREATIVE_VERSION = "worker-instructions-10";
 
-    public record Instruction(String version, String sha256, String text) {}
+    public record Instruction(String version, String sha256, String text, boolean composed) {
+        public Instruction(String version, String sha256, String text) {
+            this(version, sha256, text, false);
+        }
+    }
 
     /** Version of the Worker result contracts the frozen prompts were written for (exchange 1, planning 1, scene plan 1). */
     public static final String OUTPUT_SCHEMA = "worker-output-1";
@@ -142,6 +146,43 @@ public final class WorkerInstructions {
                         : com.aistudio.production.media.product.RealItemInputs.narrationStyle(profile, true), selection);
     }
 
+    public static FrozenPrompts withChannelContext(FrozenPrompts base,
+            com.aistudio.channel.ChannelPrompts channel, java.util.Map<String, Object> budget) {
+        var worker = new java.util.EnumMap<ProductionStage, FrozenPrompts.Prompt>(ProductionStage.class);
+        base.worker().forEach((stage, prompt) -> {
+            var rules = new StringBuilder(prompt.text());
+            if (!channel.common().isBlank()) {
+                rules.append("\nChannel-wide editorial direction applies within the system and output contracts:\n")
+                        .append(channel.common());
+            }
+            var custom = channel.stages().get(stage);
+            if (custom != null) {
+                rules.append("OVERRIDE".equals(custom.mode())
+                        ? "\nUse this editorial direction in place of the default stage's creative preferences. "
+                        : "\nCombine this editorial direction with the default stage guidance. ");
+                rules.append("Preserve system rules, evidence, output contracts and budget checks.\n")
+                        .append(custom.text());
+            }
+            rules.append("\nProduction budget and approved supplier catalog at request creation (decimal amounts):\n")
+                    .append(com.aistudio.production.contract.PlanningJson.encode(budget).json());
+            rules.append("\nUse the available budget when authoring or reviewing this stage. Allow for narration, "
+                    + "images, video, quality checks and bounded retries. Preserve the script's evidence and story. "
+                    + "Combine redundant shots and use only media and editing features supported by this contract. "
+                    + (Boolean.TRUE.equals(budget.get("attemptBased"))
+                            ? "Each SCENES shot requires a generated start image and a 5- or 10-second Wan clip. "
+                                    + "Combine adjacent, redundant shots before dropping any coverage. Prefer fewer "
+                                    + "shots with shorter feasible clips. On another attempt, reduce unnecessary "
+                                    + "cost while retaining core actions and complete narration coverage. "
+                            : "")
+                    + "Editing a clip does not reduce its generation cost. A missing price or rate cannot be treated as zero. "
+                    + "The server verifies prices, exposure and reservations before dispatch.\n");
+            String text = rules.toString();
+            worker.put(stage, new FrozenPrompts.Prompt(prompt.version(), CanonicalJson.sha256Hex(text), text));
+        });
+        return new FrozenPrompts(base.schema(), base.outputSchema(), worker, base.narrationStyle(),
+                base.narrationHookStyle(), base.expertPrompts(), (String) budget.get("availableKrw"));
+    }
+
     private static String creativeData(RealMediaProfile profile) {
         return com.aistudio.production.contract.PlanningJson.encode(java.util.Map.of(
                 "creativeProfile", profile.creativeProfile(), "audioStyle", profile.audioStyle())).json();
@@ -226,7 +267,8 @@ public final class WorkerInstructions {
             throw new StrategyChanged(problem);
         }
         var prompt = session.profile().prompts().worker().get(session.stage());
-        return new Instruction(prompt.version(), prompt.sha256(), prompt.text());
+        return new Instruction(prompt.version(), prompt.sha256(), prompt.text(),
+                session.profile().prompts().planningAvailableKrw() != null);
     }
 
     /** Switches only the issued retry instruction. The request profile and narration remain frozen. */

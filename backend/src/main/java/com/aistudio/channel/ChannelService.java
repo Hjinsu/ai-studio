@@ -319,6 +319,11 @@ public class ChannelService {
 
     private static void requireStrategy(ChannelSettings settings, String language) {
         try {
+            ChannelPrompts.from(settings.providerOptions());
+        } catch (IllegalArgumentException e) {
+            throw ApiException.validation("providerOptions.channelPrompts", e.getMessage());
+        }
+        try {
             ChannelMediaOptions.requireCompatible(settings.providerOptions(), language, settings.defaultContentType());
         } catch (IllegalArgumentException e) {
             throw ApiException.validation("providerOptions.realMedia.contentStrategy", e.getMessage());

@@ -311,6 +311,13 @@ class RealWorkerApprovalsIT {
                 var winner = candidates.best(scope);
                 assertThat(winner.score()).isEqualTo(77);
                 assertThat(winner.run().epoch()).isEqualTo(1);
+                if (stage.equals("SCENES")) {
+                    var recovered = new PlanningCandidates(jdbc);
+                    var selected = recovered.best(scope, candidate -> candidate.run().epoch() > 1);
+                    assertThat(selected.run().epoch()).isEqualTo(2);
+                    assertThat(recovered.best(scope).id()).isEqualTo(winner.id()); // Filtering does not discard a stored plan.
+                    assertThat(recovered.best(scope, candidate -> false)).isNull();
+                }
                 assertThat(candidates.best(new PlanningCandidates.Scope(request, kind, scopeId, EVIDENCE,
                         "0".repeat(64)))).isNull();
                 assertThat(candidates.best(new PlanningCandidates.Scope(request, kind, scopeId + 1, EVIDENCE,

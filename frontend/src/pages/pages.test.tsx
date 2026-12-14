@@ -152,6 +152,9 @@ describe('Channels', () => {
     await user.click(save)
     expect(await within(dialog).findByText(/JSON 객체 형식이어야 합니다/)).toBeInTheDocument()
     await user.clear(within(dialog).getByLabelText(/AI 서비스 설정/))
+    await user.type(within(dialog).getByLabelText(/채널 공통 창작 지침/), 'Plain language')
+    await user.selectOptions(within(dialog).getByLabelText('장면 설계 지침 적용 방식'), 'OVERRIDE')
+    await user.type(within(dialog).getByLabelText(/장면 설계 창작 지침/), 'Keep related actions together')
     await user.type(within(dialog).getByLabelText(/변경 메모/), 'no disclosure')
     await user.click(save)
     await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
@@ -161,7 +164,12 @@ describe('Channels', () => {
       settings: {
         defaultContentType: 'LONGFORM', shortsMinSeconds: 40, shortsMaxSeconds: 60, longformMinSeconds: 480,
         longformMaxSeconds: 720, contentStrategy: 'Explain', targetAudience: null, narrationStyle: null,
-        visualStyle: null, syntheticDisclosureDefault: false, providerOptions: null,
+        visualStyle: null, syntheticDisclosureDefault: false, providerOptions: {
+          channelPrompts: {
+            common: 'Plain language',
+            stages: { SCENES: { mode: 'OVERRIDE', text: 'Keep related actions together' } },
+          },
+        },
       },
     })
   })

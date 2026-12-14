@@ -1,5 +1,5 @@
 import { FormField, FormSection, Input, Select, Textarea } from '../../ui/Form'
-import { AUDIO_STYLES, CONTENT_STRATEGIES, minutes, realMediaOf, withRealMedia, type RealMediaOptions, type SettingsDraft } from './settings'
+import { AUDIO_STYLES, CHANNEL_PROMPT_STAGES, CONTENT_STRATEGIES, channelPromptsOf, withChannelPrompts, minutes, realMediaOf, withRealMedia, type RealMediaOptions, type SettingsDraft } from './settings'
 
 /**
  * 채널 설정 입력(관련 설정별 그룹 + 의미 설명). 채널 생성과 새 설정 버전에서 같이 쓴다(ADR-034, 039).
@@ -14,6 +14,7 @@ export function ChannelSettingsFields({
   errors: Record<string, string>
 }) {
   const set = <K extends keyof SettingsDraft>(key: K, value: SettingsDraft[K]) => onChange({ ...draft, [key]: value })
+  const prompts = channelPromptsOf(draft.providerOptions)
   const realMedia = realMediaOf(draft.providerOptions)
   const setRealMedia = (options: RealMediaOptions) => set('providerOptions', withRealMedia(draft.providerOptions, options))
   const seconds = (value: string) => (/^\d+$/.test(value) ? minutes(Number(value)) : '')
@@ -118,6 +119,42 @@ export function ChannelSettingsFields({
                 ))}
               </Select>
             </FormField>
+          </>
+        )}
+      </FormSection>
+      <FormSection title="채널 프롬프트" description="작성자와 검수자가 함께 적용합니다. 저장 후 시작한 요청부터 적용됩니다.">
+        {prompts === undefined ? (
+          <p className="text-sm text-warning">고급 설정의 JSON 형식을 먼저 수정하세요.</p>
+        ) : (
+          <>
+            <FormField label="채널 공통 창작 지침" optional error={errors['providerOptions.channelPrompts']}>
+              <Textarea maxLength={4000} value={prompts.common}
+                onChange={(e) => set('providerOptions', withChannelPrompts(draft.providerOptions, { ...prompts, common: e.target.value }))} />
+            </FormField>
+            {CHANNEL_PROMPT_STAGES.map(({ key, label }) => {
+              const stage = prompts.stages[key] ?? { mode: 'APPEND', text: '' }
+              return (
+                <div className="grid gap-2.5" key={key}>
+                  <FormField label={label + ' 지침 적용 방식'}>
+                    <Select value={stage.mode} onChange={(e) => {
+                      const mode = e.target.value === 'OVERRIDE' ? 'OVERRIDE' : 'APPEND'
+                      set('providerOptions', withChannelPrompts(draft.providerOptions, {
+                        ...prompts, stages: { ...prompts.stages, [key]: { ...stage, mode } },
+                      }))
+                    }}>
+                      <option value="APPEND">기본 전문가 지침에 추가</option>
+                      <option value="OVERRIDE">단계별 창작 지침 재정의</option>
+                    </Select>
+                  </FormField>
+                  <FormField label={label + ' 창작 지침'} optional hint="비워 두면 기본 지침을 상속합니다. 시스템 규칙과 출력 계약은 항상 적용됩니다.">
+                    <Textarea maxLength={4000} value={stage.text}
+                      onChange={(e) => set('providerOptions', withChannelPrompts(draft.providerOptions, {
+                        ...prompts, stages: { ...prompts.stages, [key]: { ...stage, text: e.target.value } },
+                      }))} />
+                  </FormField>
+                </div>
+              )
+            })}
           </>
         )}
       </FormSection>

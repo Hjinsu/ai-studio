@@ -15,7 +15,9 @@ import com.aistudio.content.command.CanonicalJson;
 public record FrozenPrompts(int schema, String outputSchema, Map<ProductionStage, Prompt> worker,
         String narrationStyle, String narrationHookStyle,
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-        com.aistudio.production.content.ExpertPrompts.Selection expertPrompts) {
+        com.aistudio.production.content.ExpertPrompts.Selection expertPrompts,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String planningAvailableKrw) {
     public static final int SCHEMA = 1;
 
     public record Prompt(String version, String sha256, String text) {
@@ -39,6 +41,12 @@ public record FrozenPrompts(int schema, String outputSchema, Map<ProductionStage
     public FrozenPrompts(int schema, String outputSchema, Map<ProductionStage, Prompt> worker,
             String narrationStyle, String narrationHookStyle) {
         this(schema, outputSchema, worker, narrationStyle, narrationHookStyle, null);
+    }
+
+    public FrozenPrompts(int schema, String outputSchema, Map<ProductionStage, Prompt> worker,
+            String narrationStyle, String narrationHookStyle,
+            com.aistudio.production.content.ExpertPrompts.Selection expertPrompts) {
+        this(schema, outputSchema, worker, narrationStyle, narrationHookStyle, expertPrompts, null);
     }
 
     public FrozenPrompts {
