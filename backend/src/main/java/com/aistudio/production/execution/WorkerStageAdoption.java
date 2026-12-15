@@ -230,6 +230,10 @@ public class WorkerStageAdoption {
         if (value.spec().shots().stream().anyMatch(s -> (s.action() == null) != (profile.animation() == null))) {
             throw new IllegalArgumentException("Shot contract differs from the frozen production mode");
         }
+        if (profile.animation() != null && value.spec().shots().stream().flatMap(s -> s.characters().stream())
+                .anyMatch(c -> !profile.animation().matches(c.characterId(), c.version()))) {
+            throw new IllegalArgumentException("The shot character differs from the frozen version");
+        }
         var references = profile.references() == null ? java.util.List.<com.aistudio.production.contract.ProductionSpec.Reference>of()
                 : profile.references();
         var decision = value.spec().review(input.script(), input.scriptRef().bodyHash(), references,

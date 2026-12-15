@@ -115,12 +115,19 @@ class RealAttemptSuppliersTest {
     }
 
     @Test
+    void rejectsQuickTimeEvenWhenTheSharedDemuxerListsMp4() {
+        var header = java.nio.ByteBuffer.allocate(16).putInt(16).putInt(0x66747970);
+        assertThat(AttemptBundles.mp4Brand(header.putInt(8, 0x71742020).array())).isFalse();
+        assertThat(AttemptBundles.mp4Brand(header.putInt(8, 0x69736f6d).array())).isTrue();
+    }
+
+    @Test
     void frozenPantomimePromptsAndBoundsReachFalWithoutNarration() throws Exception {
         var raw = JSON.readTree(java.nio.file.Files.readString(
                 java.nio.file.Path.of("../docs/v2/channel-presets/ifnova-2d-prompts.json")));
-        var settings = new AnimationProfile("PANTOMIME", "SHORTS", 1280, 720, 30,
+        var settings = new AnimationProfile("PANTOMIME", "SHORTS", 1280, 720, 30, 5,
                 ProviderInputs.KLEIN_TEXT, ProviderInputs.LONGCAT, List.of(),
-                new AnimationProfile.Character("NOVA 2D", "1", raw.path("character").path("prompt").asString()),
+                new AnimationProfile.Character("NOVA", "NOVA 2D", "1", raw.path("character").path("prompt").asString()),
                 JSON.treeToValue(raw.path("channel"), AnimationProfile.Prompts.class));
         var frozen = PlanningJson.encode(JSON.readValue(context(ProductionStage.IMAGE).profileJson(),
                 RealMediaProfile.class).withAnimation(settings));
@@ -131,6 +138,10 @@ class RealAttemptSuppliersTest {
         var robot = new com.aistudio.production.contract.ProductionSpec.Character("NOVA", "1",
                 com.aistudio.production.contract.ProductionSpec.View.FRONT, "stands", "waves");
         var shot = new Shot("shot-1", List.of("e1"), "Raised arm", "Waves", List.of(robot), List.of(), 0);
+        var other = new com.aistudio.production.contract.ProductionSpec.Character("NOVA", "2",
+                robot.view(), "stands", "waves");
+        assertThat(settings.prompt(new Shot("other", List.of("e2"), "Arm", "Waves", List.of(other),
+                List.of(), 0), true)).doesNotContain(settings.character().prompt());
         var image = provider.prepareImage(ctx, shot, List.of());
         var clip = provider.prepareVideo(ctx, shot, new byte[]{(byte) 137, 80, 78, 71, 13, 10, 26, 10}, 5);
         assertThat(image.quote().maximumAmount()).isEqualByComparingTo("0.01");

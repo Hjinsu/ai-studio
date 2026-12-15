@@ -167,7 +167,7 @@ public class RealMediaWork {
             }
             try {
                 BigDecimal total = BigDecimal.ZERO;
-                var plan = ShotTimeline.actions(spec, PlanningJson.encode(spec).hash(), 0);
+                var plan = ShotTimeline.actions(spec, PlanningJson.encode(spec).hash(), settings.bucketMarginFrames());
                 for (var planned : plan.shots()) {
                     var shot = spec.shots().stream().filter(s -> s.id().equals(planned.id())).findFirst().orElseThrow();
                     var refs = ProviderInputs.KLEIN_EDIT.equals(settings.imageModel())

@@ -124,6 +124,9 @@ final class ShotTimeline {
     }
 
     static Plan actions(com.aistudio.production.contract.ProductionSpec spec, String specHash, int margin) {
+        if (margin < 0 || margin >= MIN_SHOT) {
+            throw new IllegalArgumentException("Invalid bucket margin");
+        }
         var events = new java.util.HashSet<String>();
         List<PlannedShot> shots = new ArrayList<>();
         int start = 0;

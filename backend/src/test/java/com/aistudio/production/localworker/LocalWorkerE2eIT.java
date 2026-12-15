@@ -739,7 +739,7 @@ class LocalWorkerE2eIT {
                     "imageModel", com.aistudio.production.media.provider.ProviderInputs.KLEIN_TEXT,
                     "videoModel", com.aistudio.production.media.provider.ProviderInputs.LONGCAT,
                     "channel", preset.path("channel"),
-                    "character", Map.of("name", "NOVA 2D", "version", "1",
+                    "character", Map.of("id", "STANDIN", "name", "NOVA 2D", "version", "1.0",
                             "prompt", preset.path("character").path("prompt").asString())));
         }
         long channel = channels.create(ApiTestSupport.uniqueKey("local-worker"), "en", "UTC", new ChannelSettings("SHORTS",

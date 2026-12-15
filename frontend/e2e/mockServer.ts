@@ -33,6 +33,7 @@ export async function installMockApi(pageObject: Page, options: { signedIn?: boo
       { id: '3', name: '보관 채널', language: 'ko', timezone: 'Asia/Seoul', status: 'ARCHIVED', version: 3, currentConfigRevisionNo: 1, createdAt: '2026-11-01T01:00:00Z', updatedAt: '2026-11-10T05:00:00Z', archivedAt: '2026-11-10T05:00:00Z' },
     ] as Record<string, unknown>[],
   }
+  const initialConfigs = new Map<string, Record<string, unknown>>()
   const config = (channelId: string, revisionNo: number, extra: Record<string, unknown> = {}) => ({
     defaultContentType: 'LONGFORM', shortsMinSeconds: 40, shortsMaxSeconds: 60, longformMinSeconds: 480, longformMaxSeconds: 720,
     contentStrategy: '일상 속 과학 현상을 실험으로 설명', targetAudience: '중고등학생', narrationStyle: '차분하게', visualStyle: null,
@@ -223,12 +224,13 @@ export async function installMockApi(pageObject: Page, options: { signedIn?: boo
     if (path === '/api/v1/channels' && method === 'POST') {
       const created = { id: String(state.channels.length + 1), name: body?.name, language: body?.language, timezone: body?.timezone, status: 'ACTIVE', version: 0, currentConfigRevisionNo: 1, createdAt: NOW, updatedAt: NOW, archivedAt: null }
       state.channels.push(created)
+      if (body?.initialConfig) initialConfigs.set(created.id, body.initialConfig as Record<string, unknown>)
       return { status: 201, body: created }
     }
     let m = /^\/api\/v1\/channels\/(\d+)$/.exec(path)
     if (m) return { status: 200, body: state.channels.find((c) => c.id === m![1]) }
     m = /^\/api\/v1\/channels\/(\d+)\/config$/.exec(path)
-    if (m) return { status: 200, body: config(m[1], Number(state.channels.find((c) => c.id === m![1])?.currentConfigRevisionNo ?? 1)) }
+    if (m) return { status: 200, body: config(m[1], Number(state.channels.find((c) => c.id === m![1])?.currentConfigRevisionNo ?? 1), initialConfigs.get(m[1])) }
     m = /^\/api\/v1\/channels\/(\d+)\/config\/revisions$/.exec(path)
     if (m && method === 'GET') return { status: 200, body: page([config(m[1], 2), config(m[1], 1, { longformMaxSeconds: 600, narrationStyle: null })]) }
     if (path === '/api/v1/budget-policies' && method === 'GET') {

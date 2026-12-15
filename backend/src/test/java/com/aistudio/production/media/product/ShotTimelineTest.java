@@ -22,6 +22,20 @@ import com.aistudio.production.media.product.ShotTimeline.Scene;
 import com.aistudio.production.media.product.ShotTimeline.Shot;
 
 class ShotTimelineTest {
+    @Test
+    void actionBucketIncludesFrozenMargin() {
+        var action = new com.aistudio.production.contract.ProductionSpec.Action("drop", "up", "down", 148,
+                "wide", List.of());
+        var shot = new com.aistudio.production.contract.ProductionSpec.Shot("one", List.of("e"), "arm",
+                "drops", List.of(), List.of(), 0, action);
+        var scene = new com.aistudio.production.contract.ProductionSpec.Scene("s", "drop", List.of("e"), List.of(shot));
+        var spec = new com.aistudio.production.contract.ProductionSpec("script", "comic", List.of(scene),
+                List.of(), List.of(), null, List.of());
+        assertThat(ShotTimeline.actions(spec, "hash", 0).clipSeconds()).isEqualTo(5);
+        assertThat(ShotTimeline.actions(spec, "hash", 5).clipSeconds()).isEqualTo(10);
+        assertThatThrownBy(() -> ShotTimeline.actions(spec, "hash", 30)).isInstanceOf(IllegalArgumentException.class);
+    }
+
     private static final int R = 48_000;
     private static final Inputs INPUTS = new Inputs("1".repeat(64), "2".repeat(64), "3".repeat(64), "4".repeat(64), 0);
 

@@ -73,6 +73,7 @@ class ProductionRequestService {
     /** New requests freeze ifnova-expert-prompts-5 and collect research evidence when this is on (V2-05C). */
     private final boolean researchEvidence;
     private final boolean v8Prompts;
+    private final int bucketMarginFrames;
     private final com.aistudio.budget.BudgetUsageService budgetUsage;
     private final com.aistudio.budget.ExchangeRateService rates;
     private final java.time.Clock clock;
@@ -94,7 +95,9 @@ class ProductionRequestService {
             @Value("${ai-studio.production.worker.v8-prompts:false}") boolean v8Prompts,
             @Value("${ai-studio.local-worker.cli.structured-output:false}") boolean structuredOutput,
             com.aistudio.budget.BudgetUsageService budgetUsage, com.aistudio.budget.ExchangeRateService rates,
+            @Value("${ai-studio.production.media.bucket-margin-frames:0}") int bucketMarginFrames,
             java.time.Clock clock) {
+        this.bucketMarginFrames = bucketMarginFrames;
         this.budgetUsage = budgetUsage;
         this.rates = rates;
         this.clock = clock;
@@ -260,11 +263,16 @@ class ProductionRequestService {
                                 attempts && attemptFakeSuppliers ? RealMediaProfile.SupplierMode.FAKE
                                         : realMedia.supplierMode());
                         // A-H02: the final Worker instructions and TTS styles of this request are frozen now.
-                        if (attempts) {
-                            base = base.withReferences(references.load("ifnova".equals(base.contentStrategy())));
-                        }
                         if (animation != null) {
-                            base = base.withAnimation(animation);
+                            var approved = references.load(true).stream().filter(r -> r.approved()
+                                    && animation.matches(r.characterId(), r.version())).toList();
+                            if (approved.isEmpty()) {
+                                throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET,
+                                        "The selected character version needs an approved reference.");
+                            }
+                            base = base.withReferences(approved).withAnimation(animation.withMargin(bucketMarginFrames));
+                        } else if (attempts) {
+                            base = base.withReferences(references.load("ifnova".equals(base.contentStrategy())));
                         }
                         var prompts = attempts
                                 ? com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base, researchEvidence, v8Prompts)

@@ -6,7 +6,7 @@ const klein = 'blackforestlabs/flux-3/klein/'
 const defaults = {
   mode: 'PANTOMIME', contentType: 'SHORTS', width: 1280, height: 720, fps: 30,
   imageModel: klein + 'text-to-image', videoModel: 'fal-ai/longcat-video/distilled/image-to-video/720p',
-  alternatives: [], channel: preset.channel, character: { ...preset.character, version: '1' },
+  alternatives: [], channel: preset.channel, character: { ...preset.character, id: 'NOVA', version: '1.1' },
 }
 const stages = { common: '공통', image: '이미지', video: '영상', edit: '편집', audio: '음향', vision: '시각 검수' }
 
@@ -50,8 +50,8 @@ export function AnimationFields({ draft, onChange }: { draft: SettingsDraft; onC
         <FormField label="영상 모델" hint="자동 대체 모델 없음">
           <Input readOnly value="LongCat Distilled I2V · 720p" />
         </FormField>
-        {(['name', 'version', 'prompt'] as const).map(key => (
-          <FormField key={key} label={{ name: '캐릭터', version: '캐릭터 버전', prompt: '캐릭터 고정 문구' }[key]}>
+        {(['id', 'name', 'version', 'prompt'] as const).map(key => (
+          <FormField key={key} label={{ id: '승인 참조 캐릭터 ID', name: '캐릭터', version: '캐릭터 버전', prompt: '캐릭터 고정 문구' }[key]}>
             <Textarea value={current.character[key]} onChange={e => save({ ...current,
               character: { ...current.character, [key]: e.target.value } })} />
           </FormField>

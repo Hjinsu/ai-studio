@@ -57,8 +57,22 @@ final class AttemptBundles {
                 payload(Role.NORMALIZED_IMAGE, "image/png", source, derived, rights, parent));
     }
 
+    static boolean mp4Brand(byte[] source) {
+        if (source.length < 16) {
+            return false;
+        }
+        var header = java.nio.ByteBuffer.wrap(source);
+        int size = header.getInt();
+        return size >= 16 && size <= source.length && header.getInt() == 0x66747970 // ftyp
+                && new String(source, 8, 4, java.nio.charset.StandardCharsets.US_ASCII)
+                        .matches("isom|iso[2-9]|mp4[12]|avc1");
+    }
+
     static List<Payload> animationClip(MediaTools tools, byte[] source, Map<String, ?> lineage,
             FixtureCatalog.Rights rights, int frames, tools.jackson.databind.json.JsonMapper json) {
+        if (!mp4Brand(source)) {
+            throw MediaFailure.blocked("MEDIA_VIDEO_INVALID", "Expected an MP4 file brand");
+        }
         tools.write("measure.mp4", source);
         var probe = tools.ffprobe(List.of("-v", "error", "-count_frames", "-show_entries",
                 "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,nb_read_frames,duration"

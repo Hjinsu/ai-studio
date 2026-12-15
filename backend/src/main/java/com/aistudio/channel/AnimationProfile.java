@@ -6,9 +6,9 @@ import java.util.Map;
 import com.aistudio.production.media.provider.ProviderInputs;
 
 /** Immutable settings of an action-based request. No implicit provider fallback. */
-public record AnimationProfile(String mode, String contentType, int width, int height, int fps,
+public record AnimationProfile(String mode, String contentType, int width, int height, int fps, int bucketMarginFrames,
         String imageModel, String videoModel, List<String> alternatives, Character character, Prompts channel) {
-    public record Character(String name, String version, String prompt) {}
+    public record Character(String id, String name, String version, String prompt) {}
     public record Prompts(String common, String image, String video, String edit, String audio, String vision) {}
 
     public AnimationProfile {
@@ -16,7 +16,8 @@ public record AnimationProfile(String mode, String contentType, int width, int h
                 || !(width == 1280 && height == 720 || width == 1920 && height == 1080)
                 || !(ProviderInputs.KLEIN_TEXT.equals(imageModel) || ProviderInputs.KLEIN_EDIT.equals(imageModel))
                 || !ProviderInputs.LONGCAT.equals(videoModel) || alternatives == null || !alternatives.isEmpty()
-                || character == null || channel == null
+                || bucketMarginFrames < 0 || bucketMarginFrames >= 30
+                || character == null || character.id() == null || character.id().isBlank() || channel == null
                 || java.util.stream.Stream.of(character.name(), character.version(), character.prompt(),
                         channel.common(), channel.image(), channel.video(), channel.edit(), channel.audio(),
                         channel.vision()).anyMatch(s -> s == null || s.isBlank())) {
@@ -30,7 +31,12 @@ public record AnimationProfile(String mode, String contentType, int width, int h
             return null;
         }
         try {
-            var profile = Mapper.JSON.convertValue(options.get("animation"), AnimationProfile.class);
+            if (!(options.get("animation") instanceof Map<?, ?> settings)) {
+                throw new IllegalArgumentException();
+            }
+            var source = new java.util.LinkedHashMap<Object, Object>(settings);
+            source.put("bucketMarginFrames", 0); // only the server chooses the margin at request creation
+            var profile = Mapper.JSON.convertValue(source, AnimationProfile.class);
             if (profile == null || ChannelMediaOptions.from(options).subtitlesEnabled()) {
                 throw new IllegalArgumentException();
             }
@@ -45,8 +51,18 @@ public record AnimationProfile(String mode, String contentType, int width, int h
                 .enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
     }
 
+    public AnimationProfile withMargin(int margin) {
+        return new AnimationProfile(mode, contentType, width, height, fps, margin, imageModel, videoModel,
+                alternatives, character, channel);
+    }
+
+    public boolean matches(String id, String version) {
+        return character.id().equals(id) && character.version().equals(version);
+    }
+
     public String prompt(com.aistudio.production.contract.ProductionSpec.Shot shot, boolean image) {
-        return direction(image ? channel.image() : channel.video(), !shot.characters().isEmpty(),
+        boolean visible = shot.characters().stream().anyMatch(c -> matches(c.characterId(), c.version()));
+        return direction(image ? channel.image() : channel.video(), visible,
                 image ? shot.imagePrompt() : shot.videoPrompt());
     }
 

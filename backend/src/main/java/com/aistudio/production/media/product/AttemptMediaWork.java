@@ -234,7 +234,7 @@ public final class AttemptMediaWork implements AttemptStageWork {
     private void shots(Context context, Plan plan) {
         var animation = media.animation(context);
         Measured measured = animation == null ? timeline(context, plan)
-                : new Measured(ShotTimeline.actions(plan.spec(), plan.specHash(), plan.bucketMarginFrames()),
+                : new Measured(ShotTimeline.actions(plan.spec(), plan.specHash(), animation.bucketMarginFrames()),
                         List.of(), Map.of());
         BigDecimal after = BigDecimal.ZERO;
         for (var planned : measured.plan().shots()) {

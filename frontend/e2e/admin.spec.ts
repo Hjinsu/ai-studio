@@ -89,6 +89,17 @@ test('pantomime preset retains character and stage prompts on mobile and desktop
   await expect(page.getByRole('heading', { name: 'IFNOVA' })).toBeVisible()
   const created = recorded.find(r => r.method === 'POST' && r.path === '/api/v1/channels')
   expect(JSON.stringify(created?.body)).toContain('PANTOMIME')
+  await page.getByRole('tab', { name: '채널 설정' }).click()
+  await expect(page.getByText(/무언극 · 1920 × 1080/)).toBeVisible()
+  await page.getByRole('link', { name: '무언극 제작 요청' }).click()
+  await page.getByLabel('제작 방식').selectOption('v2-media-3')
+  await page.getByRole('button', { name: '제작 시작…' }).click()
+  const confirm = page.getByRole('alertdialog', { name: '제작을 시작할까요?' })
+  await expect(confirm).toContainText('무언극')
+  await confirm.getByRole('button', { name: '제작 시작' }).click()
+  await expect(page.getByRole('heading', { name: '제작 요청 #42' })).toBeVisible()
+  const start = recorded.find(r => r.method === 'POST' && r.path === '/api/v1/production-requests')
+  expect(start?.body).toMatchObject({ channelId: '4', selectionMode: 'AUTO', pipelineVersion: 'v2-media-3' })
 })
 
 test('channel list, detail history diff and creation dialog', async ({ page }) => {
