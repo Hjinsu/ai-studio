@@ -1,5 +1,17 @@
 # 작업 상태
 
+## 2026-12-16 · CHANNEL-PRODUCTION-ENGINE · IMPLEMENTED
+
+- 사용자 배정, Codex. feat/channel-production-engine 기준 8fd7fd3 → 673d50d → 83d30c4, 별도 worktree channel-production-engine. 기존 fix/v2-05c-impl8-compatibility 트리의 변경은 유지했다.
+- 변경 파일은 git diff --name-only 8fd7fd3..83d30c4 참조. backend/src의 채널 설정, 요청 동결, Worker 계획·실행·비용·미디어 및 LocalWorkerE2eIT, RealAttemptSuppliersTest와 frontend/src/pages의 채널·제작 요청 화면, frontend/e2e/{admin.spec.ts,mockServer.ts}, ShotTimelineTest다. 기존 프리셋 파일과 DB migration은 수정하지 않았다.
+- 채널 설정 버전에서 자동 제작 → 무언극을 선택하고 채널 설정에서 쇼츠 영상 한도와 기간 정책을 확인한다. 무언극 제작 요청 → 쇼츠 → v2-media-3 → 자동 선택으로 시작한다. 활성 Worker, 승인 참조, 검증된 음향 라이브러리와 별도 MYBOX 설정이 필요하다. 새 프로필 v2는 action-1 대본과 샷별 행동 프레임을 사용하고 TTS 단계를 만들지 않는다. 기존 동결 요청에는 소급하지 않는다.
+- Java 21, 임시 MariaDB 11.8(127.0.0.1 포트 3379), FFmpeg에서 gradlew.bat :backend:integrationTest --tests '*LocalWorkerE2eIT.pantomimeToMybox' 통과. 가로 이미지 검수·모의 캐릭터 참조·모션 검사 실패를 수정했다. :backend:test --tests '*RealAttemptSuppliersTest' 6건 통과. frontend에서 npm run lint, npm run typecheck, npm test -- --maxWorkers=2(129건), npm run build, npm run e2e -- --grep pantomime 통과. 변경분 gitleaks 검사 통과.
+- 모의 호출만 사용했다. 실제 과금·운영 DB 변경·실계정 전송 없음. 신규 migration 없음. 기본 프리셋은 NOVA 1.1, 가로 1280×720 30fps, Klein Text, LongCat이며 자동 대체는 없다. 설치된 승인 참조의 ID와 버전에 맞춰 설정한다. 673d50d 중간 개발 버전의 ID 없는 무언극 설정은 호환되지 않는다. 기준 커밋에는 이런 요청이 없었다.
+- 673d50d 전체 gradlew.bat :backend:test :backend:integrationTest :backend:bootJar --continue 실행 결과 단위 701 통과·4 건너뜀, 통합 412 통과·1 건너뜀·1 초기화 실패. ProductMediaIT의 시험 자료 경로 누락을 바로잡아 아래와 같이 재검증했다. [CI 7개 통과](https://github.com/Hjinsu/ai-studio/actions/runs/49581214917).
+- [독립 리뷰](docs/reviews/CHANNEL-PRODUCTION-ENGINE_CODEX_REVIEW.md)에서 확인한 승인 참조 버전, 샷 여유 프레임, QuickTime 컨테이너 검증 문제를 83d30c4에서 수정했다. 별도 세션에서 변경분 재검토로 세 건의 재현 조건 차단을 확인했다.
+- 83d30c4에서 AI_STUDIO_IT_DB_*는 격리 DB, AI_STUDIO_TEST_FFMPEG_DIR는 FFmpeg 경로, AI_STUDIO_TEST_FIXTURE_ROOT와 AI_STUDIO_TEST_FONT는 V2-04 인수 폴더의 fixtures 및 downloads/font/NotoSansKR-Bold.otf로 지정했다. gradlew.bat :backend:test --tests '*RealAttemptSuppliersTest' --tests '*ShotTimelineTest' --tests '*ProductPipelineFfmpegTest' :backend:integrationTest --tests '*LocalWorkerE2eIT' --tests '*ProductMediaIT' :backend:bootJar --continue 단위 27/27·통합 23/23 통과 및 JAR 생성. 신규 무언극과 기존 내레이션 2경로에서 QC까지 확인하고 모의 MYBOX에서 최종 바이트를 대조했다. 프론트 lint·build와 관리 화면 무언극 생성 확인 대화상자부터 POST까지 확장한 Playwright 시험 통과.
+- 다음 확인은 [Draft PR #43](https://github.com/Hjinsu/ai-studio/pull/43)의 최종 HEAD CI와 사용자 검증, ChatGPT 최종 검토 및 승인이다. main 병합과 실비 지출은 승인 범위 밖이다.
+
 ## 2026-12-14 - CHANNEL-PRODUCTION-ENGINE - Partial implementation
 
 - Branch `feat/channel-production-engine`, base `c06f9bc`. Added fal Klein Text/Edit and LongCat I2V input, quote and retrieval contracts. Quotes require verified prices by size or verified maximum billable frames by request. Existing reservation and settlement gates remain in place.
