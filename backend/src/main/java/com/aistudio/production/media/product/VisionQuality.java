@@ -41,9 +41,13 @@ final class VisionQuality {
     private VisionQuality() {}
 
     static Evidence fixture(Input input, byte[] media) {
+        return fixture(input, media, false);
+    }
+
+    static Evidence fixture(Input input, byte[] media, boolean animation) {
         List<String> pending = switch (input.kind()) {
             case IMAGE -> List.of("CHARACTER_IDENTITY", "REFERENCE_MATCH", "UNWANTED_FACE_FEATURES", "DEFORMATION",
-                    "SCENE_MATCH", "TEXT_OR_LOGOS", "PORTRAIT_COMPOSITION");
+                    "SCENE_MATCH", "TEXT_OR_LOGOS", animation ? "LANDSCAPE_COMPOSITION" : "PORTRAIT_COMPOSITION");
             case VIDEO -> List.of("START_IMAGE_MATCH", "CHARACTER_AND_COLOR", "NATURAL_MOTION", "ACTION_MATCH",
                     "TEMPORAL_ARTIFACTS", "OBJECT_PERSISTENCE", "TRANSITIONS");
             case FINAL -> List.of("NARRATION_SYNC", "STATIC_GAPS", "PACE_AND_TRANSITIONS", "MUSIC_AND_FOLEY",
@@ -52,15 +56,16 @@ final class VisionQuality {
         if (!input.mediaSha256().equals(FixtureCatalog.sha256(media))) {
             return new Evidence(SCHEMA, FAKE_MODEL, input, Review.UNCERTAIN, "MEDIA_HASH_MISMATCH", pending);
         }
-        boolean readable = input.kind() == Kind.IMAGE ? portrait(media) : mp4(media);
+        boolean readable = input.kind() == Kind.IMAGE ? dimensions(media, animation) : mp4(media);
         return new Evidence(SCHEMA, FAKE_MODEL, input, readable ? Review.PASS : Review.REJECT,
                 readable ? "FAKE_MEDIA_FIXTURE" : "INVALID_MEDIA_FIXTURE", pending);
     }
 
-    private static boolean portrait(byte[] bytes) {
+    private static boolean dimensions(byte[] bytes, boolean animation) {
         try {
             var image = ImageIO.read(new ByteArrayInputStream(bytes));
-            return image != null && image.getHeight() > image.getWidth();
+            return image != null && (animation ? image.getWidth() == 1280 && image.getHeight() == 720
+                    : image.getHeight() > image.getWidth());
         } catch (IOException invalid) {
             return false;
         }

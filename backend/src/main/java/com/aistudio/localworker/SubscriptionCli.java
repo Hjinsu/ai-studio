@@ -225,6 +225,9 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
             }
             if (structuredOutput && job.get("request") instanceof String raw && raw.stripLeading().startsWith("{")) {
                 var schema = v8Request == null ? schema(json.readTree(raw), author, edit, vision)
+                        : planningStage(v8Request) == com.aistudio.production.contract.ProductionStage.SCENES
+                                && v8Request.path("instructions").asString("").startsWith("PANTOMIME-1\n")
+                        ? com.aistudio.production.worker.WorkerScenesAnswer.schema(true)
                         : WorkerV8Planning.schema(planningStage(v8Request), author, v8Request.path("instructionsVersion").asString());
                 if (schema != null) {
                     byte[] bytes = json.writeValueAsBytes(qualityKind == null ? schema
@@ -334,7 +337,8 @@ final class SubscriptionCli implements LocalWorkerMain.RoleRunner {
                                     .collect(java.util.stream.Collectors.toUnmodifiableSet())));
         }
         var stage = planningStage(request);
-        return WorkerOutputContract.planningSchema(stage, author);
+        return WorkerOutputContract.planningSchema(stage, author,
+                request.path("instructions").asString("").startsWith("PANTOMIME-1\n"));
     }
 
     private static boolean matches(Pin pin) throws IOException {

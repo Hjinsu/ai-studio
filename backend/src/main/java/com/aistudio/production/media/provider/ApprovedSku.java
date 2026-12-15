@@ -101,7 +101,7 @@ public record ApprovedSku(boolean enabled, String namespace, String sku, Output 
         }
     }
 
-    BigDecimal price(Unit unit) {
+    public BigDecimal price(Unit unit) {
         BigDecimal price = unitPrices.get(unit);
         if (price == null) {
             throw new ProviderBlocked("PROVIDER_PRICE_UNIT_MISSING", "Approved price lacks " + unit);

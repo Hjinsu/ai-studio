@@ -165,7 +165,12 @@ public final class WorkerInstructions {
             }
             rules.append("\nProduction budget and approved supplier catalog at request creation (decimal amounts):\n")
                     .append(com.aistudio.production.contract.PlanningJson.encode(budget).json());
-            rules.append("\nUse the available budget when authoring or reviewing this stage. Allow for narration, "
+            if (budget.containsKey("longCatSeconds")) {
+                rules.append("\nBudget for one Klein start image and one LongCat clip per shot, including reviews "
+                        + "and bounded retries. No speech costs. Missing prices and rates are not zero. "
+                        + "The server verifies prices and reserves the maximum before dispatch.\n");
+            } else {
+                rules.append("\nUse the available budget when authoring or reviewing this stage. Allow for narration, "
                     + "images, video, quality checks and bounded retries. Preserve the script's evidence and story. "
                     + "Combine redundant shots and use only media and editing features supported by this contract. "
                     + (Boolean.TRUE.equals(budget.get("attemptBased"))
@@ -176,11 +181,38 @@ public final class WorkerInstructions {
                             : "")
                     + "Editing a clip does not reduce its generation cost. A missing price or rate cannot be treated as zero. "
                     + "The server verifies prices, exposure and reservations before dispatch.\n");
+            }
             String text = rules.toString();
             worker.put(stage, new FrozenPrompts.Prompt(prompt.version(), CanonicalJson.sha256Hex(text), text));
         });
         return new FrozenPrompts(base.schema(), base.outputSchema(), worker, base.narrationStyle(),
                 base.narrationHookStyle(), base.expertPrompts(), (String) budget.get("availableKrw"));
+    }
+
+    public static FrozenPrompts animation(FrozenPrompts base, com.aistudio.channel.AnimationProfile profile) {
+        var worker = new java.util.EnumMap<ProductionStage, FrozenPrompts.Prompt>(ProductionStage.class);
+        base.worker().forEach((stage, prompt) -> {
+            String instruction = """
+                    PANTOMIME-1 replaces spoken-story creative directions. No dialogue, speech, subtitles or TTS.
+                    Write a visual gag as ordered physical events. Set timingRuleVersion to action-1.
+                    If estimatedDurationMs is requested, use 4200 ms per event. Scene duration is the sum
+                    of shot frames at 30 fps. End the last shot without a transition. Use script segment IDs as event references
+                    and narration fields only for visible action descriptions. Estimate by action, never speech.
+                    Use 16:9, 30 fps. Plan Klein start images and LongCat clips. Keep safety and review rules.
+                    """ + profile.channel().common() + "\n" + profile.character().prompt();
+            if (stage == ProductionStage.SCENES) {
+                instruction += """
+
+                        Each shot also requires action: {eventId, startState, endState, frames, camera,
+                        soundCandidates: string[]}. Give each action a unique eventId and 30–285 frames.
+                        Describe only dynamic shot details in imagePrompt and videoPrompt.
+                        """ + profile.channel().image() + "\n" + profile.channel().video();
+            }
+            String text = "PANTOMIME-1\n" + prompt.text() + "\n" + instruction;
+            worker.put(stage, new FrozenPrompts.Prompt(prompt.version(), CanonicalJson.sha256Hex(text), text));
+        });
+        return new FrozenPrompts(base.schema(), base.outputSchema(), worker, base.narrationStyle(),
+                base.narrationHookStyle(), base.expertPrompts(), base.planningAvailableKrw());
     }
 
     private static String creativeData(RealMediaProfile profile) {
@@ -277,7 +309,9 @@ public final class WorkerInstructions {
         if (!ExpertPrompts.VERSION_8.equals(original.version()) || !ExpertPrompts.VERSION_8_1.equals(retry.version())) {
             throw new StrategyChanged("WORKER_RETRY_CONTRACT_UNSUPPORTED");
         }
-        var prompt = freezeExpert(session.profile(), ExpertPrompts.require(retry)).worker().get(session.stage());
+        var frozen = freezeExpert(session.profile(), ExpertPrompts.require(retry));
+        var settings = session.profile().animation();
+        var prompt = (settings == null ? frozen : animation(frozen, settings)).worker().get(session.stage());
         return new Instruction(prompt.version(), prompt.sha256(), prompt.text());
     }
 

@@ -337,8 +337,17 @@ class LocalWorkerE2eIT {
     @ValueSource(booleans = {false, true})
     void theProductionStartCarriesAFakeRequestToAPlayableFileWithoutAnyManualWorkerStep(boolean legacyEdit)
             throws Exception {
+        produce(legacyEdit, false);
+    }
+
+    @org.junit.jupiter.api.Test
+    void pantomimeToMybox() throws Exception {
+        produce(false, true);
+    }
+
+    private void produce(boolean legacyEdit, boolean animation) throws Exception {
         long draftsBefore = draftCount();
-        long id = request();
+        long id = request(animation);
         assertThat(jdbc.queryForObject("SELECT CONCAT(mode, ':', state) FROM request_automation_grant WHERE "
                 + "production_request_id = ?", String.class, id)).isEqualTo("FAKE:ACTIVE");
 
@@ -423,7 +432,20 @@ class LocalWorkerE2eIT {
         }
         assertThat(hub.submitted("another-instance", editToken)).isEqualTo("UNKNOWN");
         assertThat(hub.submitted(instance, editToken)).isEqualTo("ADOPTED");
-        verifyEdit(id, content);
+        if (animation) {
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM production_step WHERE production_request_id = ? "
+                    + "AND stage = 'TTS'", Integer.class, id)).isZero();
+            assertThat(media.path("assets").toString()).doesNotContain("PCM_AUDIO");
+            var edit = json.readTree(frozen.get("input_json").toString());
+            assertThat(edit.path("pcmSha256").asString()).isEmpty();
+            var preset = json.readTree(Files.readString(Path.of("../docs/v2/channel-presets/ifnova-2d-prompts.json")));
+            var scene = edit.path("scenes").path(0);
+            assertThat(scene.path("editDirection")).isEqualTo(preset.path("channel").path("edit"));
+            assertThat(scene.path("audioDirection")).isEqualTo(preset.path("channel").path("audio"));
+            assertThat(scene.path("actions").path(0).path("event").path("frames").asInt()).isPositive();
+        } else {
+            verifyEdit(id, content);
+        }
         verifyQualityExchange(id, media, content, legacyEdit);
         if (!legacyEdit) {
             com.aistudio.production.api.MockMyboxDelivery.verify(jdbc, application, json, storage, id, content);
@@ -701,7 +723,7 @@ class LocalWorkerE2eIT {
         return out;
     }
 
-    private long request() throws Exception {
+    private long request(boolean animation) throws Exception {
         admin = ApiTestSupport.admin(accounts, jdbc);
         Actor actor = Actor.admin(admin.id());
         if (!control.get().spendingEnabled()) {
@@ -709,9 +731,20 @@ class LocalWorkerE2eIT {
             policies.create("SYSTEM", null, null, "MONTH", new BigDecimal("100000"), "UTC", null, actor);
             control.setSpending(true, "local worker e2e", control.get().version(), actor);
         }
+        Map<String, Object> options = null;
+        if (animation) {
+            var preset = json.readTree(Files.readString(Path.of("../docs/v2/channel-presets/ifnova-2d-prompts.json")));
+            options = Map.of("animation", Map.of("mode", "PANTOMIME", "contentType", "SHORTS", "fps", 30,
+                    "width", 1280, "height", 720, "alternatives", List.of(),
+                    "imageModel", com.aistudio.production.media.provider.ProviderInputs.KLEIN_TEXT,
+                    "videoModel", com.aistudio.production.media.provider.ProviderInputs.LONGCAT,
+                    "channel", preset.path("channel"),
+                    "character", Map.of("name", "NOVA 2D", "version", "1",
+                            "prompt", preset.path("character").path("prompt").asString())));
+        }
         long channel = channels.create(ApiTestSupport.uniqueKey("local-worker"), "en", "UTC", new ChannelSettings("SHORTS",
                 40, 60, 480, 720, DiscoveryFixtures.STRATEGY, DiscoveryFixtures.AUDIENCE, "Energetic and clear",
-                "Clean infographic", true, null), actor).channel().id();
+                "Clean infographic", true, options), actor).channel().id();
         policies.create("CONTENT_TYPE", channel, "SHORTS", "LIFETIME", new BigDecimal("3000"), "UTC", null, actor);
         policies.create("CHANNEL", channel, null, "DAY", new BigDecimal("50000"), "UTC", null, actor);
         String key = ApiTestSupport.uniqueKey("local-worker");

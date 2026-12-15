@@ -61,11 +61,18 @@ final class RealQc {
     /** @param minMs shortest and @param maxMs longest length the request's pipeline delivers */
     static Report check(MediaTools tools, RealComposer composer, String mp4Alias, int expectedMs, int minMs, int maxMs,
             List<SceneEvidence> scenes, CueSheet.Resolution cues, java.util.Set<String> approvedMotion) {
+        return check(tools, composer, mp4Alias, expectedMs, minMs, maxMs, scenes, cues, approvedMotion, null);
+    }
+
+    static Report check(MediaTools tools, RealComposer composer, String mp4Alias, int expectedMs, int minMs, int maxMs,
+            List<SceneEvidence> scenes, CueSheet.Resolution cues, java.util.Set<String> approvedMotion,
+            RealComposer.Format animation) {
         List<String> failures = new ArrayList<>();
         Map<String, Object> measured = new LinkedHashMap<>();
         boolean exceedsMaxDuration = expectedMs > maxMs;
         try {
-            var probe = composer.verify(mp4Alias, expectedMs);
+            var probe = animation == null ? composer.verify(mp4Alias, expectedMs)
+                    : composer.verify(mp4Alias, expectedMs, animation);
             measured.put("probe", probe);
             exceedsMaxDuration |= ((Number) probe.get("durationMs")).intValue() > maxMs;
         } catch (MediaFailure e) {

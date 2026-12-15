@@ -77,6 +77,12 @@ public class RealMediaWork {
                 .toList();
     }
 
+    public List<ApprovedSku> animationPrices(com.aistudio.channel.AnimationProfile animation) {
+        return suppliers.approved().stream().filter(s -> "fal".equals(s.namespace())
+                && (s.sku().equals(animation.imageModel()) || s.sku().equals(animation.videoModel())))
+                .sorted(java.util.Comparator.comparing(ApprovedSku::sku)).toList();
+    }
+
     public List<String> approvedSkus() {
         return List.of(NARRATION_SKU, IMAGE_SKU, VIDEO_SKU);
     }
@@ -125,7 +131,7 @@ public class RealMediaWork {
             var profile = json.readValue(profileJson, RealMediaProfile.class);
             Map<String, Integer> sceneMs = new LinkedHashMap<>();
             Map<String, int[]> segmentsMs = Map.of();
-            if (measuredFrom != null) {
+            if (measuredFrom != null && profile.animation() == null) {
                 var directions = new LinkedHashMap<String, Direction>();
                 for (var scene : scenes.scenes()) {
                     directions.put(scene.id(), Direction.parse(scene.direction(), scene.transition()));
@@ -152,6 +158,35 @@ public class RealMediaWork {
     public Optional<BigDecimal> minimumAttemptKrw(RealMediaProfile profile,
             ProductionPlanning.Script script, com.aistudio.production.contract.ProductionSpec spec,
             java.time.Instant now) {
+        if (profile.animation() != null) {
+            var settings = profile.animation();
+            var image = suppliers.sku("fal", settings.imageModel()).filter(s -> s.enabled() && s.validUntil().isAfter(now));
+            var clip = suppliers.sku("fal", settings.videoModel()).filter(s -> s.enabled() && s.validUntil().isAfter(now));
+            if (image.isEmpty() || clip.isEmpty()) {
+                return Optional.empty();
+            }
+            try {
+                BigDecimal total = BigDecimal.ZERO;
+                var plan = ShotTimeline.actions(spec, PlanningJson.encode(spec).hash(), 0);
+                for (var planned : plan.shots()) {
+                    var shot = spec.shots().stream().filter(s -> s.id().equals(planned.id())).findFirst().orElseThrow();
+                    var refs = ProviderInputs.KLEIN_EDIT.equals(settings.imageModel())
+                            ? com.aistudio.production.contract.ProductionSpec.referenceFiles(shot, profile.references())
+                                    .stream().map(r -> r.sha256()).distinct().toList() : List.<String>of();
+                    var start = new ProviderInputs.KleinImage(1, "fal", settings.imageModel(), image.get().priceVersion(),
+                            shot.id(), settings.prompt(shot, true), 1280, 720, refs);
+                    var video = new ProviderInputs.LongCatVideo(1, "fal", settings.videoModel(), clip.get().priceVersion(),
+                            shot.id(), settings.prompt(shot, false), "0".repeat(64), planned.bucketSeconds() * 30, 30);
+                    for (var quote : List.of(ProviderInputs.quote(image.get(), start, now),
+                            ProviderInputs.quote(clip.get(), video, now))) {
+                        total = total.add(rates.productionMaximumKrw(quote.currency(), quote.maximumAmount()));
+                    }
+                }
+                return Optional.of(total);
+            } catch (ProviderBlocked | ApiException | IllegalArgumentException | MediaFailure blocked) {
+                return Optional.empty();
+            }
+        }
         var video = suppliers.sku("fal", VIDEO_SKU).filter(sku -> sku.enabled() && sku.validUntil().isAfter(now)
                 && profile.approvedSkus().contains(sku.sku()));
         var tts = suppliers.sku("gemini", NARRATION_SKU).filter(sku -> profile.approvedSkus().contains(sku.sku()));

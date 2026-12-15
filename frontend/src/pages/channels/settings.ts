@@ -220,6 +220,8 @@ export function withChannelPrompts(providerOptions: string, prompts: ChannelProm
 }
 
 export function realMediaLabel(settings: ChannelConfigSettings): string {
+  const animation = settings.providerOptions?.animation as { width: number; height: number; fps: number } | undefined
+  if (animation) return `무언극 · ${animation.width} × ${animation.height} · ${animation.fps} fps · 자막 꺼짐`
   const options = realMediaOf(settings.providerOptions ? JSON.stringify(settings.providerOptions) : '') ?? REAL_MEDIA_DEFAULTS
   const style = AUDIO_STYLES.find((s) => s.value === options.audioStyle)?.label ?? options.audioStyle
   const strategy = options.contentStrategy

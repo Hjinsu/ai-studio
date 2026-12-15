@@ -40,6 +40,49 @@ final class AttemptBundles {
                 payload(Role.NORMALIZED_IMAGE, "image/png", normalized.png(), derived, rights, parent));
     }
 
+    static List<Payload> animationImage(byte[] source, Map<String, ?> lineage, FixtureCatalog.Rights rights) {
+        try {
+            var image = javax.imageio.ImageIO.read(new ByteArrayInputStream(source));
+            if (image == null || image.getWidth() != 1280 || image.getHeight() != 720) {
+                throw new java.io.IOException();
+            }
+        } catch (java.io.IOException invalid) {
+            throw MediaFailure.blocked("MEDIA_IMAGE_INVALID", "Expected a decodable 1280x720 start frame");
+        }
+        String parent = FixtureCatalog.sha256(source);
+        var derived = new LinkedHashMap<String, Object>(lineage);
+        derived.put("parentSha256", parent);
+        derived.put("normalizer", "klein-png-1");
+        return List.of(payload(Role.SOURCE_IMAGE, "image/png", source, lineage, rights, ""),
+                payload(Role.NORMALIZED_IMAGE, "image/png", source, derived, rights, parent));
+    }
+
+    static List<Payload> animationClip(MediaTools tools, byte[] source, Map<String, ?> lineage,
+            FixtureCatalog.Rights rights, int frames, tools.jackson.databind.json.JsonMapper json) {
+        tools.write("measure.mp4", source);
+        var probe = tools.ffprobe(List.of("-v", "error", "-count_frames", "-show_entries",
+                "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,nb_read_frames,duration"
+                        + ":format=format_name,duration", "-of", "json", "measure.mp4"));
+        var file = json.readTree(probe.output());
+        var stream = file.path("streams").path(0);
+        double duration = stream.path("duration").asDouble(-1);
+        if (!file.path("format").path("format_name").asString("").contains("mp4")
+                || !"video".equals(stream.path("codec_type").asString(""))
+                || !"h264".equals(stream.path("codec_name").asString(""))
+                || stream.path("width").asInt() != 1280 || stream.path("height").asInt() != 720
+                || !"30/1".equals(stream.path("avg_frame_rate").asString(""))
+                || !"30/1".equals(stream.path("r_frame_rate").asString(""))
+                || stream.path("nb_read_frames").asInt() != frames || !Double.isFinite(duration)
+                || Math.abs(duration * 30 - frames) > 0.5
+                || Math.abs(file.path("format").path("duration").asDouble(-1) - duration) > 0.034) {
+            throw MediaFailure.blocked("MEDIA_VIDEO_INVALID", "Unexpected LongCat stream or duration");
+        }
+        var measured = new LinkedHashMap<String, Object>(lineage);
+        measured.put("sourceSha256", FixtureCatalog.sha256(source));
+        measured.put("probe", file);
+        return copyClip(tools, source, measured, rights);
+    }
+
     /** Keep the supplier bitstream. The final filter graph owns scale, crop, CFR and the only local lossy encode. */
     static List<Payload> copyClip(MediaTools tools, byte[] source, Map<String, ?> lineage, FixtureCatalog.Rights rights) {
         tools.write("source.mp4", source);

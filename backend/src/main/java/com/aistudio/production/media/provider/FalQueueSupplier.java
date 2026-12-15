@@ -346,6 +346,12 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
         if (evidenceOnly || sku.rights() == null || !sku.rights().complete()) {
             return new ProviderResult(new ExecutionProof(requestId, "fal-" + id, charged, currency, evidence), List.of());
         }
+        return resultFiles(id, charge, charged, evidence);
+    }
+
+    private ProviderResult resultFiles(String id, RecoveryCharge charge, java.math.BigDecimal charged, String evidence) {
+        String currency = charge.currency();
+        String requestId = "fal-" + id;
         JsonNode result = readJson(resultUri(id));
         if (result == null) {
             throw new IllegalStateException("fal result unavailable");
@@ -390,19 +396,23 @@ public final class FalQueueSupplier implements ProductionMediaSupplier {
 
     /** Reads files using the already committed charge of this exact job. No Billing Events requery. */
     public ProviderResult videoWithCommittedCharge(JobId job, RecoveryCharge charge, ExecutionProof proof) {
+        if (!(input instanceof ProviderInputs.Video || input instanceof ProviderInputs.LongCatVideo)) {
+            throw new IllegalArgumentException("Not a video job");
+        }
+        return filesWithCommittedCharge(job, charge, proof);
+    }
+
+    public ProviderResult filesWithCommittedCharge(JobId job, RecoveryCharge charge, ExecutionProof proof) {
         String id = own(job);
-        if (!(input instanceof ProviderInputs.Video || input instanceof ProviderInputs.LongCatVideo)
+        if (!(input instanceof ProviderInputs.Video || input instanceof ProviderInputs.LongCatVideo
+                || input instanceof ProviderInputs.KleinImage)
                 || !sku.sku().equals(charge.sku())
                 || !sku.currency().equals(charge.currency()) || !charge.currency().equals(proof.currency())
                 || !("fal-" + id).equals(proof.providerRequestId())
                 || sku.rights() == null || !sku.rights().complete()) {
             throw new IllegalArgumentException("Video recovery does not match its committed charge");
         }
-        JsonNode result = readJson(resultUri(id));
-        if (result == null) {
-            throw new IllegalStateException("fal result unavailable");
-        }
-        return videoResult(id, charge.priceVersion(), proof.amount(), proof.evidenceReference(), result);
+        return resultFiles(id, charge, proof.amount(), proof.evidenceReference());
     }
 
     private static boolean optionalMetadata(JsonNode object, String field, String expected) {

@@ -678,11 +678,15 @@ public class EffectAttemptService {
 
     /** Recovery view for a dispatched video owned by this step. */
     public VideoJob videoJob(StepOwner owner, long operationId) {
+        return falJob(owner, operationId, false);
+    }
+
+    public VideoJob falJob(StepOwner owner, long operationId, boolean image) {
         return transactions.execute(() -> {
             requireStep(owner);
             var attempt = requireAttempt(owner, operationId);
             Long itemId = files.item(operationId);
-            if (!attempt.dispatched() || !attempt.logicalTarget().startsWith("video:") || itemId == null) {
+            if (!attempt.dispatched() || !attempt.logicalTarget().startsWith(image ? "image:" : "video:") || itemId == null) {
                 throw new IllegalArgumentException("Operation is not a dispatched video");
             }
             var operation = costs.operation(operationId);

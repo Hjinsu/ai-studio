@@ -85,7 +85,7 @@ final class EditDirector {
     static Request request(long requestId, AttemptRender.Plan plan, String planSha256,
             ProductionPlanning.SpecScenes scenes, Map<String, Integer> clipFrames, Map<String, String> clipSha,
             List<ActionEvents.Event> events, AudioLibrary.Loaded library, SoundFeatures.Loaded features,
-            EditGuidance guidance) {
+            EditGuidance guidance, com.aistudio.channel.AnimationProfile animation) {
         List<EditInput.Shot> shots = new ArrayList<>();
         var planned = plan.shots();
         for (int i = 0; i < planned.size(); i++) {
@@ -130,7 +130,18 @@ final class EditDirector {
             Map<String, Object> s = new LinkedHashMap<>();
             s.put("id", scene.id());
             s.put("segmentIds", scene.segmentIds());
-            s.put("narration", scene.narration());
+            if (animation == null) {
+                s.put("narration", scene.narration());
+            } else {
+                s.put("actions", scenes.spec().scenes().stream().filter(item -> item.id().equals(scene.id()))
+                        .findFirst().orElseThrow().shots().stream().map(shot -> Map.of("shotId", shot.id(),
+                                "event", shot.action(), "description", shot.videoPrompt())).toList());
+                if (sceneText.isEmpty()) {
+                    s.put("channelDirection", animation.channel().common());
+                    s.put("editDirection", animation.channel().edit());
+                    s.put("audioDirection", animation.channel().audio());
+                }
+            }
             s.put("direction", scene.direction());
             sceneText.add(s);
         }

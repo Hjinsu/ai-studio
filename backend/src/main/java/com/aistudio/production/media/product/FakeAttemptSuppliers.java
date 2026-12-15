@@ -67,6 +67,10 @@ final class FakeAttemptSuppliers implements AttemptMediaWork.Providers {
     @Override
     public Observation image(AttemptMediaWork.Job job, Shot shot, List<Reference> references) {
         BufferedImage characters = characters(references);
+        if (shot.action() != null) {
+            return deliver(job, () -> AttemptBundles.animationImage(png(draw(shot, characters)),
+                    Map.of("shot", shot.id(), "references", references), rights()));
+        }
         return deliver(job, () -> AttemptBundles.image(png(draw(shot, characters)), "image/png",
                 Map.of("shot", shot.id(), "references", references), rights()));
     }
@@ -91,13 +95,23 @@ final class FakeAttemptSuppliers implements AttemptMediaWork.Providers {
                     ? "overlay=x='235':y='if(lt(t," + fall(seconds, 0) + "),560,if(lt(t," + fall(seconds, 1)
                             + "),560+(t-" + fall(seconds, 0) + ")*600,1010))'"
                     : "overlay=x='235+110*(1+sin(t*2.4))':y='760+160*sin(t*2)'";
+            boolean animation = shot.action() != null;
+            String graph = animation
+                    ? "[0:v]setsar=1[bg];[1:v]scale=270:180[actor];[bg][actor]"
+                            + (dropped(shot) ? "overlay=x=280:y='if(lt(t," + fall(seconds, 0)
+                                    + "),210,min(379,210+(t-" + fall(seconds, 0) + ")*225))'"
+                                    : "overlay=x='408+130*sin(t*2.4)':y='285+60*sin(t*2)'")
+                    : "[0:v]scale=1080:1920,setsar=1[bg];[bg][1:v]" + overlay;
             tools.ffmpeg(Purpose.RENDER, List.of("-hide_banner", "-loop", "1", "-framerate", "30", "-t",
                     Integer.toString(seconds), "-i", "start.png", "-loop", "1", "-framerate", "30", "-t",
                     Integer.toString(seconds), "-i", "subject.png", "-filter_complex",
-                    "[0:v]scale=1080:1920,setsar=1[bg];[bg][1:v]" + overlay
+                    graph
                             + ":eval=frame,format=yuv420p[out]", "-map", "[out]", "-frames:v", Integer.toString(seconds * 30),
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", "30", "clip.mp4"));
             byte[] clip = tools.read("clip.mp4", 16L * 1024 * 1024);
+            if (animation) {
+                return AttemptBundles.animationClip(tools, clip, Map.of("shot", shot.id()), rights(), seconds * 30, json);
+            }
             return AttemptBundles.copyClip(tools, clip, Map.of("shot", shot.id(), "seconds",
                     seconds, "references", references), rights());
         });
@@ -204,11 +218,12 @@ final class FakeAttemptSuppliers implements AttemptMediaWork.Providers {
     }
 
     private static BufferedImage draw(Shot shot, BufferedImage characters) {
-        var image = new BufferedImage(1080, 1920, BufferedImage.TYPE_INT_RGB);
+        var image = new BufferedImage(shot.action() == null ? 1080 : 1280, shot.action() == null ? 1920 : 720,
+                BufferedImage.TYPE_INT_RGB);
         Graphics2D g = image.createGraphics();
         int hue = shot.imagePrompt().hashCode();
         g.setPaint(new GradientPaint(0, 0, new Color(hue & 0x3F3F7F), 1080, 1920, new Color(0x404040 | (hue >>> 8 & 0x7F7F7F))));
-        g.fillRect(0, 0, 1080, 1920);
+        g.fillRect(0, 0, image.getWidth(), image.getHeight());
         g.setColor(new Color(255, 255, 255, 90));
         for (int square = 0; square < 24 * 43; square++) { // a still texture the moving subject is measured against
             if ((square % 24 + square / 24) % 2 == 0) {
@@ -219,7 +234,11 @@ final class FakeAttemptSuppliers implements AttemptMediaWork.Providers {
         g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 64));
         g.drawString("FAKE " + shot.id(), 80, 300);
         if (characters != null) {
-            g.drawImage(characters, 345, 760, null); // where the clip's movement begins
+            if (shot.action() != null) {
+                g.drawImage(characters, dropped(shot) ? 280 : 408, dropped(shot) ? 210 : 285, 270, 180, null);
+            } else {
+                g.drawImage(characters, 345, 760, null);
+            } // where the clip's movement begins
         }
         g.dispose();
         return image;

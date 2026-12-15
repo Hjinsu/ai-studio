@@ -227,6 +227,9 @@ public class WorkerStageAdoption {
             throw new IllegalArgumentException("Worker scenes require a production specification");
         }
         var profile = scenesProfile(requestId);
+        if (value.spec().shots().stream().anyMatch(s -> (s.action() == null) != (profile.animation() == null))) {
+            throw new IllegalArgumentException("Shot contract differs from the frozen production mode");
+        }
         var references = profile.references() == null ? java.util.List.<com.aistudio.production.contract.ProductionSpec.Reference>of()
                 : profile.references();
         var decision = value.spec().review(input.script(), input.scriptRef().bodyHash(), references,
@@ -332,8 +335,12 @@ public class WorkerStageAdoption {
 
     private ProductionPlanning.Validation scriptValidation(long requestId, ProductionPlanning.ScriptInput input,
             Script script) {
+        boolean animation = scenesProfile(requestId).animation() != null;
+        if (animation != "action-1".equals(script.timingRuleVersion())) {
+            throw new IllegalArgumentException("Script timing differs from the frozen mode");
+        }
         var expert = expertProfile(requestId);
-        if (expert != null && ExpertPrompts.expertReviewed(expert.version())) {
+        if (animation || expert != null && ExpertPrompts.expertReviewed(expert.version())) {
             return new com.aistudio.production.stage.ScriptReview().reviewStructure(input, script);
         }
         if (expert != null && ExpertPrompts.untimedV8(expert.version())) {

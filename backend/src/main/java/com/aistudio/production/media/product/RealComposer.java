@@ -42,11 +42,11 @@ final class RealComposer {
 
         /** The frames the edit shows as this shot: what was cut off and what only fades into a neighbour is left out. */
         String own() {
-            return source(before, before + frames) + ",setpts=PTS-STARTPTS,";
+            return own(PORTRAIT);
         }
 
-        private static String source(int from, int to) {
-            return source(from, to, PORTRAIT);
+        String own(Format format) {
+            return source(before, before + frames, format) + ",setpts=PTS-STARTPTS,";
         }
 
         private static String source(int from, int to, Format format) {
@@ -95,6 +95,10 @@ final class RealComposer {
     /** Motion of exactly the frames {@link #composeExact} shows as this shot, timed from the start of the shot. */
     MotionProbe.Result probe(String alias, ExactShot shot) {
         return probe(alias, shot.clip(), shot.own());
+    }
+
+    MotionProbe.Result probe(String alias, ExactShot shot, Format format) {
+        return probe(alias, shot.clip(), shot.own(format));
     }
 
     private MotionProbe.Result probe(String alias, byte[] media, String source) {
@@ -434,7 +438,7 @@ final class RealComposer {
         return verify(alias, expectedMs, PORTRAIT);
     }
 
-    private Map<String, Object> verify(String alias, int expectedMs, Format format) {
+    Map<String, Object> verify(String alias, int expectedMs, Format format) {
         var result = tools.ffprobe(List.of("-v", "error", "-show_entries",
                 "stream=codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate,pix_fmt,sample_rate,channels"
                         + ":format=duration", "-of", "json", alias));

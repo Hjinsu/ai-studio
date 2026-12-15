@@ -64,10 +64,13 @@ final class OperationalVision {
         var pending = image ? List.<String>of() : List.of("CONTINUOUS_MOTION", "AUDIO", "UNSAMPLED_FRAMES");
         String originalSha = media.stored(context, ProductionStage.IMAGE, result.target(),
                 image ? Role.SOURCE_IMAGE : Role.SOURCE_VIDEO).identity().sha256();
+        var animation = media.animation(context);
+        String prompt = animation == null ? (image ? NanoBananaSceneImages.prompt(shot) : shot.videoPrompt())
+                : animation.prompt(shot, image);
         return tasks.request(context, input.kind().name(), input.mediaSha256(), checks, pending,
                 Map.of("identity", input, "approvedShot", shot, "policyGeneration", policy,
                         "supplierOriginalSha256", originalSha,
-                        "generationPrompt", image ? NanoBananaSceneImages.prompt(shot) : shot.videoPrompt(),
+                        "generationPrompt", prompt,
                         "mediaOperationId", result.operationId(), "referenceAttachmentCount", input.references().size()),
                 images);
     }

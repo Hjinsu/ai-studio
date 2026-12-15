@@ -30,8 +30,18 @@ public record ProductionSpec(String scriptHash, String mood, List<Scene> scenes,
 
     public record Character(String characterId, String version, View view, String pose, String action) {}
 
+    public record Action(String eventId, String startState, String endState, int frames, String camera,
+            List<String> soundCandidates) {}
+
     public record Shot(String id, List<String> segmentIds, String imagePrompt, String videoPrompt,
-            List<Character> characters, List<String> mustNot, int transitionFrames) {
+            List<Character> characters, List<String> mustNot, int transitionFrames,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            Action action) {
+        public Shot(String id, List<String> segmentIds, String imagePrompt, String videoPrompt,
+                List<Character> characters, List<String> mustNot, int transitionFrames) {
+            this(id, segmentIds, imagePrompt, videoPrompt, characters, mustNot, transitionFrames, null);
+        }
+
         public Shot {
             segmentIds = copy(segmentIds);
             characters = copy(characters);

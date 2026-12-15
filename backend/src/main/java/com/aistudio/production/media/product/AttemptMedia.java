@@ -32,6 +32,13 @@ public class AttemptMedia {
         this.json = json;
     }
 
+    com.aistudio.channel.AnimationProfile animation(Context context) {
+        if (!PlanningJson.matches(context.profileJson(), context.profileHash())) {
+            throw MediaFailure.blocked("MEDIA_PROFILE_INTEGRITY", "Invalid frozen profile");
+        }
+        return json.readValue(context.profileJson(), com.aistudio.production.contract.RealMediaProfile.class).animation();
+    }
+
     /** The item of exactly this attempt, created once while the step is held; a changed input never reuses it. */
     long item(Context context, Target target, String inputSha256) {
         return item(context, target, inputSha256, null);

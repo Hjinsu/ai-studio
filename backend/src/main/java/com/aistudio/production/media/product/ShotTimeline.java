@@ -123,6 +123,41 @@ final class ShotTimeline {
                 CanonicalJson.sha256(hashed));
     }
 
+    static Plan actions(com.aistudio.production.contract.ProductionSpec spec, String specHash, int margin) {
+        var events = new java.util.HashSet<String>();
+        List<PlannedShot> shots = new ArrayList<>();
+        int start = 0;
+        int in = 0;
+        for (var scene : spec.scenes()) {
+            for (var shot : scene.shots()) {
+                var action = shot.action();
+                int out = shot.transitionFrames();
+                if (action == null || java.util.stream.Stream.of(action.eventId(), action.startState(),
+                        action.endState(), action.camera()).anyMatch(s -> s == null || s.isBlank())
+                        || !events.add(action.eventId()) || action.soundCandidates() == null
+                        || action.frames() < MIN_SHOT || action.frames() > BUCKET_LONG
+                        || action.frames() <= (in + 1) / 2 + out / 2) {
+                    throw insufficient("Invalid action " + shot.id());
+                }
+                int end = start + action.frames();
+                int need = action.frames() + in / 2 + (out + 1) / 2;
+                if (end > MAX_FRAMES || need > BUCKET_LONG - margin) {
+                    throw insufficient("Action exceeds clip or timeline " + shot.id());
+                }
+                shots.add(new PlannedShot(shot.id(), scene.id(), shot.segmentIds(), start * 1600L, end * 1600L,
+                        start, end, action.frames(), in / 2, (out + 1) / 2, need,
+                        need <= BUCKET_SHORT - margin ? 5 : 10, true, List.of(shot.id())));
+                start = end;
+                in = out;
+            }
+        }
+        if (shots.isEmpty() || in != 0) {
+            throw insufficient("Missing final action cut");
+        }
+        return new Plan("action-plan-1", 48000, start * 1600L, start, null, List.copyOf(shots), List.of(),
+                com.aistudio.production.contract.PlanningJson.encode(Map.of("spec", specHash, "shots", shots)).hash());
+    }
+
     /** One frame short is short: the clip is held, never stretched, frozen or padded. */
     static void requireClip(PlannedShot shot, int actualFrames, int firstFrame) {
         if (firstFrame < 0 || actualFrames - firstFrame < shot.need()) {

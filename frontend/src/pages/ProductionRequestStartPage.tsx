@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Clapperboard } from 'lucide-react'
 import { assertSession } from '../api/http'
@@ -39,7 +39,7 @@ type Pipeline = 'default' | 'v2-media-2' | 'v2-media-3'
 const PIPELINE: Record<Pipeline, { label: string; help: string; warn?: boolean }> = {
   'v2-media-3': {
     label: 'IFNOVA 영상 제작 · 대본 승인(v2-media-3)',
-    help: 'IFNOVA 영상 제작에 쓰는 방식입니다. 실제 공급자 호출 여부는 서버의 운영 Worker 모드와 실행 정책(L1·L2), 지출 허용에 따라 정해집니다. 가짜 공급자 모드 서버에서는 같은 방식이 가짜 공급자로만 실행됩니다.',
+    help: '채널에서 설정한 내레이션 또는 무언극 모드로 제작합니다. 실제 공급자 호출 여부는 서버의 운영 Worker 모드와 실행 정책(L1·L2), 지출 허용에 따라 정해집니다. 가짜 공급자 모드 서버에서는 같은 방식이 가짜 공급자로만 실행됩니다.',
   },
   'v2-media-2': {
     label: '사용자 실행 Worker · 통합 검증용(v2-media-2)',
@@ -63,7 +63,8 @@ export function ProductionRequestStartPage() {
   const toast = useToast()
   const channels = useAllChannels()
   const control = useQuery({ queryKey: ['budget-control'], queryFn: budgetControl })
-  const [channelId, setChannelId] = useState('')
+  const [params] = useSearchParams()
+  const [channelId, setChannelId] = useState(params.get('channelId') ?? '')
   const [contentType, setContentType] = useState<ContentType>('SHORTS')
   const [mode, setMode] = useState<SelectionMode>('AUTO')
   const [count, setCount] = useState(DEFAULT_CANDIDATES)
@@ -229,7 +230,7 @@ export function ProductionRequestStartPage() {
         )}
         {shorts && pipeline !== 'default' && <p>소재 발굴은 사용자가 Worker를 실행하면 시작됩니다.</p>}
         {shorts && pipeline === 'v2-media-3' && (
-          <p className="text-sm">서버에서 이 방식을 켠 경우에만 접수합니다. 등록된 캐릭터 참조 파일은 지금 이 요청에 고정됩니다.</p>
+          <p className="text-sm">서버에서 이 방식을 켠 경우에만 접수합니다. 채널의 제작 모드와 캐릭터 참조 파일은 지금 이 요청에 고정됩니다. 무언극은 음성 합성을 건너뜁니다.</p>
         )}
         {shorts && (
           <p className="text-sm">

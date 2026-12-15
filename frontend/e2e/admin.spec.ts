@@ -71,6 +71,26 @@ test('dark mode applies everywhere and persists', async ({ page }) => {
   }
 })
 
+test('pantomime preset retains character and stage prompts on mobile and desktop', async ({ page }) => {
+  const { recorded } = await installMockApi(page, { signedIn: true })
+  await page.goto('/channels')
+  await page.getByRole('button', { name: '다크 모드' }).click()
+  await page.getByRole('button', { name: '채널 등록' }).first().click()
+  const dialog = page.getByRole('dialog', { name: '채널 등록' })
+  await dialog.getByLabel('채널명').fill('IFNOVA')
+  await dialog.getByLabel('제작 모드').selectOption('PANTOMIME')
+  await expect(dialog.getByLabel('캐릭터 고정 문구')).toHaveValue(/Tiny white robot/)
+  await expectNoHorizontalOverflow(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await dialog.getByLabel('영상 규격').selectOption('1920')
+  await expect(dialog.getByLabel('편집 프롬프트')).toHaveValue(/무언극/)
+  await expectNoHorizontalOverflow(page)
+  await dialog.getByRole('button', { name: '채널 등록' }).click()
+  await expect(page.getByRole('heading', { name: 'IFNOVA' })).toBeVisible()
+  const created = recorded.find(r => r.method === 'POST' && r.path === '/api/v1/channels')
+  expect(JSON.stringify(created?.body)).toContain('PANTOMIME')
+})
+
 test('channel list, detail history diff and creation dialog', async ({ page }) => {
   const { recorded } = await installMockApi(page, { signedIn: true })
   await page.goto('/channels')
