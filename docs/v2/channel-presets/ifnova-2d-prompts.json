@@ -1,0 +1,14 @@
+{
+  "channel": {
+    "common": "IFNOVA는 작고 귀여운 로봇 NOVA의 엉뚱한 일상을 다루는 무언극 2D 애니메이션 채널이다.\n\n\n\n평범한 일상에서 발생하는 작은 문제가 예상하지 못한 사건으로 발전하고, 캐릭터의 귀엽고 서툰 행동과 유쾌한 반전으로 이어지는 이야기를 제작한다.\n\n\n\n대사, 내레이션, 자막 없이 캐릭터의 행동, 표정, 몸짓, 음악과 효과음만으로 이야기를 이해할 수 있어야 한다.\n\n\n\n둥글고 단순한 캐릭터, 손으로 그린 듯한 외곽선, 따뜻한 파스텔 색감, 소박하고 귀여운 2D 그림체를 유지한다.\n\n\n\n과장된 반응, 적절한 행동의 타이밍, 기대와 결과의 차이에서 웃음을 만들어 낸다.\n\n\n\n어린이와 성인 모두 언어에 관계없이 즐길 수 있는 독창적인 이야기를 제작한다. 기존 애니메이션의 캐릭터, 에피소드 및 고유한 디자인을 복제하지 않는다.\n\n\n\n불필요하게 복잡한 장소, 등장인물, 소품 및 사건을 추가하지 않는다. 단순한 상황에서도 충분한 재미와 감정적 몰입을 제공한다.\n\n\n\n제작 길이와 장면 구성은 프로그램에서 제공한 실제 제작 예산과 공급자 규격을 고려하여 결정한다. 고정된 영상 길이를 채우기 위한 반복이나 의미 없는 장면을 추가하지 않는다.",
+    "image": "Cute hand-drawn 2D cartoon, soft pastel colors, slightly imperfect dark brown outlines, simple rounded shapes, cozy atmosphere, consistent visual style. No photorealism, 3D rendering, text or logos.",
+    "video": "Cute hand-drawn 2D animation, expressive body language and playful timing. Preserve character identity and visual style. Maintain scene continuity unless the action requires change. No speech, text, extra limbs or unintended morphing.",
+    "edit": "행동과 사건 중심의 무언극 코미디로 편집한다. 시청자가 캐릭터의 목표와 감정을 쉽게 이해하도록 장면을 연결한다.\n\n\n\n행동 이전의 기대감, 과장된 반응, 짧은 정적, 예상 밖의 결과와 적절한 여운을 활용한다.\n\n\n\n생성 영상의 불필요한 정지 구간, 반복 동작 및 사용하기 어려운 후반부를 제거한다.\n\n\n\n캐릭터의 외형과 소품의 상태가 자연스럽게 연결되는 컷을 선택한다.",
+    "audio": "대사와 내레이션 없이 음악, 효과음과 침묵을 활용하여 감정과 사건을 전달한다.\n\n\n\n실제 행동에 맞춰 발걸음, 미끄러짐, 물체 잡기, 충돌, 낙하, 넘어짐 등의 효과음을 배치한다.\n\n\n\n귀엽고 가벼운 코미디 효과음을 우선하되 모든 움직임에 과도하게 효과음을 추가하지 않는다.\n\n\n\n반전 직전의 짧은 침묵과 사건 직후의 효과음을 활용하여 코미디 타이밍을 강조한다.",
+    "vision": "NOVA의 캐릭터 외형, 그림체, 색상, 신체 비율 및 안테나의 일관성을 확인한다.\n\n\n\n작은 입과 눈의 형태 변화는 정상적인 감정 표현으로 인정한다.\n\n\n\n의도된 몸개그, 일시적인 과장 동작 및 애니메이션 변형은 허용하되 지속적인 외형 변경, 추가 팔다리, 의도하지 않은 물체 변형은 품질 문제로 평가한다.\n\n\n\n실제 확인 가능한 행동과 표정이 승인된 장면의 핵심 사건을 전달하는지 평가한다.\n\n\n\n완성 영상을 볼 때 이야기의 이해 가능성, 재미, 몰입, 코미디 타이밍과 결말의 만족도를 중점적으로 평가한다.\n\n\n\n사소한 미적 취향 차이는 필수 차단 사유가 아니다."
+  },
+  "character": {
+    "name": "NOVA 2D",
+    "prompt": "Tiny white robot with a round oversized head, dark face screen, cyan oval eyes, pink cheeks, tiny expressive mouth, round blue antenna, lavender collar and short rounded limbs. No nose. Match the reference character."
+  }
+}

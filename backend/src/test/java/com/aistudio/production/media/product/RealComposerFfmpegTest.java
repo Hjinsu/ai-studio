@@ -1,5 +1,8 @@
 package com.aistudio.production.media.product;
 
+import com.aistudio.production.edit.EditInput;
+import com.aistudio.production.edit.EditPlan;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -48,6 +51,7 @@ class RealComposerFfmpegTest {
     Path fixtures;
     MediaTools tools;
     RealComposer composer;
+    MediaProcessRunner runner;
     AudioLibrary.Loaded library;
     byte[] still;
     byte[] sprite;
@@ -116,7 +120,6 @@ class RealComposerFfmpegTest {
         library = AudioLibrary.load(lib, ProductTestKit.JSON);
         String keepScratch = System.getenv("AI_STUDIO_TEST_MEDIA_SCRATCH");
         Path scratch = Files.createDirectories(keepScratch != null ? Path.of(keepScratch) : temp.resolve("scratch"));
-        MediaProcessRunner runner;
         if ("true".equals(System.getenv("AI_STUDIO_TEST_PROTECTED_MEDIA"))) {
             assertThat(keepScratch).as("AI_STUDIO_TEST_MEDIA_SCRATCH must name a dedicated protected scratch volume")
                     .isNotBlank();
@@ -128,6 +131,42 @@ class RealComposerFfmpegTest {
         }
         tools = MediaTools.open(runner, new Scratch(1, 1, 1), () -> false);
         composer = new RealComposer(tools, ProductTestKit.JSON);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void rendersALandscapeAnimationWithOrWithoutAConfirmedActionSound(boolean withSound) {
+        var tools = MediaTools.open(runner, new Scratch(1, withSound ? 2 : 3, 1), () -> false);
+        var composer = new RealComposer(tools, ProductTestKit.JSON);
+        var format = new RealComposer.Format(640, 360, 30);
+        var opening = new EditInput.Shot("opening", 0, 48, 0, 0, 150);
+        var outro = new EditInput.Shot("outro", 48, 84, 0, 0, 150);
+        var thud = library.library().sounds().stream().filter(sound -> sound.id().equals("foley-thud"))
+                .findFirst().orElseThrow();
+        String inputHash = FixtureCatalog.sha256(new byte[]{1});
+        var editInput = new EditInput(inputHash, List.of(opening, outro),
+                withSound ? List.of(new EditInput.Event("impact", "opening", 78, EditInput.EventStatus.CONFIRMED, true))
+                        : List.of(),
+                List.of(new EditInput.Sound(thud.id(), thud.sha256(), EditPlan.Kind.FOLEY, 0L, 24_000, -12, 0)),
+                Map.of("impact", List.of(thud.id())), 84L * EditInput.SAMPLES_PER_FRAME);
+        var plan = new EditPlan(EditPlan.SCHEMA, 1, 1, inputHash, List.of(
+                new EditPlan.ShotEdit("opening", 48, EditPlan.ColorPreset.NONE, EditPlan.Framing.PUSH_IN_SLIGHT,
+                        EditPlan.TransitionShape.CUT, "Keep the action in frame"),
+                new EditPlan.ShotEdit("outro", 0, EditPlan.ColorPreset.NONE, EditPlan.Framing.FULL,
+                        EditPlan.TransitionShape.CUT, "Show the resolution")),
+                withSound ? List.of(new EditPlan.SoundEdit(EditPlan.Kind.FOLEY, thud.id(), "impact", null, 0,
+                        12_000, -3, 0, false, "Mark the confirmed hit")) : List.of(),
+                new EditPlan.Mix(List.of(), EditPlan.Ducking.STANDARD, List.of()));
+        var output = composer.composeAnimation(1, 1, Map.of("opening", eventClip, "outro", plainClip),
+                editInput, plan, withSound ? library : null, format);
+        var loudness = ProductTestKit.JSON.valueToTree(output.report()).path("loudness");
+        assertThat(loudness.path("layers").asInt()).isEqualTo(withSound ? 1 : 0);
+        assertThat(loudness.path("normalization").asString().equals("SILENCE")).isEqualTo(!withSound);
+        assertThat(tools.exists(RealComposer.NARRATION)).isFalse();
+        assertThat(output.report()).containsEntry("frames", 84).containsEntry("durationMs", 2800);
+        assertThat(ProductTestKit.JSON.valueToTree(output.report()).path("probe").path("video").asString())
+                .isEqualTo("h264 640x360 30/1 yuv420p");
+        assertThat(composer.frames(RealComposer.OUTPUT)).isEqualTo(84);
     }
 
     @Test

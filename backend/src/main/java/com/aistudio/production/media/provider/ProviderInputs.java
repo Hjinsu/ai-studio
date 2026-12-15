@@ -100,6 +100,46 @@ public final class ProviderInputs {
         }
     }
 
+    public static final String KLEIN_TEXT = "blackforestlabs/flux-3/klein/text-to-image";
+    public static final String KLEIN_EDIT = "blackforestlabs/flux-3/klein/edit-image";
+    public static final String LONGCAT = "fal-ai/longcat-video/distilled/image-to-video/720p";
+
+    static boolean klein(String endpoint) {
+        return KLEIN_TEXT.equals(endpoint) || KLEIN_EDIT.equals(endpoint);
+    }
+
+    public record KleinImage(int schemaVersion, String providerNamespace, String sku, String priceVersion,
+            String sceneId, String prompt, int width, int height, List<String> referenceSha256) {
+        public KleinImage {
+            identity(schemaVersion, providerNamespace, sku, priceVersion);
+            requireText(sceneId, 64);
+            Objects.requireNonNull(prompt);
+            referenceSha256 = List.copyOf(referenceSha256);
+            if (width < 256 || height < 256 || width > 4096 || height > 4096 || width % 16 != 0 || height % 16 != 0
+                    || !klein(sku) || KLEIN_EDIT.equals(sku) != !referenceSha256.isEmpty()
+                    || referenceSha256.size() > 10 || referenceSha256.stream().anyMatch(hash -> !validHash(hash))) {
+                throw new IllegalArgumentException("Invalid Klein image size or references");
+            }
+        }
+    }
+
+    public record LongCatVideo(int schemaVersion, String providerNamespace, String sku, String priceVersion,
+            String sceneId, String prompt, String startFrameSha256, int frames, int fps) {
+        public LongCatVideo {
+            identity(schemaVersion, providerNamespace, sku, priceVersion);
+            requireText(sceneId, 64);
+            Objects.requireNonNull(prompt);
+            if (!LONGCAT.equals(sku) || !validHash(startFrameSha256) || frames < 17 || frames > 961
+                    || fps < 1 || fps > 60) {
+                throw new IllegalArgumentException("Invalid LongCat input");
+            }
+        }
+    }
+
+    private static boolean validHash(String value) {
+        return value != null && value.matches("[0-9a-f]{64}");
+    }
+
     public record Video(int schemaVersion, String providerNamespace, String sku, String priceVersion, String sceneId,
             String prompt, String negativePrompt, String startFrameSha256, int durationSeconds, String resolution) {
         public Video {
@@ -146,6 +186,25 @@ public final class ProviderInputs {
                 require(sku, Output.IMAGE, i.providerNamespace(), i.sku(), i.priceVersion());
                 yield sku.price(Unit.IMAGE);
             }
+            case KleinImage i -> {
+                require(sku, Output.IMAGE, i.providerNamespace(), i.sku(), i.priceVersion());
+                var bounds = generationBounds(sku, i.prompt());
+                var price = bounds.imageSizePrices().get(i.width() + "x" + i.height());
+                if (price == null) {
+                    throw new ProviderBlocked("PROVIDER_PRICE_UNIT_MISSING", "No verified price for this image size");
+                }
+                yield price;
+            }
+            case LongCatVideo v -> {
+                require(sku, Output.IMAGE_TO_VIDEO, v.providerNamespace(), v.sku(), v.priceVersion());
+                var bounds = generationBounds(sku, v.prompt());
+                var billableFrames = bounds.billedFrameBounds().get(v.frames());
+                if (billableFrames == null || v.fps() != 30) {
+                    throw new ProviderBlocked("PROVIDER_PRICE_UNIT_MISSING", "No verified billing bound for this frame configuration");
+                }
+                yield sku.price(Unit.SECOND).multiply(BigDecimal.valueOf(billableFrames))
+                        .divide(BigDecimal.valueOf(30), 6, RoundingMode.CEILING);
+            }
             case Video v -> {
                 require(sku, Output.IMAGE_TO_VIDEO, v.providerNamespace(), v.sku(), v.priceVersion());
                 if (!VIDEO_SECONDS.contains(v.durationSeconds())) {
@@ -166,6 +225,17 @@ public final class ProviderInputs {
                         acceptance.acceptedBy(), acceptance.acceptedAt(), acceptance.acceptedUntil(), acceptance.decisionRef());
         return new Quote(sku.sku(), sku.priceVersion(), sku.currency(), maximum.setScale(6, RoundingMode.CEILING),
                 approval == null ? sku.validUntil() : approval.acceptedUntil(), approval);
+    }
+
+    private static ApprovedSku.GenerationBounds generationBounds(ApprovedSku sku, String prompt) {
+        var bounds = sku.generationBounds();
+        if (bounds == null) {
+            throw new ProviderBlocked("PROVIDER_GENERATION_BOUNDS_UNVERIFIED", "Missing verified generation bounds");
+        }
+        if (prompt.isBlank() || prompt.codePointCount(0, prompt.length()) > bounds.promptMaxCharacters()) {
+            throw new ProviderBlocked("PROVIDER_PROMPT_LENGTH", "Prompt is empty or exceeds the verified model limit");
+        }
+        return bounds;
     }
 
     static BigDecimal perMillion(long units, BigDecimal price) {

@@ -113,6 +113,12 @@ public class VisionTasks {
         String policy = approvals.feature(context.owner().requestId()).policySha256();
         var scoped = new LinkedHashMap<>(evidence);
         scoped.put("executionPolicySha256", policy);
+        var frozen = json.readTree(context.profileJson()).path("animation");
+        if (frozen.isObject()) {
+            scoped.put("channelDirection", frozen.path("channel").path("common").asString());
+            scoped.put("visionDirection", frozen.path("channel").path("vision").asString());
+            scoped.put("character", frozen.path("character"));
+        }
         var request = new Input(SCHEMA, inputModel(), context.stage().name(), kind, mediaSha256,
                 checks, pending, scoped, List.copyOf(attachments),
                 ExpertPrompts.fromProfile(context.profileJson(), context.profileHash(), json));

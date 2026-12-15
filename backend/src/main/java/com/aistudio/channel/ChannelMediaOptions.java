@@ -19,6 +19,10 @@ public record ChannelMediaOptions(boolean subtitlesEnabled, String audioStyle, C
      */
     public static void requireCompatible(Map<String, Object> providerOptions, String language, String contentType) {
         ChannelPrompts.from(providerOptions);
+        var animation = AnimationProfile.from(providerOptions);
+        if (animation != null && !animation.contentType().equals(contentType)) {
+            throw new IllegalArgumentException("Animation requires the configured content type");
+        }
         String strategy = from(providerOptions).contentStrategy();
         if (strategy == null) {
             return;

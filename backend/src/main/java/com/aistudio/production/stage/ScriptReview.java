@@ -75,7 +75,9 @@ public final class ScriptReview {
             segment(segment, claims, core, used, findings, untimed, structureOnly);
         }
         if (structureOnly) {
-            timingRule(script, findings);
+            if (!"action-1".equals(script.timingRuleVersion())) {
+                timingRule(script, findings);
+            }
             return findings.validation();
         }
         for (String id : core) {

@@ -1,5 +1,17 @@
 # 결정 기록
 
+## 2026-12-14 · CHANNEL-PRODUCTION-ENGINE · 행동 기반 제작 계약 제안
+
+기준 커밋 `f7f71f8`. 현행 `v2-media-3`은 V33에서 SHORTS만 허용하며, SCRIPT/SCENES의 세그먼트와 TTS PCM·정렬 결과에서 샷 길이를 구한다. EDIT·RENDER·QC는 기존 세로 1080×1920·30fps 입력과 증거에 의존한다. 같은 버전에서 TTS를 생략하거나 필드의 의미를 바꾸면 기존 동결 요청의 해시·단계 재생 계약과 충돌한다.
+
+- 신규 요청만 별도 버전의 제작 프로필·SCENES·렌더 계약에 진입한다. 채널 설정 revision에서 제작 모드, 콘텐츠 형식, 영상 규격, 미디어 모델과 대체 허용 목록, 음향·자막 설정, 캐릭터 버전·승인 참조, 프롬프트를 동결한다. 기존 비용 정책에서 영상당 한도를 동결하고 기간 예산은 기존 예약 시점에 다시 확인한다. 동결 필드가 없는 요청은 기존 실행 경로를 유지한다.
+- 행동 계약은 대본 세그먼트 대신 사건과 샷의 ID, 시작·종료 상태, 생성 전 예상 행동 시간, 카메라, 효과음 후보를 참조한다. TTS 단계·오디오 파일을 만들지 않는다. 생성 후 ffprobe 측정치를 동결해 자르기·전환 프레임을 정하고, 실제 행동 근거를 확인한 이벤트만 효과음의 시간 앵커로 쓴다. 영상 규격을 FFmpeg 비율 유지 스케일·크롭/패딩과 최종 QC에 같은 값으로 전달한다. 기존 EDIT 승인과 최종 해시 기반 MYBOX 전달을 재사용한다.
+- 공통 시스템·역할·출력 계약, 채널 창작 지침, 캐릭터 자산 revision의 고정 원문, AI의 샷별 동적 요소를 분리한다. fal에는 채널 미디어 지침과 샷에 실제 필요한 캐릭터 고정 문구·샷 문구를 결합해 보낸다. 검수와 렌더는 보존된 발송 입력·출력 및 해시를 참조한다. 문서에 없는 프롬프트 길이 한계나 임의 절단 규칙을 제품에 넣지 않는다.
+- 재사용 경계는 `FalQueueSupplier`의 인증·큐·결과 회수·요청 ID 기반 청구 대조와 `EffectAttemptService`의 예약·발송 permit·불명 결과·정산이다. 새 입력 형식과 과금 단위는 SKU별로 구분한다. 대체 모델은 채널의 동결 허용 목록, 현시점 권리·가격 승인, 예약 성공 및 선행 발송 상태를 모두 충족할 때만 선택한다. 접수 여부가 불명인 작업에는 대체 발송을 허용하지 않는다.
+- LongCat Distilled I2V 720p 공식 OpenAPI 요청 범위는 `num_frames` 17~961, `fps` 1~60이다. 162와 30은 각각 기본값이다. fal 공개 요금은 30프레임당 $0.01이다. 예상 예약에는 확인된 최대 과금 프레임을 사용하며, 실제 프레임과 요청 프레임 차이 및 청구 수량 반올림에 대한 근거가 없는 동안 유료 SKU를 열지 않는다. 반환 시 MP4·코덱·해상도·프레임 수·시간을 검사한다. 스키마에는 별도 화면비 인자가 없다. [API](https://fal.ai/models/fal-ai/longcat-video/distilled/image-to-video/720p/api) · [가격](https://fal.ai/models/fal-ai/longcat-video/distilled/image-to-video/720p)
+- FLUX.3 Klein 양쪽 공식 OpenAPI는 한 변 256~4096px, 16의 배수, 면적 최대 16,777,216px²를 기재한다. Edit의 `image_urls`는 1~10장이다. 출력 가격은 크기 등급별 장당 $0.008/$0.009/$0.011/$0.014/$0.036이다. 임의 크기에서 적용되는 가격 등급을 추정해 예약하지 않는다. LongCat 및 Klein Text/Edit의 공개 OpenAPI에 `prompt.maxLength`가 없다. 공급자 확인 전에는 앱의 내부 상한을 공급자 한계로 취급하지 않는다. [Text API](https://fal.ai/models/blackforestlabs/flux-3/klein/text-to-image/api) · [Edit API](https://fal.ai/models/blackforestlabs/flux-3/klein/edit-image/api) · [Klein 가격](https://fal.ai/models/blackforestlabs/flux-3/klein/edit-image)
+- 사용자가 제공한 신규 창작 프롬프트는 [IFNOVA 2D 설정용 원문](docs/v2/channel-presets/ifnova-2d-prompts.json)에 보존한다. 신규 모드의 해당 단계에 연결한다. 기존 V8-3 계약과 프롬프트는 해당 버전의 요청에서 계속 사용한다. 신규 계약의 수용 시험은 모의 16:9 무언극 → EDIT → QC → MYBOX와 기존 내레이션 회귀다.
+
 ## 2026-12-14 · V2-05C-BUDGET-CHANNEL · 혼합 미디어와 기존 산출물 승계
 
 - 적용 범위는 새 요청의 설정 한도와 채널 프롬프트 동결, 기존 클립 전용 계약의 예산 검증이다. v2-media-3은 SCENES 스펙, 이미지 이후의 영상 채택, EDIT 입력, 최종 검수에서 정규화된 샷 클립과 그 해시를 함께 요구한다. 기존 스펙의 필드만 추가하면 실행기가 이미지 단독 샷을 발송·렌더·검수할 수 없다.

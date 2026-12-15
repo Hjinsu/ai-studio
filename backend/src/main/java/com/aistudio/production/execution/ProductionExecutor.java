@@ -319,7 +319,9 @@ public class ProductionExecutor implements AutoCloseable, WorkerPorts.Sessions {
                     snapshot.awaitingChoice(), stage -> (snapshot.request().media() || snapshot.request().attempts()) && MediaFlow.stage(stage)
                             ? (MediaFlow.paidStage(stage) ? StageWork.Kind.EFFECT : StageWork.Kind.LOCAL)
                             : work.kind(stage), step -> snapshot.persisted().contains(step.id()),
-                    snapshot.request().pipelineVersion());
+                    snapshot.request().pipelineVersion(), snapshot.request().attempts()
+                            && snapshot.steps().stream().noneMatch(s -> s.stage() == ProductionStage.TTS)
+                            && media.workerProfile(snapshot.request().id()).animation() != null);
             switch (action) {
                 case StepPlanner.Recover recover -> {
                     boolean more = snapshot.request().attempts() && MediaFlow.paidStage(recover.step().stage())

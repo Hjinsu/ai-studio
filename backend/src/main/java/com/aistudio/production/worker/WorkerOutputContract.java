@@ -146,12 +146,17 @@ public final class WorkerOutputContract {
 
     /** Structural JSON Schema for the existing planning wire shape. Semantic review still runs on adoption. */
     public static Map<String, Object> planningSchema(ProductionStage stage, boolean author) {
+        return planningSchema(stage, author, false);
+    }
+
+    public static Map<String, Object> planningSchema(ProductionStage stage, boolean author, boolean animation) {
         if (stage == ProductionStage.SCRIPT && !author) {
             return recordSchema(com.aistudio.production.script.ScriptVerdict.class, Set.of(),
                     Map.of("criteriaScores", com.aistudio.production.script.ScriptVerdict.MAXIMUM.keySet()));
         }
         Stage contract = stage == ProductionStage.SCENES ? SPEC_SCENES : stage(stage);
-        return recordSchema(contract.type(), contract.nullable(), Map.of());
+        return recordSchema(contract.type(), contract.nullable(), animation
+                ? Map.of("spec.scenes[].shots[].action", Set.of()) : Map.of());
     }
 
     /** Strict object schemas used by both CLI transports. Maps have closed, explicitly supplied keys. */
@@ -169,6 +174,9 @@ public final class WorkerOutputContract {
             for (RecordComponent component : raw.getRecordComponents()) {
                 String name = component.getName();
                 String field = path.isEmpty() ? name : path + "." + name;
+                if (action(component) && !mapKeys.containsKey(field)) {
+                    continue;
+                }
                 properties.put(name, schema(component.getGenericType(), field, nullable, mapKeys));
             }
             shape = objectSchema(properties);
@@ -254,6 +262,10 @@ public final class WorkerOutputContract {
         }
     }
 
+    private static boolean action(RecordComponent field) {
+        return field.getType() == com.aistudio.production.contract.ProductionSpec.Action.class;
+    }
+
     private static void check(String path, String schemaPath, Object value, Type type, Set<String> nullable) {
         Class<?> raw = raw(type);
         if (value == null) {
@@ -304,12 +316,15 @@ public final class WorkerOutputContract {
             // every key of this object first, so a missing sibling is named before a nested type error
             for (RecordComponent component : components) {
                 String child = path + "." + component.getName();
-                if (!map.containsKey(component.getName())) {
+                if (!map.containsKey(component.getName()) && !action(component)) {
                     throw new Violation(child, "missing (every field is required; write null only where allowed)");
                 }
             }
             for (RecordComponent component : components) {
                 String name = component.getName();
+                if (action(component) && !map.containsKey(name)) {
+                    continue;
+                }
                 String field = schemaPath.isEmpty() ? name : schemaPath + "." + name;
                 check(path + "." + name, field, map.get(name), component.getGenericType(), nullable);
             }
@@ -387,6 +402,9 @@ public final class WorkerOutputContract {
 
     private static void collect(List<String> paths, String prefix, Class<?> record) {
         for (RecordComponent component : record.getRecordComponents()) {
+            if (action(component)) {
+                continue;
+            }
             String path = prefix + component.getName();
             paths.add(path);
             Type type = component.getGenericType();
@@ -405,6 +423,9 @@ public final class WorkerOutputContract {
 
     private static void tree(StringBuilder text, String prefix, Class<?> record, String indent, Stage contract) {
         for (RecordComponent component : record.getRecordComponents()) {
+            if (action(component)) {
+                continue;
+            }
             String path = prefix + component.getName();
             Type type = component.getGenericType();
             Class<?> raw = raw(type);

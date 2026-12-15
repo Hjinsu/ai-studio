@@ -118,6 +118,9 @@ public class AttemptRender {
         }
         String planHash = rows.getFirst().inputSha256();
         var plan = json.readValue(rows.getFirst().inputJson(), Plan.class);
+        if (plan.schemaVersion() != (profile.animation() == null ? 1 : 2)) {
+            return blocked("MEDIA_PLAN_INTEGRITY");
+        }
         if (context.stage() != ProductionStage.RENDER
                 && !planHash.equals(json.readTree(item.inputJson()).path("planSha256").asString(""))) {
             return blocked("MEDIA_PLAN_INTEGRITY");
@@ -179,7 +182,10 @@ public class AttemptRender {
             byte[] bytes = support.read(context, clip);
             clips.put(shot.id(), clip);
             var cut = new RealComposer.ExactShot(bytes, shot.frames(), shot.before(), shot.after());
-            probes.put(shot.id(), composer.probe("motion" + i + ".mp4", cut)); // what the edit shows, never a removed part
+            String alias = "motion" + i + ".mp4";
+            var settings = profile.animation();
+            probes.put(shot.id(), settings == null ? composer.probe(alias, cut)
+                    : composer.probe(alias, cut, new RealComposer.Format(settings.width(), settings.height(), settings.fps())));
             exact.add(cut);
         }
         // Subject motion is planned per scene; the scene's first shot stands for it in the existing motion review.
@@ -200,7 +206,7 @@ public class AttemptRender {
                         java.util.Objects.toString(reviewed.visualDescription(), ""), "SUBJECT_MOTION_UNCERTAIN"));
             }
         }
-        if (edits.directed(context.owner().requestId())) {
+        if (profile.animation() != null || edits.directed(context.owner().requestId())) {
             // V2-05C: the local Worker carries this request; Claude's validated edit plan owns every sound.
             Motion motion = motion(context, base, uncertain);
             return motion.stop() != null ? motion.stop()
@@ -313,6 +319,9 @@ public class AttemptRender {
             RealMediaProfile profile, RealComposer composer, MediaTools tools, List<RealComposer.ExactShot> exact,
             Map<String, Stored> clips, List<RealQc.SceneEvidence> evidence, Motion motion) throws IOException {
         long id = context.owner().requestId();
+        var animation = profile.animation();
+        var format = animation == null ? null
+                : new RealComposer.Format(animation.width(), animation.height(), animation.fps());
         var task = edits.current(id);
         if (context.stage() == ProductionStage.QC && (task == null || !"APPLIED".equals(task.state()))) {
             return blocked("MEDIA_RENDER_INPUT_CHANGED");
@@ -344,7 +353,7 @@ public class AttemptRender {
             events.addAll(ActionEvents.events(shot.id(), clipSha.get(shot.id()), estimates, strengths));
         }
         var request = EditDirector.request(id, plan, (String) base.get("planSha256"), scenes, clipFrames, clipSha,
-                events, library, features, guidance);
+                events, library, features, guidance, animation);
         String requestHash = PlanningJson.encode(request).hash();
         if (task != null && !requestHash.equals(task.inputSha256())) {
             return blocked("MEDIA_RENDER_INPUT_CHANGED");
@@ -387,7 +396,15 @@ public class AttemptRender {
             if (!sounds.isEmpty() && library == null) {
                 return blocked("MEDIA_AUDIO_UNAVAILABLE");
             }
-            var output = composer.composeEdited(exact, EditDirector.shots(request.shots(), editPlan),
+            Map<String, byte[]> sources = new LinkedHashMap<>();
+            if (animation != null) {
+                for (int i = 0; i < plan.shots().size(); i++) {
+                    sources.put(plan.shots().get(i).id(), exact.get(i).clip());
+                }
+            }
+            var output = animation != null
+                    ? composer.composeAnimation(id, task.revision(), sources, input, editPlan, library, format)
+                    : composer.composeEdited(exact, EditDirector.shots(request.shots(), editPlan),
                     narration(context, plan), sounds, EditDirector.silences(editPlan), library, plan.frames(),
                     editPlan.mix().ducking());
             var lineage = new LinkedHashMap<String, Object>(base);
@@ -409,7 +426,7 @@ public class AttemptRender {
         tools.copy(RealComposer.OUTPUT, support.open(context, video));
         var none = CueSheet.resolve(List.of(), Map.of(), null, Set.of());
         var qc = RealQc.check(tools, composer, RealComposer.OUTPUT, ms(plan.frames()), ms(1),
-                ms(ShotTimeline.MAX_FRAMES), evidence, none, motion.approvals());
+                ms(ShotTimeline.MAX_FRAMES), evidence, none, motion.approvals(), format);
         if (!qc.pass()) {
             return blocked("MEDIA_QC_FAILED");
         }

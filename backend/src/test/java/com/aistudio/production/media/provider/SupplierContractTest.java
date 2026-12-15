@@ -482,6 +482,86 @@ class SupplierContractTest {
         }
     }
 
+    private static final byte[] PNG_FRAME = Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jY1sAAAAASUVORK5CYII=");
+
+    @Test
+    void longCatBindsFrameCountToQuoteAndQueuePayload() {
+        var sku = verifiedGeneration(ProviderInputs.LONGCAT, Output.IMAGE_TO_VIDEO, "fal-ai/longcat-video",
+                Map.of(), Map.of(181, 185));
+        var input = new ProviderInputs.LongCatVideo(1, "fal", sku.sku(), sku.priceVersion(), "shot", "The ball rolls",
+                SupplierChecks.sha256(PNG_FRAME), 181, 30);
+        String encoded = PlanningJson.encode(input).json();
+        var http = new ScriptedHttp().reply(200, accepted(sku.queueAppPath(), JOB))
+                .reply(200, "{\"status\":\"COMPLETED\"}")
+                .reply(200, billed(sku.endpoint(), 60000000))
+                .reply(200, "{\"video\":{\"url\":\"https://v3b.fal.media/files/v.mp4\"}}")
+                .bytes(200, new byte[] {0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0});
+        var supplier = new FalQueueSupplier(sku, encoded, http, () -> FAL_KEY, JSON, CLOCK, hash -> PNG_FRAME);
+        var quote = supplier.quote();
+        assertThat(quote.maximumAmount()).isEqualByComparingTo("0.061667");
+        assertThat(supplier.submit(permit(quote, encoded), encoded)).isInstanceOf(Accepted.class);
+        var body = JSON.readTree(http.calls.getFirst().body());
+        assertThat(body.path("num_frames").asInt()).isEqualTo(181);
+        assertThat(body.path("fps").asInt()).isEqualTo(30);
+        assertThat(body.has("duration")).isFalse();
+        var result = supplier.retrieve(new JobId("fal", JOB), ProductionMediaSupplier.RecoveryCharge.fromQuote(quote), false);
+        assertThat(result.proof().amount()).isEqualByComparingTo("0.06");
+        assertThat(result.payloads()).singleElement().satisfies(payload ->
+                assertThat(JSON.readTree(payload.lineageJson()).path("requestedFrames").asInt()).isEqualTo(181));
+
+        var unpriced = new ProviderInputs.LongCatVideo(1, "fal", sku.sku(), sku.priceVersion(), "shot", "The ball rolls",
+                input.startFrameSha256(), 182, 30);
+        assertThatThrownBy(() -> ProviderInputs.quote(sku, unpriced, CLOCK.instant()))
+                .isInstanceOfSatisfying(ProviderBlocked.class,
+                        error -> assertThat(error.code()).isEqualTo("PROVIDER_PRICE_UNIT_MISSING"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void kleinUsesAnExactPricedRenditionAndOnlyTheFrozenReferences(boolean edit) throws java.io.IOException {
+        String endpoint = edit ? ProviderInputs.KLEIN_EDIT : ProviderInputs.KLEIN_TEXT;
+        var sku = verifiedGeneration(endpoint, Output.IMAGE, "blackforestlabs/flux-3",
+                Map.of("1280x720", new BigDecimal("0.014")), Map.of());
+        var input = new ProviderInputs.KleinImage(1, "fal", endpoint, sku.priceVersion(), "shot", "A ball",
+                1280, 720, edit ? List.of(SupplierChecks.sha256(PNG_FRAME)) : List.of());
+        String encoded = PlanningJson.encode(input).json();
+        var png = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(1280, 720,
+                java.awt.image.BufferedImage.TYPE_INT_RGB), "png", png);
+        var http = new ScriptedHttp().reply(200, accepted(sku.queueAppPath(), JOB))
+                .reply(200, "{\"status\":\"COMPLETED\"}").reply(200, billed(endpoint, 14000000))
+                .reply(200, "{\"images\":[{\"url\":\"https://v3b.fal.media/files/a.png\"}],\"has_nsfw_concepts\":[false]}")
+                .bytes(200, png.toByteArray());
+        var supplier = new FalQueueSupplier(sku, encoded, http, () -> FAL_KEY, JSON, CLOCK, hash -> PNG_FRAME);
+        var quote = supplier.quote();
+        assertThat(quote.maximumAmount()).isEqualByComparingTo("0.014");
+        assertThat(supplier.submit(permit(quote, encoded), encoded)).isInstanceOf(Accepted.class);
+        var body = JSON.readTree(http.calls.getFirst().body());
+        assertThat(body.path("image_size").path("width").asInt()).isEqualTo(1280);
+        assertThat(body.path("image_size").path("height").asInt()).isEqualTo(720);
+        assertThat(body.has("image_urls")).isEqualTo(edit);
+        if (edit) {
+            assertThat(body.path("image_urls").get(0).asString())
+                    .isEqualTo("data:image/png;base64," + Base64.getEncoder().encodeToString(PNG_FRAME));
+        }
+
+        assertThat(supplier.retrieve(new JobId("fal", JOB),
+                ProductionMediaSupplier.RecoveryCharge.fromQuote(quote), false).payloads()).hasSize(1);
+        var excessive = new ProviderInputs.KleinImage(1, "fal", endpoint, sku.priceVersion(), "shot", "x".repeat(33),
+                1280, 720, input.referenceSha256());
+        assertThatThrownBy(() -> ProviderInputs.quote(sku, excessive, CLOCK.instant()))
+                .isInstanceOfSatisfying(ProviderBlocked.class,
+                        error -> assertThat(error.code()).isEqualTo("PROVIDER_PROMPT_LENGTH"));
+    }
+
+    private static ApprovedSku verifiedGeneration(String endpoint, Output output, String app,
+            Map<String, BigDecimal> imagePrices, Map<Integer, Integer> frameBounds) {
+        return new ApprovedSku(true, "fal", endpoint, output, endpoint, "fixture-price", "USD",
+                Map.of(Unit.SECOND, new BigDecimal("0.01")), CLOCK.instant().plusSeconds(3600), true, true,
+                RIGHTS, app, null, new ApprovedSku.GenerationBounds(32, imagePrices, frameBounds));
+    }
+
     @Test
     void wanSendsTheVerifiedStartFrameWithAudioAndExpansionOff() {
         var http = new ScriptedHttp().reply(200, accepted("wan/v2.6", JOB));

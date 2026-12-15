@@ -82,7 +82,8 @@ public final class ScenesReview {
         }
         coverage(segments, covered, findings);
         int expectedTotal = input.script().estimatedDurationMs();
-        if (Math.abs(total - expectedTotal) > TOTAL_TOLERANCE_MS) {
+        if ("action-1".equals(input.script().timingRuleVersion()) ? total <= 0 || total > 180000
+                : Math.abs(total - expectedTotal) > TOTAL_TOLERANCE_MS) {
             findings.block("SCENE_DURATION_TOTAL", "scenes", List.of(Long.toString(total),
                     Integer.toString(expectedTotal)), "Scene lengths must add up to the script estimate.");
         }

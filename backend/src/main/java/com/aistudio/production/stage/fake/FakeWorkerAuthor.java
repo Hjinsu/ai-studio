@@ -53,7 +53,9 @@ public final class FakeWorkerAuthor {
         Object body = switch (stage) {
             case DISCOVER -> discover(json.readValue(input, WorkerDiscoveryRequest.class));
             case RESEARCH -> research(json.readValue(input, ProductionPlanning.ResearchInput.class));
-            case SCRIPT -> script(json.readValue(input, ProductionPlanning.ScriptInput.class));
+            case SCRIPT -> instructions.startsWith("PANTOMIME-1\n")
+                    ? actions(json.readValue(input, ProductionPlanning.ScriptInput.class))
+                    : script(json.readValue(input, ProductionPlanning.ScriptInput.class));
             case SCENES -> {
                 var planned = json.readValue(input, ProductionPlanning.ScenesInput.class);
                 yield instructions.contains("scenes-plan-2") ? specScenes(planned, scenes(planned), instructions)
@@ -130,10 +132,15 @@ public final class FakeWorkerAuthor {
                     } else if (count == 2) {
                         action = actor + " drops a paper notebook onto the wooden table";
                     }
+                    if ("action-1".equals(input.script().timingRuleVersion())) {
+                        action = segments.get(segment).narration().replace("NOVA", actor);
+                    }
                     shots.add(new ProductionSpec.Shot(scene.id() + "." + segment + (part == 0 ? "" : "b"), List.of(segment),
                             "a quiet stage for the explanation", action, characters,
                             List.of("logo not in the reference", "text", "mouth", "nose", "changed outfit"),
-                            count == 0 ? 9 : 0));
+                            count == 0 ? 9 : 0, instructions.startsWith("PANTOMIME-1\n")
+                                    ? new ProductionSpec.Action("event-" + count, "ready", "action finished",
+                                            126, "wide", List.of()) : null));
                     count++;
                 }
             }
@@ -144,6 +151,23 @@ public final class FakeWorkerAuthor {
                 Priority.NORMAL, List.of())).toList();
         return new ProductionPlanning.SpecScenes(plan.visualStyle(), plan.scenes(), new DynamicScenePlan(1, intents),
                 new ProductionSpec(input.scriptRef().bodyHash(), "calm", scenes, List.of(), List.of(), null, List.of()));
+    }
+
+    private static ProductionPlanning.Script actions(ProductionPlanning.ScriptInput input) {
+        var events = List.of("NOVA drops a metal wrench onto the stone floor.",
+                "NOVA reaches down as the wrench bounces away.",
+                "NOVA drops a paper notebook onto the wooden table.",
+                "NOVA folds a page into a tiny ramp.",
+                "The wrench rolls up the ramp toward NOVA.",
+                "NOVA catches the wrench and proudly raises it.",
+                "The table tilts and NOVA loses balance.",
+                "NOVA reaches for the falling notebook and drops the wrench again.");
+        var segments = new ArrayList<ProductionPlanning.Segment>();
+        for (String event : events) {
+            segments.add(new ProductionPlanning.Segment("e" + segments.size(), event, List.of()));
+        }
+        return new ProductionPlanning.Script(input.snapshot().language(), segments, List.of("e0"),
+                segments.size() * 4200, "action-1", "A silent visual loop");
     }
 
     /** The English fixture script, tagged with the snapshot language (for example en-US) as the Worker writes it. */
@@ -198,7 +222,7 @@ public final class FakeWorkerAuthor {
                     .map(ProductionPlanning.Segment::narration).collect(java.util.stream.Collectors.joining(" "));
             String tag = tags[Math.min(i, tags.length - 1)];
             scenes.add(new ProductionPlanning.Scene(draft.id(), draft.order(), draft.segmentIds(),
-                    draft.estimatedDurationMs(), narration, draft.visualDescription(), draft.imagePrompt(),
+                    "action-1".equals(script.timingRuleVersion()) ? 4200 : draft.estimatedDurationMs(), narration, draft.visualDescription(), draft.imagePrompt(),
                     tag + draft.direction(), draft.transition(), narration));
             List<SoundEvent> sounds = new ArrayList<>();
             Media media;

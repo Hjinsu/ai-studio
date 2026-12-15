@@ -60,7 +60,14 @@ final class StepPlanner {
 
     static Action next(List<StepRow> steps, boolean cancelRequested, boolean awaitingChoice,
             Function<ProductionStage, StageWork.Kind> kinds, Predicate<StepRow> persisted, String pipeline) {
-        requireFixedOrder(steps, RealMediaProfile.order(pipeline));
+        return next(steps, cancelRequested, awaitingChoice, kinds, persisted, pipeline, false);
+    }
+
+    static Action next(List<StepRow> steps, boolean cancelRequested, boolean awaitingChoice,
+            Function<ProductionStage, StageWork.Kind> kinds, Predicate<StepRow> persisted, String pipeline,
+            boolean animation) {
+        var order = RealMediaProfile.order(pipeline);
+        requireFixedOrder(steps, animation ? order.stream().filter(s -> s != ProductionStage.TTS).toList() : order);
         for (StepRow step : steps) {
             if (step.status() == StepStatus.RECOVERY_REQUIRED) {
                 return new Recover(step);

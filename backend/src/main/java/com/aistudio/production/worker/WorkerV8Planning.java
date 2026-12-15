@@ -67,7 +67,8 @@ public final class WorkerV8Planning {
                 && com.aistudio.production.content.ExpertPrompts.untimedV8(request.path("instructionsVersion").asString())) {
             var answer = JSON.readValue(WorkerOutputContract.canonicalRecord(ScriptAnswer.class, SCRIPT_NULLABLE, payload),
                     ScriptAnswer.class);
-            int estimate = com.aistudio.production.stage.SpeechTiming.estimateMs(answer.segments());
+            int estimate = "action-1".equals(answer.timingRuleVersion()) ? 4200 * answer.segments().size()
+                    : com.aistudio.production.stage.SpeechTiming.estimateMs(answer.segments());
             return PlanningJson.body(new ProductionPlanning.Script(answer.language(), answer.segments(),
                     answer.hookSegmentIds(), estimate, answer.timingRuleVersion(), answer.editorialIntent())).json();
         }

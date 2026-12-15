@@ -144,7 +144,7 @@ public final class AttemptMediaWork implements AttemptStageWork {
             check(owner, plan);
             if (real != null) {
                 real.requireVision(context);
-                if (referencesMissing(plan, nanoImages != null && nanoImages.textApproved())) {
+                if (real.profile(context).animation() == null && referencesMissing(plan, nanoImages != null && nanoImages.textApproved())) {
                     throw new Stop(State.HOLD, "MEDIA_REFERENCE_REQUIRED");
                 }
             }
@@ -232,7 +232,10 @@ public final class AttemptMediaWork implements AttemptStageWork {
     }
 
     private void shots(Context context, Plan plan) {
-        Measured measured = timeline(context, plan);
+        var animation = media.animation(context);
+        Measured measured = animation == null ? timeline(context, plan)
+                : new Measured(ShotTimeline.actions(plan.spec(), plan.specHash(), animation.bucketMarginFrames()),
+                        List.of(), Map.of());
         BigDecimal after = BigDecimal.ZERO;
         for (var planned : measured.plan().shots()) {
             after = after.add(shotCost(context, planned.bucketSeconds()));
@@ -244,27 +247,35 @@ public final class AttemptMediaWork implements AttemptStageWork {
             BigDecimal clipPrice = clipCost(context, planned.bucketSeconds());
             after = after.subtract(shotCost(context, planned.bucketSeconds()));
             List<Reference> references = ProductionSpec.referenceFiles(shot, plan.catalog());
-            boolean nano = nanoImages != null && (!references.isEmpty()
+            boolean nano = animation == null && nanoImages != null && (!references.isEmpty()
                     || (real != null && nanoImages.textApproved() && NanoBananaSceneImages.textOnly(shot, references)));
             String imageKey = "image:" + shot.id();
             BigDecimal afterImage = after.add(clipPrice).add(prices.review());
             var imageVision = new VisionTarget(VisionQuality.Kind.IMAGE, references, "", measured.plan().sha256(), quality,
                     shot, null);
+            String imageInput = ProductionSpec.imageInput(shot, plan.catalog());
+            if (animation != null) {
+                imageInput = CanonicalJson.sha256(Map.of("profile", context.profileHash(), "shot", imageInput));
+            }
             Adopted image = !nano
-                    ? reviewed(context, plan, imageKey, ProductionSpec.imageInput(shot, plan.catalog()),
+                    ? reviewed(context, plan, imageKey, imageInput,
                             prices.image(), afterImage, job -> providers.image(job, shot, references), result -> { },
-                            null, imageVision)
+                            real != null && animation != null ? target -> price(context, target,
+                                    () -> real.prepareImage(context, shot, references), real::clip) : null, imageVision)
                     : reviewed(context, plan, imageKey, nanoImages.identity(shot, references).hash(),
                             nanoImages.maximumKrw(), afterImage, null, result -> { },
                             target -> sceneImage(context, target, shot, references), imageVision);
             // an adopted scene image is reused only after its stored file passes verification, before the clip is priced
-            String startHash = !nano ? image.resultSha256()
+            String startHash = !nano && animation == null ? image.resultSha256()
                     : FixtureCatalog.sha256(media.read(context, ProductionStage.IMAGE, image, Role.NORMALIZED_IMAGE));
             Pricing clipPricing = real == null ? null : target -> price(context, target,
                     () -> real.prepareVideo(context, shot, media.read(context, ProductionStage.IMAGE, image,
                             Role.NORMALIZED_IMAGE), planned.bucketSeconds()), real::clip);
-            Adopted clip = reviewed(context, plan, "video:" + shot.id(),
-                    ProductionSpec.videoInput(shot, startHash, planned.bucketSeconds(), plan.catalog()),
+            String clipInput = ProductionSpec.videoInput(shot, startHash, planned.bucketSeconds(), plan.catalog());
+            if (animation != null) {
+                clipInput = CanonicalJson.sha256(Map.of("profile", context.profileHash(), "shot", clipInput));
+            }
+            Adopted clip = reviewed(context, plan, "video:" + shot.id(), clipInput,
                     clipPrice, after,
                     job -> providers.clip(job, shot, media.read(context, ProductionStage.IMAGE, image,
                             Role.NORMALIZED_IMAGE), planned.bucketSeconds(), references),
@@ -277,6 +288,14 @@ public final class AttemptMediaWork implements AttemptStageWork {
                     media.stored(context, ProductionStage.IMAGE, image.target(), Role.NORMALIZED_IMAGE).identity().sha256(),
                     clip.target(),
                     media.stored(context, ProductionStage.IMAGE, clip.target(), Role.NORMALIZED_VIDEO).identity().sha256()));
+        }
+        if (animation != null) {
+            if (!media.freezeLocal(context, new AttemptRender.Plan(2, plan.scriptHash(), plan.specHash(),
+                    measured.plan().sha256(), measured.plan().frames(), "", "", List.of(), Map.of(),
+                    List.copyOf(rendered), quality.isEmpty() ? null : List.copyOf(quality)))) {
+                throw new Stop(State.HOLD, "MEDIA_INPUT_CHANGED");
+            }
+            return;
         }
         var narration = attempts.adopted(context.owner().requestId(), NARRATION);
         if (!media.freezeLocal(context, new AttemptRender.Plan(1, plan.scriptHash(), plan.specHash(),
@@ -431,7 +450,8 @@ public final class AttemptMediaWork implements AttemptStageWork {
             VisionTarget vision) {
         var input = visionInput(context, plan, key, result, vision);
         Role role = vision.kind() == VisionQuality.Kind.IMAGE ? Role.NORMALIZED_IMAGE : Role.NORMALIZED_VIDEO;
-        return VisionQuality.fixture(input, media.read(context, ProductionStage.IMAGE, result, role));
+        return VisionQuality.fixture(input, media.read(context, ProductionStage.IMAGE, result, role),
+                vision.shot().action() != null);
     }
 
     private VisionQuality.Evidence operationalEvidence(Context context, Plan plan, String key, Adopted result,
@@ -506,7 +526,8 @@ public final class AttemptMediaWork implements AttemptStageWork {
             return new Result(Status.RECOVERY_REQUIRED, operationId, null); // reserved only: nothing to ask for
         }
         boolean proved = attempts.produced(owner, operationId);
-        if (nanoImages != null && attempts.isUsdImage(owner, operationId)) {
+        if (nanoImages != null && attempts.isUsdImage(owner, operationId)
+                && (real == null || real.profile(context).animation() == null)) {
             return queryImage(owner, operationId, proved);
         }
         if (proved) {
@@ -672,7 +693,8 @@ public final class AttemptMediaWork implements AttemptStageWork {
     }
 
     private BigDecimal shotCost(Context context, int seconds) {
-        BigDecimal image = nanoImages == null ? prices.image() : prices.image().max(nanoImages.maximumKrw());
+        BigDecimal image = real != null && real.profile(context).animation() != null ? real.imageKrw(context)
+                : nanoImages == null ? prices.image() : prices.image().max(nanoImages.maximumKrw());
         return image.add(clipCost(context, seconds))
                 .add(prices.review().multiply(BigDecimal.TWO));
     }

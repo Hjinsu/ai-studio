@@ -22,7 +22,20 @@ import com.aistudio.production.contract.ProductionMediaSupplier.Output;
 public record ApprovedSku(boolean enabled, String namespace, String sku, Output output, String endpoint,
         String priceVersion, String currency, Map<Unit, BigDecimal> unitPrices, Instant validUntil,
         boolean maximumChargeVerified, boolean billingReconciled, Rights rights, String queueAppPath,
-        RiskAcceptance maximumChargeRisk) {
+        RiskAcceptance maximumChargeRisk, GenerationBounds generationBounds) {
+    /** Supplier-verified bounds for a price version, independent of program storage limits. */
+    public record GenerationBounds(int promptMaxCharacters, Map<String, BigDecimal> imageSizePrices,
+            Map<Integer, Integer> billedFrameBounds) {
+        public GenerationBounds {
+            imageSizePrices = imageSizePrices == null ? Map.of() : Map.copyOf(imageSizePrices);
+            billedFrameBounds = billedFrameBounds == null ? Map.of() : Map.copyOf(billedFrameBounds);
+            if (promptMaxCharacters < 1 || imageSizePrices.values().stream().anyMatch(price -> price.signum() <= 0)
+                    || billedFrameBounds.entrySet().stream().anyMatch(entry ->
+                            entry.getKey() < 17 || entry.getKey() > 961 || entry.getValue() < entry.getKey())) {
+                throw new IllegalArgumentException("Invalid verified bounds for supplier generation");
+            }
+        }
+    }
     public enum Unit { INPUT_TOKEN_PER_MILLION, OUTPUT_TOKEN_PER_MILLION, MEGAPIXEL, IMAGE, SECOND }
 
     /** Usage-rights evidence for supplier output. All text fields are required for publication. */
@@ -65,6 +78,14 @@ public record ApprovedSku(boolean enabled, String namespace, String sku, Output 
                 maximumChargeVerified, billingReconciled, rights, queueAppPath, null);
     }
 
+    public ApprovedSku(boolean enabled, String namespace, String sku, Output output, String endpoint,
+            String priceVersion, String currency, Map<Unit, BigDecimal> unitPrices, Instant validUntil,
+            boolean maximumChargeVerified, boolean billingReconciled, Rights rights, String queueAppPath,
+            RiskAcceptance maximumChargeRisk) {
+        this(enabled, namespace, sku, output, endpoint, priceVersion, currency, unitPrices, validUntil,
+                maximumChargeVerified, billingReconciled, rights, queueAppPath, maximumChargeRisk, null);
+    }
+
     public ApprovedSku {
         Objects.requireNonNull(output);
         unitPrices = Map.copyOf(unitPrices);
@@ -80,7 +101,7 @@ public record ApprovedSku(boolean enabled, String namespace, String sku, Output 
         }
     }
 
-    BigDecimal price(Unit unit) {
+    public BigDecimal price(Unit unit) {
         BigDecimal price = unitPrices.get(unit);
         if (price == null) {
             throw new ProviderBlocked("PROVIDER_PRICE_UNIT_MISSING", "Approved price lacks " + unit);

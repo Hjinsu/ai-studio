@@ -34,6 +34,8 @@ import com.aistudio.production.media.provider.ApprovedSku;
 import com.aistudio.production.media.provider.ApprovedSku.Unit;
 import com.aistudio.production.media.provider.MediaSuppliers;
 import com.aistudio.production.media.provider.ProviderHttp;
+import com.aistudio.production.media.provider.ProviderInputs;
+import com.aistudio.channel.AnimationProfile;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -110,6 +112,50 @@ class RealAttemptSuppliersTest {
         assertThatThrownBy(() -> provider.prepareNarration(context, SCRIPT)).isInstanceOfSatisfying(MediaFailure.class,
                 failure -> assertThat(failure.code()).isEqualTo("MEDIA_REAL_DISPATCH_DISABLED"));
         assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void rejectsQuickTimeEvenWhenTheSharedDemuxerListsMp4() {
+        var header = java.nio.ByteBuffer.allocate(16).putInt(16).putInt(0x66747970);
+        assertThat(AttemptBundles.mp4Brand(header.putInt(8, 0x71742020).array())).isFalse();
+        assertThat(AttemptBundles.mp4Brand(header.putInt(8, 0x69736f6d).array())).isTrue();
+    }
+
+    @Test
+    void frozenPantomimePromptsAndBoundsReachFalWithoutNarration() throws Exception {
+        var raw = JSON.readTree(java.nio.file.Files.readString(
+                java.nio.file.Path.of("../docs/v2/channel-presets/ifnova-2d-prompts.json")));
+        var settings = new AnimationProfile("PANTOMIME", "SHORTS", 1280, 720, 30, 5,
+                ProviderInputs.KLEIN_TEXT, ProviderInputs.LONGCAT, List.of(),
+                new AnimationProfile.Character("NOVA", "NOVA 2D", "1", raw.path("character").path("prompt").asString()),
+                JSON.treeToValue(raw.path("channel"), AnimationProfile.Prompts.class));
+        var frozen = PlanningJson.encode(JSON.readValue(context(ProductionStage.IMAGE).profileJson(),
+                RealMediaProfile.class).withAnimation(settings));
+        var ctx = new Context(new StepOwner(1, 1, "test", 1), 1, 1, 1, 1, 1, ProductionStage.IMAGE,
+                frozen.json(), frozen.hash(), List.of(), () -> false, false);
+        var calls = new ArrayList<ProviderHttp.Call>();
+        var provider = provider(calls, "{}", true);
+        var robot = new com.aistudio.production.contract.ProductionSpec.Character("NOVA", "1",
+                com.aistudio.production.contract.ProductionSpec.View.FRONT, "stands", "waves");
+        var shot = new Shot("shot-1", List.of("e1"), "Raised arm", "Waves", List.of(robot), List.of(), 0);
+        var other = new com.aistudio.production.contract.ProductionSpec.Character("NOVA", "2",
+                robot.view(), "stands", "waves");
+        assertThat(settings.prompt(new Shot("other", List.of("e2"), "Arm", "Waves", List.of(other),
+                List.of(), 0), true)).doesNotContain(settings.character().prompt());
+        var image = provider.prepareImage(ctx, shot, List.of());
+        var clip = provider.prepareVideo(ctx, shot, new byte[]{(byte) 137, 80, 78, 71, 13, 10, 26, 10}, 5);
+        assertThat(image.quote().maximumAmount()).isEqualByComparingTo("0.01");
+        assertThat(clip.quote().maximumAmount()).isEqualByComparingTo("0.06");
+        for (var prepared : List.of(image, clip)) {
+            provider.clip(new AttemptMediaWork.Job(42 + calls.size(), 8, ctx), prepared);
+        }
+        assertThat(calls).hasSize(2);
+        assertThat(JSON.readTree(calls.getFirst().body()).path("prompt").asString()).isEqualTo(
+                String.join("\n", settings.channel().common(), settings.channel().image(),
+                        settings.character().prompt(), shot.imagePrompt()));
+        assertThat(JSON.readTree(calls.getLast().body()).path("prompt").asString()).isEqualTo(
+                String.join("\n", settings.channel().common(), settings.channel().video(),
+                        settings.character().prompt(), shot.videoPrompt()));
     }
 
     private static Context context(ProductionStage stage) {
@@ -189,7 +235,14 @@ class RealAttemptSuppliersTest {
         String textId = com.aistudio.production.media.provider.ProviderInputs.NANO_BANANA_TEXT;
         var image = new ApprovedSku(true, "fal", textId, Output.IMAGE, textId, "test-price", "USD",
                 Map.of(Unit.IMAGE, new BigDecimal("0.08")), NOW.plusSeconds(60), true, true, rights, textId);
-        return new MediaSuppliers(List.of(tts, wan, image), call -> {
+        var klein = new ApprovedSku(true, "fal", ProviderInputs.KLEIN_TEXT, Output.IMAGE, ProviderInputs.KLEIN_TEXT,
+                "test-price", "USD", Map.of(Unit.IMAGE, new BigDecimal("0.01")), NOW.plusSeconds(60), true, true,
+                rights, "blackforestlabs/flux-3", null, new ApprovedSku.GenerationBounds(10000,
+                        Map.of("1280x720", new BigDecimal("0.01")), Map.of()));
+        var longCat = new ApprovedSku(true, "fal", ProviderInputs.LONGCAT, Output.IMAGE_TO_VIDEO, ProviderInputs.LONGCAT,
+                "test-price", "USD", Map.of(Unit.SECOND, new BigDecimal("0.01")), NOW.plusSeconds(60), true, true,
+                rights, "fal-ai/longcat-video", null, new ApprovedSku.GenerationBounds(10000, Map.of(), Map.of(150, 180)));
+        return new MediaSuppliers(List.of(tts, wan, image, klein, longCat), call -> {
             calls.add(call);
             return new ProviderHttp.Reply(200, "application/json", response.getBytes(StandardCharsets.UTF_8));
         }, () -> "mock-key-for-gemini-http-only", () -> "mock-id:mock-secret", JSON, Clock.fixed(NOW, ZoneOffset.UTC));

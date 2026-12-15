@@ -1,5 +1,9 @@
 # AI Studio — 작업 배정표
 
+## CHANNEL-PRODUCTION-ENGINE · 채널별 무언극 제작
+
+- **IMPLEMENTED** · Codex, feat/channel-production-engine, 8fd7fd3 기반. 채널 설정·요청 동결, 무언극 Worker와 fal 검증, 모의 MYBOX 종단 시험과 내레이션 회귀, PR #43 CI 및 독립 리뷰. 운영 DB와 유료 호출 제외.
+
 ## V2-05C · 집 PC Windows 표준화
 
 - **IMPLEMENTED** · PR #15 제품 기준 설치, 집 PC V18 논리 백업·복원 및 V26 migration, 서비스 스모크, 자산·Foley 자료 이전, worktree 20개 백업.

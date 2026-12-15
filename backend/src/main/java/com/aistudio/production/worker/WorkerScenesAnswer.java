@@ -28,7 +28,9 @@ public final class WorkerScenesAnswer {
             List<Shot> shots) {}
 
     record Shot(List<String> segmentIds, String imagePrompt, String videoPrompt,
-            List<ProductionSpec.Character> characters, List<String> mustNot, int transitionFrames) {}
+            List<ProductionSpec.Character> characters, List<String> mustNot, int transitionFrames,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            ProductionSpec.Action action) {}
 
     /** One-based shot ordinal across the answer, in scene and shot order. */
     record Thumbnail(int shotNumber, String expression, List<String> words) {}
@@ -40,7 +42,12 @@ public final class WorkerScenesAnswer {
     private WorkerScenesAnswer() {}
 
     public static Map<String, Object> schema() {
-        return WorkerOutputContract.recordSchema(Answer.class, NULLABLE, Map.of());
+        return schema(false);
+    }
+
+    public static Map<String, Object> schema(boolean animation) {
+        return WorkerOutputContract.recordSchema(Answer.class, NULLABLE,
+                animation ? Map.of("scenes[].shots[].action", Set.of()) : Map.of());
     }
 
     static String canonical(String payload) {
@@ -56,7 +63,8 @@ public final class WorkerScenesAnswer {
         List<DynamicScenePlan.Scene> intents = new ArrayList<>();
         List<ProductionSpec.Scene> specs = new ArrayList<>();
         List<String> shotIds = new ArrayList<>();
-        int scriptWeight = SpeechTiming.estimateMs(input.script().segments());
+        boolean animation = "action-1".equals(input.script().timingRuleVersion());
+        int scriptWeight = animation ? 1 : SpeechTiming.estimateMs(input.script().segments());
         if (scriptWeight <= 0 || input.script().estimatedDurationMs() <= 0) {
             throw new IllegalArgumentException("The approved script has no positive narration duration");
         }
@@ -75,15 +83,17 @@ public final class WorkerScenesAnswer {
             String narration = selected.stream().map(ProductionPlanning.Segment::narration)
                     .collect(Collectors.joining(" "));
             // Round at scene boundaries so a complete partition preserves the approved total.
-            elapsedWeight += SpeechTiming.estimateMs(selected);
-            int endMs = Math.toIntExact(elapsedWeight * input.script().estimatedDurationMs() / scriptWeight);
+            elapsedWeight += animation ? scene.shots().stream().mapToLong(s -> s.action().frames()).sum()
+                    : SpeechTiming.estimateMs(selected);
+            int endMs = animation ? Math.toIntExact(Math.round(elapsedWeight * 1000d / 30))
+                    : Math.toIntExact(elapsedWeight * input.script().estimatedDurationMs() / scriptWeight);
             int duration = endMs - elapsedMs;
             elapsedMs = endMs;
             List<ProductionSpec.Shot> shots = new ArrayList<>();
             for (Shot shot : scene.shots()) {
                 String shotId = id + "-" + (shots.size() + 1);
                 shots.add(new ProductionSpec.Shot(shotId, shot.segmentIds(), shot.imagePrompt(), shot.videoPrompt(),
-                        shot.characters(), shot.mustNot(), shot.transitionFrames()));
+                        shot.characters(), shot.mustNot(), shot.transitionFrames(), shot.action()));
                 shotIds.add(shotId);
             }
             scenes.add(new ProductionPlanning.Scene(id, order, scene.segmentIds(), duration, narration,

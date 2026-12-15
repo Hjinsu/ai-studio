@@ -156,14 +156,14 @@ class PaidOperationPolicyTest {
         var configured = new ProviderProperties.Sku(true, "gemini", "gemini-3.8-flash-tts", Output.NARRATION,
                 "gemini-3.8-flash-tts", "gemini-tts-2026-11", "USD", tts(null).unitPrices(), PRICE_UNTIL, false, true,
                 "terms", "ref", "operator", Instant.parse("2026-11-28T00:00:00Z"), "conditions", null, "operator",
-                ACCEPTED.acceptedAt(), ACCEPTED.acceptedUntil(), ACCEPTED.decisionRef(), SCOPE).approved();
+                ACCEPTED.acceptedAt(), ACCEPTED.acceptedUntil(), ACCEPTED.decisionRef(), SCOPE, null).approved();
         assertThat(configured.maximumChargeVerified()).isFalse();
         assertThat(configured.maximumChargeRisk()).isEqualTo(ACCEPTED);
         assertThat(blocker(configured)).isNull();
         var plain = new ProviderProperties.Sku(true, "gemini", "gemini-3.8-flash-tts", Output.NARRATION,
                 "gemini-3.8-flash-tts", "gemini-tts-2026-11", "USD", tts(null).unitPrices(), PRICE_UNTIL, false, true,
                 "terms", "ref", "operator", Instant.parse("2026-11-28T00:00:00Z"), "conditions", null, null, null, null,
-                null, null).approved();
+                null, null, null).approved();
         assertThat(plain.maximumChargeRisk()).isNull();
         assertThat(blocker(plain)).isEqualTo("PROVIDER_MAX_CHARGE_UNVERIFIED");
     }

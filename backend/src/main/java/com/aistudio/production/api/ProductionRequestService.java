@@ -73,6 +73,7 @@ class ProductionRequestService {
     /** New requests freeze ifnova-expert-prompts-5 and collect research evidence when this is on (V2-05C). */
     private final boolean researchEvidence;
     private final boolean v8Prompts;
+    private final int bucketMarginFrames;
     private final com.aistudio.budget.BudgetUsageService budgetUsage;
     private final com.aistudio.budget.ExchangeRateService rates;
     private final java.time.Clock clock;
@@ -94,7 +95,9 @@ class ProductionRequestService {
             @Value("${ai-studio.production.worker.v8-prompts:false}") boolean v8Prompts,
             @Value("${ai-studio.local-worker.cli.structured-output:false}") boolean structuredOutput,
             com.aistudio.budget.BudgetUsageService budgetUsage, com.aistudio.budget.ExchangeRateService rates,
+            @Value("${ai-studio.production.media.bucket-margin-frames:0}") int bucketMarginFrames,
             java.time.Clock clock) {
+        this.bucketMarginFrames = bucketMarginFrames;
         this.budgetUsage = budgetUsage;
         this.rates = rates;
         this.clock = clock;
@@ -222,6 +225,10 @@ class ProductionRequestService {
                 } catch (IllegalArgumentException e) {
                     throw new ApiException(ErrorCode.POLICY_VIOLATION, e.getMessage());
                 }
+                var animation = com.aistudio.channel.AnimationProfile.from(options);
+                if (animation != null && !attempts) {
+                    throw new ApiException(ErrorCode.POLICY_VIOLATION, "Animation requires the automatic Worker.");
+                }
                 if (attempts && ChannelMediaOptions.from(options).subtitlesEnabled()) {
                     // II-RV-04: v2-media-3 draws no subtitles into the picture. Refused before anything is reserved.
                     throw new ApiException(ErrorCode.POLICY_VIOLATION,
@@ -240,7 +247,9 @@ class ProductionRequestService {
                         real || attempts ? ProductionMediaBudget.requestLimit(limit) : limit);
                 ProductionRequestMapper.Request request = mapper.byKey(key);
                 for (ProductionStage stage : RealMediaProfile.order(pipeline)) {
-                    mapper.addStep(request.id(), stage);
+                    if (animation == null || stage != ProductionStage.TTS) {
+                        mapper.addStep(request.id(), stage);
+                    }
                 }
                 if (discoveryEnabled) {
                     discovery.initialize(request.id(), mode, count, channel.language());
@@ -254,15 +263,25 @@ class ProductionRequestService {
                                 attempts && attemptFakeSuppliers ? RealMediaProfile.SupplierMode.FAKE
                                         : realMedia.supplierMode());
                         // A-H02: the final Worker instructions and TTS styles of this request are frozen now.
-                        if (attempts) {
+                        if (animation != null) {
+                            var approved = references.load(true).stream().filter(r -> r.approved()
+                                    && animation.matches(r.characterId(), r.version())).toList();
+                            if (approved.isEmpty()) {
+                                throw new ApiException(ErrorCode.PREREQUISITE_NOT_MET,
+                                        "The selected character version needs an approved reference.");
+                            }
+                            base = base.withReferences(approved).withAnimation(animation.withMargin(bucketMarginFrames));
+                        } else if (attempts) {
                             base = base.withReferences(references.load("ifnova".equals(base.contentStrategy())));
                         }
                         var prompts = attempts
                                 ? com.aistudio.production.worker.WorkerInstructions.freezeAttempts(base, researchEvidence, v8Prompts)
                                 : com.aistudio.production.worker.WorkerInstructions.freeze(base);
-                        profile = base.withPrompts(com.aistudio.production.worker.WorkerInstructions.withChannelContext(
+                        var composed = com.aistudio.production.worker.WorkerInstructions.withChannelContext(
                                 prompts, com.aistudio.channel.ChannelPrompts.from(options),
-                                planningBudget(channelId, type, request.limitKrw(), base.supplierMode(), attempts)));
+                                planningBudget(channelId, type, request.limitKrw(), base.supplierMode(), attempts, animation));
+                        profile = base.withPrompts(animation == null ? composed
+                                : com.aistudio.production.worker.WorkerInstructions.animation(composed, animation));
                     } else {
                         profile = media.snapshot(configId, channel.language());
                     }
@@ -287,19 +306,27 @@ class ProductionRequestService {
     }
 
     private java.util.Map<String, Object> planningBudget(long channel, String type, BigDecimal limit,
-            RealMediaProfile.SupplierMode mode, boolean attempts) {
+            RealMediaProfile.SupplierMode mode, boolean attempts, com.aistudio.channel.AnimationProfile animation) {
         BigDecimal available = budgetUsage.currentUsage(channel).stream()
                 .filter(bucket -> bucket.policy().contentType() == null || type.equals(bucket.policy().contentType()))
                 .map(com.aistudio.budget.BudgetUsageService.UsageBucket::remainingKrw)
                 .reduce(limit, BigDecimal::min).max(BigDecimal.ZERO);
         var at = clock.instant();
-        var prices = realMedia.planningPrices().stream().map(sku -> {
+        var catalog = animation == null ? realMedia.planningPrices() : realMedia.animationPrices(animation);
+        var prices = catalog.stream().map(sku -> {
             var item = new java.util.LinkedHashMap<String, Object>();
             item.put("sku", sku.sku());
             item.put("priceVersion", sku.priceVersion());
             item.put("currency", sku.currency());
             item.put("unitPrices", sku.unitPrices().entrySet().stream().collect(java.util.stream.Collectors.toMap(
                     entry -> entry.getKey().name(), entry -> entry.getValue().toPlainString())));
+            if (animation != null && sku.generationBounds() != null) {
+                var bounds = sku.generationBounds();
+                item.put("imageSizePrices", bounds.imageSizePrices().entrySet().stream().collect(
+                        java.util.stream.Collectors.toMap(e -> e.getKey(), e -> e.getValue().toPlainString())));
+                item.put("billedFrameBounds", bounds.billedFrameBounds().entrySet().stream().collect(
+                        java.util.stream.Collectors.toMap(e -> e.getKey().toString(), e -> e.getValue())));
+            }
             item.put("validUntil", sku.validUntil().toString());
             item.put("dispatchable", sku.dispatchBlocker(at) == null);
             rates.reservationRate(sku.currency(), at).ifPresent(rate ->
@@ -308,7 +335,8 @@ class ProductionRequestService {
         }).toList();
         return java.util.Map.of("capturedAt", at.toString(), "limitKrw", limit.toPlainString(),
                 "availableKrw", available.toPlainString(), "supplierMode", mode.name(),
-                "attemptBased", attempts, "wanSeconds", List.of(5, 10), "prices", prices);
+                "attemptBased", attempts, animation == null ? "wanSeconds" : "longCatSeconds", List.of(5, 10),
+                "prices", prices);
     }
 
     /** The channel row is locked, so two creations of the same day cannot both find room. */

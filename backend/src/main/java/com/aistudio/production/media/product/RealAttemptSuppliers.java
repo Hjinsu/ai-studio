@@ -47,6 +47,12 @@ final class RealAttemptSuppliers implements AttemptMediaWork.Providers {
     private final StageSupport support;
     private final boolean dispatchEnabled;
     private OperationalVision vision;
+    private CharacterReferences references;
+
+    RealAttemptSuppliers withReferences(CharacterReferences library) {
+        references = library;
+        return this;
+    }
 
     RealAttemptSuppliers(MediaSuppliers suppliers, ExchangeRateService rates, EffectAttemptService attempts,
             AttemptMedia media, StageSupport support, boolean dispatchEnabled) {
@@ -104,15 +110,60 @@ final class RealAttemptSuppliers implements AttemptMediaWork.Providers {
         return prepare(RealItemInputs.narration(profile, sku, script).input(), sku, null);
     }
 
+    BigDecimal imageKrw(Context context) {
+        var profile = profile(context);
+        var sku = sku(profile, "fal", profile.animation().imageModel(), Output.IMAGE);
+        var bounds = sku.generationBounds();
+        var price = bounds == null ? null : bounds.imageSizePrices().get("1280x720");
+        if (price == null) {
+            throw MediaFailure.blocked("MEDIA_PROVIDER_UNAPPROVED", "No verified Klein price for 1280x720");
+        }
+        return krw(sku.currency(), price);
+    }
+
+    Prepared prepareImage(Context context, Shot shot, List<Reference> files) {
+        var profile = profile(context);
+        var settings = profile.animation();
+        var sku = sku(profile, "fal", settings.imageModel(), Output.IMAGE);
+        var refs = new java.util.LinkedHashMap<String, byte[]>();
+        if (ProviderInputs.KLEIN_EDIT.equals(sku.sku())) {
+            if (files.isEmpty() || files.size() > 10) {
+                throw MediaFailure.blocked("MEDIA_REFERENCE_REQUIRED", "Klein Edit needs approved references");
+            }
+            files.forEach(file -> refs.put(file.sha256(), references.read(file)));
+        }
+        var input = new ProviderInputs.KleinImage(ProviderInputs.SCHEMA, "fal", sku.sku(), sku.priceVersion(),
+                shot.id(), settings.prompt(shot, true), 1280, 720, List.copyOf(refs.keySet()));
+        return prepare(PlanningJson.encode(input), sku, refs::get);
+    }
+
     Prepared prepareVideo(Context context, Shot shot, byte[] start, int seconds) {
-        var sku = sku(profile(context), "fal", VIDEO, Output.IMAGE_TO_VIDEO);
+        var sku = videoSku(context);
         String sha = FixtureCatalog.sha256(start);
-        var input = RealItemInputs.attemptVideo(shot, sha, seconds, sku);
+        var settings = profile(context).animation();
+        var input = settings == null ? RealItemInputs.attemptVideo(shot, sha, seconds, sku)
+                : PlanningJson.encode(new ProviderInputs.LongCatVideo(ProviderInputs.SCHEMA, "fal", sku.sku(),
+                        sku.priceVersion(), shot.id(), settings.prompt(shot, false), sha, seconds * 30, 30));
         return prepare(input, sku, hash -> sha.equals(hash) ? start : null);
     }
 
+    private ApprovedSku videoSku(Context context) {
+        var profile = profile(context);
+        return sku(profile, "fal", profile.animation() == null ? VIDEO : profile.animation().videoModel(),
+                Output.IMAGE_TO_VIDEO);
+    }
+
     BigDecimal clipKrw(Context context, int seconds) {
-        var sku = sku(profile(context), "fal", VIDEO, Output.IMAGE_TO_VIDEO);
+        var sku = videoSku(context);
+        if (profile(context).animation() != null) {
+            var bounds = sku.generationBounds();
+            var frames = bounds == null ? null : bounds.billedFrameBounds().get(seconds * 30);
+            if (frames == null) {
+                throw MediaFailure.blocked("MEDIA_PROVIDER_UNAPPROVED", "Missing verified frame billing limit");
+            }
+            return krw(sku.currency(), sku.price(Unit.SECOND).multiply(BigDecimal.valueOf(frames))
+                    .divide(BigDecimal.valueOf(30), 6, java.math.RoundingMode.CEILING));
+        }
         BigDecimal unit = sku.unitPrices().get(Unit.SECOND);
         if (unit == null || unit.signum() <= 0) {
             throw MediaFailure.blocked("MEDIA_PROVIDER_UNAPPROVED", "No approved Wan price per second");
@@ -170,7 +221,9 @@ final class RealAttemptSuppliers implements AttemptMediaWork.Providers {
 
     Observation poll(Context context, long operationId) throws IOException {
         var owner = context.owner();
-        var job = attempts.videoJob(owner, operationId);
+        var animation = profile(context).animation();
+        boolean image = animation != null && attempts.isUsdImage(owner, operationId);
+        var job = animation == null ? attempts.videoJob(owner, operationId) : attempts.falJob(owner, operationId, image);
         String external = job.providerRequestId();
         if (external == null || !external.startsWith(FAL)) {
             return new Observation.Unknown(null, "FAL_JOB_ID_UNKNOWN");
@@ -182,12 +235,14 @@ final class RealAttemptSuppliers implements AttemptMediaWork.Providers {
                 || !binding.route().equals(adapter.binding().route())) {
             return new Observation.Unknown(external, "FAL_ROUTE_UNPROVED");
         }
-        var input = support.json().readValue(frozen, ProviderInputs.Video.class);
-        if (!VIDEO.equals(input.sku()) || !input.priceVersion().equals(binding.priceVersion())) {
+        var identity = support.json().readTree(frozen);
+        String model = animation == null ? VIDEO : image ? animation.imageModel() : animation.videoModel();
+        if (!model.equals(identity.path("sku").asString("")) ||
+                !binding.priceVersion().equals(identity.path("priceVersion").asString(""))) {
             return new Observation.Unknown(external, "FAL_ROUTE_UNPROVED");
         }
         var id = new JobId("fal", external.substring(FAL.length()));
-        var charge = new RecoveryCharge(input.sku(), binding.priceVersion(), job.reservation().currency(),
+        var charge = new RecoveryCharge(model, binding.priceVersion(), job.reservation().currency(),
                 job.reservation().maximum());
         var proof = attempts.proved(owner, operationId);
         if (proof == null) {
@@ -205,15 +260,26 @@ final class RealAttemptSuppliers implements AttemptMediaWork.Providers {
         if (!EffectAttemptService.ownsBillingJob(proof.proof(), id.value())) {
             return new Observation.Unknown(external, "FAL_PROOF_UNOWNED");
         }
-        var result = adapter.videoWithCommittedCharge(id, charge, new ExecutionProof(external, external, proof.amount(),
+        var result = adapter.filesWithCommittedCharge(id, charge, new ExecutionProof(external, external, proof.amount(),
                 charge.currency(), proof.proof()));
         if (result.payloads().isEmpty()) {
             return produced(result.proof(), List.of());
         }
         var tools = MediaTools.open(support.runner(), new Scratch(owner.requestId(), job.itemId(), context.attemptNo()),
                 context.cancelled());
-        var sku = sku(profile(context), "fal", VIDEO, Output.IMAGE_TO_VIDEO);
         var source = result.payloads().getFirst();
+        if (animation != null) {
+            var sku = sku(profile(context), "fal", model, image ? Output.IMAGE : Output.IMAGE_TO_VIDEO);
+            var metadata = Map.of("providerRequestId", external, "supplierInputSha256",
+                    com.aistudio.content.command.CanonicalJson.sha256Hex(frozen));
+            var files = image
+                    ? AttemptBundles.animationImage(bytes(source, Role.SOURCE_IMAGE), metadata, rights(sku))
+                    : AttemptBundles.animationClip(tools, bytes(source, Role.SOURCE_VIDEO), metadata, rights(sku),
+                            identity.path("frames").asInt(), support.json());
+            return produced(result.proof(), List.of(source, files.getLast()));
+        }
+        var input = support.json().readValue(frozen, ProviderInputs.Video.class);
+        var sku = videoSku(context);
         var bundle = new ArrayList<>(AttemptBundles.copyClip(tools,
                 bytes(source, Role.SOURCE_VIDEO), Map.of("providerRequestId", external,
                         "startFrameSha256", input.startFrameSha256(), "seconds", input.durationSeconds(),

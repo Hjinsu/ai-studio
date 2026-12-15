@@ -10,16 +10,17 @@ import {
   currentChannelConfig,
   getChannel,
   listChannelConfigs,
+  listPolicies,
   updateChannel,
   type Channel,
   type ChannelConfig,
 } from '../api/admin'
 import { fieldErrors } from '../lib/errors'
-import { CHANNEL_STATUS, label, languageLabel } from '../lib/labels'
-import { Button } from '../ui/Button'
+import { CHANNEL_STATUS, label, languageLabel, PERIOD, text } from '../lib/labels'
+import { Button, LinkButton } from '../ui/Button'
 import { Card } from '../ui/Card'
 import { ConfirmDialog, Dialog } from '../ui/Dialog'
-import { DateTime } from '../ui/Display'
+import { DateTime, Money } from '../ui/Display'
 import { FormField, Input, Select, TimeZoneInput } from '../ui/Form'
 import { Tabs } from '../ui/Overlay'
 import { PageHeader } from '../ui/PageHeader'
@@ -244,11 +245,43 @@ function CurrentSettings({ channel }: { channel: Channel }) {
               <Item key={field.label} label={field.label} value={field.format(settingsOf(config))} />
             ))}
           </dl>
+          {config.providerOptions?.animation != null && <AnimationBudget channel={channel} />}
           {editing && <RevisionDialog channel={channel} base={config} onClose={() => setEditing(false)} />}
         </Card>
       )}
     </QueryView>
   )
+}
+
+function AnimationBudget({ channel }: { channel: Channel }) {
+  const policies = useQuery({
+    queryKey: ['policies', 'animation', channel.id],
+    queryFn: () => listPolicies({ channelId: channel.id, status: 'ACTIVE', page: 0, size: 100 }),
+  })
+  return <div className="mt-4 grid gap-4">
+    <QueryView query={policies}>
+      {data => {
+        const active = data.items.filter(p => p.channelId === channel.id &&
+          (p.scope === 'CHANNEL' || p.contentType === 'SHORTS'))
+        return <>
+          {!active.some(p => p.scope === 'CONTENT_TYPE') &&
+            <InlineNotice tone="warning">제작 전에 쇼츠 영상당 한도를 등록하세요.</InlineNotice>}
+          {active.map(p => (
+            <div key={p.id} className="flex flex-wrap items-center gap-2">
+              <span>{p.scope === 'CONTENT_TYPE' ? '쇼츠 영상당 한도' : text(PERIOD, p.periodType)}</span>
+              <Money value={p.currentRevision.limitKrw} />
+              <LinkButton size="sm" to={`/budget/policies/${p.id}?tab=revise`}>한도 수정</LinkButton>
+            </div>
+          ))}
+        </>
+      }}
+    </QueryView>
+    <div className="flex flex-wrap gap-2">
+      <LinkButton to="/budget/policies">예산 정책</LinkButton>
+      {channel.status === 'ACTIVE' && <LinkButton variant="primary"
+        to={`/production?channelId=${channel.id}`}>무언극 제작 요청</LinkButton>}
+    </div>
+  </div>
 }
 
 function RevisionDialog({ channel, base, onClose }: { channel: Channel; base: ChannelConfig; onClose: () => void }) {

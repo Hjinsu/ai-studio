@@ -38,7 +38,7 @@ final class EditDirector {
             List<VisionQuality.Adopted> quality) {}
 
     /** One shot as the composer cuts it. */
-    record EditedShot(int useStartFrame, String look, String transitionOut) {}
+    record EditedShot(int useStartFrame, EditPlan.ShotEdit edit, String transitionOut) {}
 
     private EditDirector() {}
 
@@ -85,7 +85,7 @@ final class EditDirector {
     static Request request(long requestId, AttemptRender.Plan plan, String planSha256,
             ProductionPlanning.SpecScenes scenes, Map<String, Integer> clipFrames, Map<String, String> clipSha,
             List<ActionEvents.Event> events, AudioLibrary.Loaded library, SoundFeatures.Loaded features,
-            EditGuidance guidance) {
+            EditGuidance guidance, com.aistudio.channel.AnimationProfile animation) {
         List<EditInput.Shot> shots = new ArrayList<>();
         var planned = plan.shots();
         for (int i = 0; i < planned.size(); i++) {
@@ -130,7 +130,18 @@ final class EditDirector {
             Map<String, Object> s = new LinkedHashMap<>();
             s.put("id", scene.id());
             s.put("segmentIds", scene.segmentIds());
-            s.put("narration", scene.narration());
+            if (animation == null) {
+                s.put("narration", scene.narration());
+            } else {
+                s.put("actions", scenes.spec().scenes().stream().filter(item -> item.id().equals(scene.id()))
+                        .findFirst().orElseThrow().shots().stream().map(shot -> Map.of("shotId", shot.id(),
+                                "event", shot.action(), "description", shot.videoPrompt())).toList());
+                if (sceneText.isEmpty()) {
+                    s.put("channelDirection", animation.channel().common());
+                    s.put("editDirection", animation.channel().edit());
+                    s.put("audioDirection", animation.channel().audio());
+                }
+            }
             s.put("direction", scene.direction());
             sceneText.add(s);
         }
@@ -156,6 +167,10 @@ final class EditDirector {
 
     /** Server templates of the presets: fixed strings, never text from the plan. */
     static String look(EditPlan.ShotEdit shot) {
+        return look(shot, 1080, 1920);
+    }
+
+    static String look(EditPlan.ShotEdit shot, int width, int height) {
         String color = switch (shot.color()) {
             case NONE -> "";
             case WARM -> ",colorbalance=rs=0.06:bs=-0.06";
@@ -163,10 +178,11 @@ final class EditDirector {
             case VIVID -> ",eq=saturation=1.15";
             case MUTED -> ",eq=saturation=0.85";
         };
+        String scale = ",scale=" + width + ":" + height + ":flags=lanczos,setsar=1";
         String framing = switch (shot.framing()) {
             case FULL -> "";
-            case PUSH_IN_SLIGHT -> ",crop=iw*0.95:ih*0.95,scale=1080:1920:flags=lanczos,setsar=1";
-            case CENTER_CROP_SLIGHT -> ",crop=iw*0.9:ih*0.9,scale=1080:1920:flags=lanczos,setsar=1";
+            case PUSH_IN_SLIGHT -> ",crop=iw*0.95:ih*0.95" + scale;
+            case CENTER_CROP_SLIGHT -> ",crop=iw*0.9:ih*0.9" + scale;
         };
         return framing + color;
     }
@@ -185,7 +201,7 @@ final class EditDirector {
         plan.shots().forEach(s -> byId.put(s.shotId(), s));
         return frozen.stream().map(shot -> {
             var edit = byId.get(shot.id());
-            return new EditedShot(edit.useStartFrame(), look(edit), transition(edit.transitionOut()));
+            return new EditedShot(edit.useStartFrame(), edit, transition(edit.transitionOut()));
         }).toList();
     }
 

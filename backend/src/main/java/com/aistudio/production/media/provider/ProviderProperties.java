@@ -22,7 +22,8 @@ public record ProviderProperties(String geminiKeyEnv, String falKeyEnv, List<Sku
             String rightsVerifiedBy, Instant rightsVerifiedAt, String rightsConditions, String queueAppPath,
             String maximumChargeRiskAcceptedBy, Instant maximumChargeRiskAcceptedAt,
             Instant maximumChargeRiskAcceptedUntil, String maximumChargeRiskDecisionRef,
-            com.aistudio.production.contract.ProductionMediaSupplier.RiskScope maximumChargeRiskContract) {
+            com.aistudio.production.contract.ProductionMediaSupplier.RiskScope maximumChargeRiskContract,
+            ApprovedSku.GenerationBounds generationBounds) {
         ApprovedSku approved() {
             ApprovedSku.Rights rights = rightsLicense == null ? null : new ApprovedSku.Rights(rightsLicense,
                     rightsEvidenceRef, rightsVerifiedBy, rightsVerifiedAt, rightsConditions);
@@ -36,7 +37,7 @@ public record ProviderProperties(String geminiKeyEnv, String falKeyEnv, List<Sku
             return new ApprovedSku(Boolean.TRUE.equals(enabled), namespace, sku, output, endpoint, priceVersion,
                     currency, unitPrices == null ? Map.of() : unitPrices, validUntil,
                     Boolean.TRUE.equals(maximumChargeVerified), Boolean.TRUE.equals(billingReconciled), rights,
-                    queueAppPath, acceptance);
+                    queueAppPath, acceptance, generationBounds);
         }
     }
 

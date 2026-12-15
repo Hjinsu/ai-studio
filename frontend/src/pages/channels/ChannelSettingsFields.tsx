@@ -1,3 +1,4 @@
+import { AnimationFields } from './AnimationFields'
 import { FormField, FormSection, Input, Select, Textarea } from '../../ui/Form'
 import { AUDIO_STYLES, CHANNEL_PROMPT_STAGES, CONTENT_STRATEGIES, channelPromptsOf, withChannelPrompts, minutes, realMediaOf, withRealMedia, type RealMediaOptions, type SettingsDraft } from './settings'
 
@@ -20,6 +21,7 @@ export function ChannelSettingsFields({
   const seconds = (value: string) => (/^\d+$/.test(value) ? minutes(Number(value)) : '')
   return (
     <div className="grid gap-6">
+      <AnimationFields draft={draft} onChange={onChange} />
       <FormSection title="콘텐츠 방향" description="제작 단계에서 주제 선정과 대본 작성의 기준으로 쓰는 설명입니다.">
         <FormField label="콘텐츠 전략" optional hint="채널이 다루는 주제와 접근 방식. 예: 일상 속 물리 현상을 실험으로 설명" error={errors.contentStrategy}>
           <Textarea maxLength={2000} value={draft.contentStrategy} onChange={(e) => set('contentStrategy', e.target.value)} />
